@@ -1086,8 +1086,6 @@ If the runner image does not yet ship PowerShell 7.6, add an install step (Micro
 
 Sizes: **S** up to half a day, **M** one to two days, **L** three to five days, for one developer writing everything by hand.
 
-**Timeboxes.** Each phase gets a timebox agreed with the human at its start. When it runs out, the agent reports what is left instead of silently continuing. If the MVP gate is at risk, cut in the order given in §12 ("Time pressure").
-
 ### Phase 0: Foundations and proofs of concept
 
 Goal: repository, build and CI work end to end, and every provisional technology choice is confirmed or replaced by its named fallback. Each PoC produces `docs/poc/NN-<name>.md` with: goal, setup, measurements or observations, decision, fallback used (if any).
@@ -1297,7 +1295,6 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | ICMP on Linux CI needs privileges | PoC 3 | .NET falls back to the system `ping` binary; if too slow, use `PingAsync` batches or document running integration tests with the needed capability |
 | `HttpListener` needs admin on Windows | PoC 7 | Command builder form in the static report |
 | Scope creep before the MVP gate | Any NTH work before §10 | Stop, finish MVP first |
-| Time pressure | MVP gate slipping | Cut in this order: macOS ARP parsing, CSV culture option, v3 algorithms beyond the agreed minimum (keep SHA-1 + AES-128) |
 
 ---
 

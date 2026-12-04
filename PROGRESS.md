@@ -7,20 +7,20 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 ## Phase gates
 
-| Phase | Timebox | Gate | Date | Notes |
-|---|---|---|---|---|
-| 0 Foundations and PoCs | | Open | | |
-| 1 Core infrastructure | | Open | | |
-| 2 ICMP and local ARP | | Open | | |
-| 3 SNMP provider | | Open | | |
-| 4 Lab and first integration test | | Open | | |
-| 5 Identity and merge | | Open | | |
-| 6 Storage, history and diff | | Open | | |
-| 7 Topology | | Open | | |
-| 8 Report and CSV | | Open | | |
-| 9 Orchestration and UX | | Open | | |
-| 10 Documentation and release | | Open | | |
-| MVP gate (§10) | | Open | | |
+| Phase | Gate | Date | Notes |
+|---|---|---|---|
+| 0 Foundations and PoCs | Open | | |
+| 1 Core infrastructure | Open | | |
+| 2 ICMP and local ARP | Open | | |
+| 3 SNMP provider | Open | | |
+| 4 Lab and first integration test | Open | | |
+| 5 Identity and merge | Open | | |
+| 6 Storage, history and diff | Open | | |
+| 7 Topology | Open | | |
+| 8 Report and CSV | Open | | |
+| 9 Orchestration and UX | Open | | |
+| 10 Documentation and release | Open | | |
+| MVP gate (§10) | Open | | |
 
 ## Phase 0: Foundations and proofs of concept
 

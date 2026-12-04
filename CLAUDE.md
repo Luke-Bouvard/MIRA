@@ -55,7 +55,6 @@ Hooks enforce most of these. The rest is on you.
 
 ## When to stop and ask
 
-* The first task of a phase: ask for the timebox (§9) and record it in `PROGRESS.md`. When a timebox runs out, report what is left instead of continuing.
 * The plan is ambiguous, incomplete or contradicts itself, or an acceptance criterion cannot be met as written.
 * A PoC points to a fallback, or a new dependency or tool seems necessary.
 * Something needs the human's machine or accounts (GitHub settings, secrets, a manual Excel check).
@@ -79,7 +78,7 @@ Ask with one short question and options where possible. If the human is not ther
 
 ## Progress tracking
 
-`PROGRESS.md` is the ledger. Change only your own task row, the timebox and gate table when a skill tells you to, and the Decisions table. Status values: `Todo`, `In progress` (on your branch), `Done` (set in the task PR, counts once merged), `Blocked` (with the reason). Record every answer from the human in the Decisions table with the date.
+`PROGRESS.md` is the ledger. Change only your own task row, the gate table when a skill tells you to, and the Decisions table. Status values: `Todo`, `In progress` (on your branch), `Done` (set in the task PR, counts once merged), `Blocked` (with the reason). Record every answer from the human in the Decisions table with the date.
 
 ## Reviewers
 

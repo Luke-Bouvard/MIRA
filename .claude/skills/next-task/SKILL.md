@@ -27,13 +27,10 @@ Phase gates:
    * Without one, take the first `Todo` row, in table order, of the lowest phase whose previous phase gate is `Passed`. Phase 0 is always unlocked.
    * Rows `N1` to `N7` stay locked until the MVP gate row is `Passed`.
    * If a row is `In progress` or `Blocked` on `main`, ask the human what to do with it first.
-4. **Ask before you start, when needed.**
-   * First task of a phase: ask for the timebox (plan §9) and write it in the phase gate table.
-   Record every answer in the Decisions table with today's date.
-5. **Read.** Find the task row in `docs/plan/MIRA_implementation_plan.md` (`grep -n '| P3.2 |'`). Read §0, the phase section, and every section the row and the phase mention (`§5.6`, `§7.2`, and so on). Read the existing code the task touches.
-6. **Branch.** `git switch -c task/<id>-<slug>`, for example `task/p3-2-snmp-parsers` (dots in the id become hyphens).
-7. **Mark it.** Set the row to `In progress` and fill in the branch column. Commit: `chore(progress): start <id>`.
-8. **Plan in the reply.** Five to ten lines: the acceptance criteria in your own words, the files you will add or change, the tests you will write first, the plan sections you rely on, and any risk. Then start, test first.
+4. **Read.** Find the task row in `docs/plan/MIRA_implementation_plan.md` (`grep -n '| P3.2 |'`). Read §0, the phase section, and every section the row and the phase mention (`§5.6`, `§7.2`, and so on). Read the existing code the task touches.
+5. **Branch.** `git switch -c task/<id>-<slug>`, for example `task/p3-2-snmp-parsers` (dots in the id become hyphens).
+6. **Mark it.** Set the row to `In progress` and fill in the branch column. Commit: `chore(progress): start <id>`.
+7. **Plan in the reply.** Five to ten lines: the acceptance criteria in your own words, the files you will add or change, the tests you will write first, the plan sections you rely on, and any risk. Then start, test first.
 
 ## Notes for Phase 0
 

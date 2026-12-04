@@ -7,7 +7,7 @@ This repository is set up so Claude Code can help build MIRA one task at a time 
 | Path | Purpose |
 |---|---|
 | `CLAUDE.md` | Instructions Claude Code reads at every session start: workflow, commands, hard rules, when to ask |
-| `PROGRESS.md` | Task ledger P0.1 to P10.3 and N1 to N7, phase gates with timeboxes, decision log |
+| `PROGRESS.md` | Task ledger P0.1 to P10.3 and N1 to N7, phase gates, decision log |
 | `docs/plan/` | The implementation plan, the single source of truth |
 | `.claude/hooks/` | PowerShell hooks: Bash guard, edit guard, post-edit lint, Stop gate, session context |
 | `.claude/hooks/tests/Test-HarnessHooks.ps1` | Self-test for the hooks, no Pester needed |
@@ -64,7 +64,7 @@ Every hook command passes `-ExecutionPolicy Bypass`. Without it, Windows refuses
 ## Daily loop
 
 1. Open the Claude Code panel in the container window and start a new conversation. The session context hook shows the branch, the active task and any open PR.
-2. Say "next task", or run `/next-task`. At the first task of a phase the agent asks for the timebox. At P0.1 it asks for the placeholders.
+2. Say "next task", or run `/next-task`. At P0.1 it asks for the placeholders.
 3. The agent works test first. It runs `/verify`, runs both reviewers, opens the PR and stops.
 4. Review the PR on GitHub. Merge it, or run `/address-review <the changes you want>` in the session. The agent does not read comments on GitHub, so type the changes in the session. Comments you leave on GitHub are notes for yourself.
 5. When every task of a phase is merged, run `/phase-gate <N>`. Confirm the gate when the evidence holds.

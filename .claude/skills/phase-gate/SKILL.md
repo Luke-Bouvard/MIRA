@@ -17,7 +17,7 @@ argument-hint: "[phase number, or MVP]"
    * CI on `main`: `gh run list --branch main --limit 5`;
    * a full `/verify` on `main` (with `--integration` from Phase 4 on);
    * for Phase 0: the six PoC records in `docs/poc/`, real hashes in `build/dependencies.psd1`, and any fallback reflected in the plan.
-4. Write the gate report in your reply: one line per criterion with `met` or `not met` and the evidence (test name, file, CI run). Add the time spent against the timebox.
+4. Write the gate report in your reply: one line per criterion with `met` or `not met` and the evidence (test name, file, CI run).
 5. Ask the human to confirm. Do not mark a gate as Passed without that answer in this session.
 6. After confirmation: `git switch -c task/gate-p<N>` (or `task/gate-mvp`), set the gate row to `Passed` with today's date, record the confirmation in the Decisions table, then use `/open-pr` with the title `chore(progress): pass phase <N> gate`. The gate report goes in the PR body.
 

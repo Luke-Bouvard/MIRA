@@ -26,7 +26,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P0.1 | Repository skeleton, `.gitignore`, LICENSE, CHANGELOG, README stub, manifest, module name check | S | Todo | | Human creates the repository and commits the harness first. Extend the existing `.gitignore`, keep its harness lines |
+| P0.1 | Repository skeleton, `.gitignore`, LICENSE, CHANGELOG, README stub, manifest, module name check | S | In progress | `task/p0-1-repo-skeleton` | Human creates the repository and commits the harness first. Extend the existing `.gitignore`, keep its harness lines |
 | P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | Todo | | Approval prompts for the dependency and analyzer settings files |
 | P0.3 | CI workflow, unit job only, placeholder test | S | Todo | | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
 | P0.4 | PoC 1 SharpSnmpLib | M | Todo | | Needs the PoC 2 lab for the v2c and v3 walks: ask the human about the order |

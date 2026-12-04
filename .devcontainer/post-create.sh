@@ -8,6 +8,9 @@ git config --global pull.ff only
 git config --global init.defaultBranch main
 if [ -n "${GH_TOKEN:-}" ]; then
     gh auth setup-git
+    # origin is an SSH remote, but the firewall only allows HTTPS to GitHub.
+    # Inside the container, send git@github.com: over HTTPS with the scoped GH_TOKEN.
+    git config --global url."https://github.com/".insteadOf "git@github.com:"
 else
     echo "post-create: GH_TOKEN is empty. Put GH_TOKEN=<token> in .env in the repository root and rebuild."
 fi

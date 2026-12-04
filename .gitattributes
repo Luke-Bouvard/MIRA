@@ -1,0 +1,12 @@
+# Keep LF line endings for files that run inside the Linux container, also when the
+# repository is checked out on Windows. CRLF breaks bash scripts and sudoers.
+* text=auto
+*.sh text eol=lf
+.devcontainer/* text eol=lf
+.claude/** text eol=lf
+*.ps1 text eol=lf
+*.psm1 text eol=lf
+*.psd1 text eol=lf
+*.dll binary
+*.png binary
+*.gz binary

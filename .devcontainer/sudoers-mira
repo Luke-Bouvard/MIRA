@@ -1,0 +1,18 @@
+# MIRA agent: sudo only for the lab interface (plan 7.2) and for refreshing the firewall.
+# Arguments are anchored regular expressions (sudo 1.9.10 or later). Literal dots are written as [.]
+# because a backslash has its own meaning in sudoers.
+Cmnd_Alias MIRA_LAB_IP = \
+    /usr/sbin/ip ^link add mira-lab0 type dummy$, \
+    /usr/sbin/ip ^link (set mira-lab0 (up|down)|del mira-lab0)$, \
+    /usr/sbin/ip ^addr (add|del) 198[.]1[89][.][0-9]+[.][0-9]+/32 dev mira-lab0$, \
+    /usr/sbin/ip ^addr flush dev mira-lab0$, \
+    /usr/sbin/ip ^route (add|del|replace) blackhole 198[.]18[.]0[.]0/15$, \
+    /usr/bin/ip ^link add mira-lab0 type dummy$, \
+    /usr/bin/ip ^link (set mira-lab0 (up|down)|del mira-lab0)$, \
+    /usr/bin/ip ^addr (add|del) 198[.]1[89][.][0-9]+[.][0-9]+/32 dev mira-lab0$, \
+    /usr/bin/ip ^addr flush dev mira-lab0$, \
+    /usr/bin/ip ^route (add|del|replace) blackhole 198[.]18[.]0[.]0/15$
+
+Cmnd_Alias MIRA_FIREWALL = /usr/local/bin/init-firewall.sh ""
+
+vscode ALL=(root) NOPASSWD: MIRA_LAB_IP, MIRA_FIREWALL

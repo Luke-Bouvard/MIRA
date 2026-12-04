@@ -1,0 +1,11 @@
+# Build and test output (plan section 3)
+out/
+.cache/
+src/Mira/lib/
+src/Mira/Data/report/vendor/
+
+# Harness and local environment
+.venv/
+lab/out/
+.claude/settings.local.json
+.env

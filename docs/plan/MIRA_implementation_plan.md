@@ -1,0 +1,1362 @@
+# MIRA Implementation Plan
+
+Implementation plan for **MIRA: Mapping, Inventory, Reporting & Analysis**, a PowerShell 7.6 module for network discovery, inventory, topology and change reporting.
+
+This plan is written for a coding agent. It is based on the approved project proposal, which is not part of the repository: everything the agent needs from it is in this plan.
+
+---
+
+## 0. How to use this plan
+
+### 0.1 Source of truth
+
+1. **This plan is the single source of truth.** It defines scope, technology choices, quality targets, architecture, contracts, phases, tests and acceptance criteria.
+2. **Gaps and contradictions go to the human.** Where this plan is ambiguous, incomplete or contradicts itself, stop and ask instead of choosing. The answer is recorded, and the plan is updated through a pull request when the answer changes it.
+3. **PoC records** in `docs/poc/` (created in Phase 0) may replace a provisional choice, but only through the fallback named in this plan, and only after the record is written.
+
+### 0.2 Working rules for the agent
+
+* Work **phase by phase, in order**. Do not start a phase before the previous phase meets its acceptance criteria.
+* **No nice-to-have work before the MVP gate (§10) is passed.**
+* Every task ends with: code, tests, passing `./build/build.ps1 -Task Analyze, UnitTest` (after a one-time `Bootstrap, Fetch`), updated help, and a `CHANGELOG.md` entry under `Unreleased`.
+* One branch and one pull request per task, named `task/<id>-<slug>` (`task/p3-2-snmp-parsers`) and created from an up-to-date `main`. Small commits with Conventional Commit messages (`feat:`, `fix:`, `test:`, `docs:`, `build:`, `refactor:`, `chore:`), merge through the pull request with green CI. The next task starts from `main` after that merge.
+* **Never send scan traffic (ICMP, SNMP, TCP probes) outside the lab range** (`198.18.0.0/15`, see §7.2) during development or tests. Unit tests send no traffic at all. Downloads by `Bootstrap` and `Fetch` from the PowerShell Gallery, NuGet and npm are the only other network use.
+* **Never write credentials** to files, logs, test output, snapshots, reports or commit history, including in tests. Use the canary secret described in §7.6.
+* Do not add dependencies beyond the list in §2.2. Anything else needs human approval.
+
+### 0.3 Definition of done for any task
+
+* Behaviour matches the acceptance criteria of the task.
+* Unit tests cover the new logic, including at least one failure path.
+* PSScriptAnalyzer reports no Error or Warning with the repository settings.
+* Public functions have complete comment-based help with at least two examples.
+* No new `Write-Host`, aliases, positional parameters in module code, or `+=` on arrays in loops.
+* Docs updated where behaviour visible to the user changed.
+
+---
+
+## 1. Product summary
+
+MIRA scans the subnets a sysadmin specifies, builds an inventory, merges data from several sources into one identity per device, draws a hierarchical topology from LLDP, stores a JSON snapshot per scan and shows what changed between scans. Output is a self-contained offline HTML report plus a CSV export. It needs no server, database, agent or installer: PowerShell 7.6 plus one module folder.
+
+### 1.1 MVP scope
+
+| # | Capability | Plan phase |
+|---|---|---|
+| M1 | Discovery inside given subnets: parallel ICMP sweep, local ARP/neighbor table, router ARP tables over SNMP | P2, P3, P9 |
+| M2 | SNMP v2c and v3: name, model, OS description, interfaces, uptime, LLDP neighbors | P3 |
+| M3 | One identity per device (LLDP chassis ID or MAC, IP as last resort), all sources merged on it | P5 |
+| M4 | History: JSON snapshot per scan with version field, comparison between any two scans (default: last two) | P6 |
+| M5 | Self-contained HTML report with interactive topology, search, filter, changes; CSV export; hierarchical levels from LLDP with fallback to free layout | P7, P8 |
+| M6 | Throttling, timeouts, structured logging, comment-based help, Pester tests, CI | P1, all |
+
+### 1.2 Nice-to-haves, strictly after the MVP and in this order
+
+1. Comparison with a reference source (CSV, then AD)
+2. Vendor and device type (IEEE OUI list, JSON rules, icons)
+3. Port map (switch MAC tables, uplinks filtered)
+4. Communication map (open ports, active TCP connections via PSRemoting)
+5. HTML launcher (temporary localhost web server, one-time token)
+6. Scheduled scans (webhook notifications, Prometheus textfile metrics)
+7. Remote terminal (WinRM or SSH session to an inventory device)
+
+### 1.3 Non-goals
+
+* MIRA **never changes anything on network devices**. No SNMP SET, no CLI commands sent by MIRA.
+* No IPv6 discovery in the MVP. The data model must not prevent it later: addresses are stored as strings, parsed with `[System.Net.IPAddress]`, and never stored as integers.
+* No always-on service, no database server, no cloud component.
+* No monitoring (interface counters, alerts on thresholds).
+
+---
+
+## 2. Fixed decisions
+
+The agent must not change these without human approval.
+
+### 2.1 Platform and principles
+
+| Decision | Value |
+|---|---|
+| Runtime | PowerShell **7.6 LTS** minimum, `CompatiblePSEditions = 'Core'`, Windows, Linux, macOS |
+| Design principle | Native PowerShell and .NET first, external component only where building it costs more work or risk |
+| Object model | `PSCustomObject` with type names (`Mira.*`), **no PowerShell classes** |
+| Strict mode | `Set-StrictMode -Version 3.0` in module scope (pinned, not `Latest`) |
+| Storage | JSON snapshot per scan, versioned schema |
+| Diff | Hashtable on identity, not `Compare-Object` |
+| Output | Self-contained offline HTML + CSV |
+| Network devices | Read-only |
+| License | MIT for MIRA, permissive licenses only for components |
+| Naming | Approved verbs, noun prefix `Mira` (`Start-MiraScan`) |
+
+### 2.2 Dependencies (complete list)
+
+| Component | Role | Shipped? | License | Fallback if PoC fails |
+|---|---|---|---|---|
+| SharpSnmpLib (`Lextm.SharpSnmpLib`) | SNMP v1/v2c/v3 | Yes, `lib/` via `RequiredAssemblies` | MIT | Net-SNMP CLI (`snmpbulkwalk`) behind the same transport function |
+| vis-network | Topology rendering in report | Yes, embedded in report | Apache-2.0 or MIT (used under MIT) | Cytoscape.js (MIT) |
+| Pester 6 | Tests | No (dev) | Apache-2.0 | none |
+| PSScriptAnalyzer | Lint | No (dev) | MIT | none |
+| PSResourceGet | Install pinned dev modules | No (in-box in 7.6) | MIT | none |
+| snmpsim (lextudio) | SNMP lab simulator | No (dev, Python) | BSD-2-Clause | One `snmpsim` process per device |
+| GitHub Actions | CI/CD | No | n/a | none |
+| Playwright for Python + pytest | Headless browser test of the HTML report, Linux integration job only | No (dev, Python, in `lab/requirements.txt`) | Apache-2.0 (Playwright), MIT (pytest) | Manual report check per release |
+| ActiveDirectory module | Nice-to-have 1 only, optional at runtime | No (RSAT) | Windows component | n/a |
+| SecretManagement + SecretStore | Nice-to-have 6 only | No (user installs) | MIT | n/a |
+
+`HttpListener`, `Ping`, `TcpClient`, `RandomNumberGenerator` and similar are part of .NET, and `ConvertTo-Json`, `ConvertFrom-Json` and `Test-Json` are part of PowerShell. They need no approval.
+
+Shipped components are **downloaded at build time** in a pinned version, verified against a stored SHA-256 hash, and listed with their license text in `THIRD-PARTY-NOTICES.md`. They are not committed to Git. If a package contains no license file (NuGet packages often carry only a license expression), the license text is taken from the project's repository at the pinned tag and its source URL is recorded.
+
+---
+
+## 3. Repository layout
+
+```text
+MIRA/
+├── src/
+│   └── Mira/
+│       ├── Mira.psd1                  # manifest (source of truth for exports)
+│       ├── Mira.psm1                  # dev loader; build replaces it with a merged file
+│       ├── Public/                    # one exported function per file, file name = function name
+│       ├── Private/
+│       │   ├── Core/                  # config, paths, logging, errors, retry, file IO, locking
+│       │   ├── Scope/                 # CIDR parsing, allow-list, exclusions
+│       │   ├── Snmp/                  # SNMP transport wrapper and MIB parsers
+│       │   ├── Identity/              # alias normalization, merge (union-find)
+│       │   ├── Topology/              # links, levels
+│       │   ├── Diff/                  # snapshot comparison
+│       │   └── Report/                # report model, HTML and CSV writers
+│       ├── Providers/                 # Icmp.ps1, Arp.ps1, Snmp.ps1 (+ later providers)
+│       ├── Storage/                   # Json.ps1 (+ later Sqlite.ps1)
+│       ├── Formats/Mira.format.ps1xml
+│       ├── en-US/
+│       │   ├── about_Mira.help.txt
+│       │   └── Mira.Strings.psd1      # event messages and remediation texts
+│       ├── Data/
+│       │   ├── defaults.psd1          # default configuration
+│       │   ├── events.psd1            # event code catalog (level per code)
+│       │   ├── schema/
+│       │   │   ├── snapshot.v1.schema.json
+│       │   │   └── vendor-profile.v1.schema.json
+│       │   ├── vendors/               # generic.json, netsnmp.json, ...
+│       │   └── report/
+│       │       ├── template.html
+│       │       ├── report.css
+│       │       ├── report.js
+│       │       ├── strings/en-US.json  # report UI texts, one file per language
+│       │       └── vendor/            # vis-network.min.js (filled by build, git-ignored)
+│       └── lib/                       # SharpSnmpLib.dll (filled by build, git-ignored)
+├── tests/
+│   ├── Unit/                          # mirrors src/Mira structure
+│   ├── Integration/                   # runs against the snmpsim lab
+│   ├── Browser/                       # pytest + Playwright tests of the generated report, conftest.py (Linux CI only)
+│   ├── Contract/                      # shared contract suites for providers and storage
+│   ├── Build/                         # checks on the built module in out/Mira
+│   ├── Fixtures/                      # recorded SNMP walks, ARP outputs, snapshots
+│   └── Helpers/                       # TestHelpers.psm1 (module import, builders, canary, lab guard)
+├── lab/
+│   ├── topologies/                    # small.json, small-v2.json, small-nolldp.json, large.json
+│   ├── New-MiraLabData.ps1            # topology JSON → .snmprec + expected.json
+│   ├── Start-MiraLab.ps1              # Linux only, uses sudo for the dummy interface
+│   ├── Stop-MiraLab.ps1
+│   └── requirements.txt               # snmpsim and Playwright pinned with hashes
+├── build/
+│   ├── build.ps1                      # tasks: Bootstrap, Fetch, Build, Analyze, UnitTest, IntegrationTest, Package
+│   ├── dependencies.psd1              # pinned versions and SHA-256 hashes
+│   └── PSScriptAnalyzerSettings.psd1
+├── docs/
+│   ├── architecture.md
+│   ├── extending.md                   # how to add a provider, storage backend, vendor profile
+│   ├── configuration.md
+│   ├── troubleshooting.md
+│   └── poc/                           # one record per proof of concept
+├── poc/                               # PoC scripts referenced by docs/poc (not shipped, not in coverage)
+├── .github/workflows/ci.yml
+├── .github/workflows/release.yml
+├── README.md
+├── CHANGELOG.md                       # Keep a Changelog format
+├── LICENSE                            # MIT
+├── THIRD-PARTY-NOTICES.md
+└── .gitignore                         # out/, .cache/, src/Mira/lib/, src/Mira/Data/report/vendor/
+```
+
+---
+
+## 4. Coding standards (PowerShell 7 best practices)
+
+These rules are enforced by PSScriptAnalyzer where possible and by review otherwise. They follow the PoshCode PowerShell Practice and Style Guide.
+
+### 4.1 Naming
+
+* Approved verbs only (`Get-Verb`), for private functions too. Examples: `Resolve-`, `ConvertFrom-`, `ConvertTo-`, `Merge-`, `Compare-`, `Protect-`, `Lock-`, `Sync-`. Never `Build-`, `Create-`, `Generate-`.
+* Singular nouns with prefix `Mira`: `Get-MiraDevice`, not `Get-MiraDevices`.
+* Parameters in PascalCase, singular unless the parameter is a collection by nature (`-Subnet` accepts `[string[]]`).
+* Type names: `Mira.Device`, `Mira.Interface`, `Mira.Link`, `Mira.ScanSummary`, `Mira.ScanDiff`, `Mira.DeviceChange`, `Mira.SnmpCredential`, `Mira.Target`, `Mira.LogEntry`.
+* Event codes: `UPPER_SNAKE_CASE`, prefixed by area (`SNMP_TIMEOUT`).
+
+### 4.2 Functions
+
+* Every function has `[CmdletBinding()]`. Every function that returns output declares `[OutputType()]`.
+* Functions that write files or change state use `SupportsShouldProcess` and call `$PSCmdlet.ShouldProcess()`. `Start-MiraScan` and `Export-MiraReport` included (they write files). `-WhatIf` on `Start-MiraScan` must send **no network traffic** and only describe the planned scan.
+* Validate every parameter: `[ValidateNotNullOrEmpty()]`, `[ValidateRange()]`, `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateScript()]` with a clear `ErrorMessage`.
+* Use `begin/process/end` for pipeline input. Collect into `[System.Collections.Generic.List[object]]`, never `$array += $item`.
+* Return objects, never formatted text. Formatting lives in `Mira.format.ps1xml`.
+* No `Write-Host` anywhere in `src/`. Use `Write-Verbose`, `Write-Information`, `Write-Warning`, `Write-Progress`, `Write-Error`.
+* No aliases, full parameter names, no positional arguments in module code.
+* Use `$null = ...` instead of `| Out-Null` in hot paths.
+* Use `[string]::Replace()` or `.Replace()` for literal replacement. Use `-replace` only for real regex work (its replacement string treats `$1` specially).
+* Use `-LiteralPath` for paths that come from data.
+* Use `Join-Path` and `[System.IO.Path]` APIs, never hard-coded separators.
+* Dictionaries keyed by identifiers use `[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::OrdinalIgnoreCase)`.
+
+### 4.3 Objects under strict mode 3.0
+
+* Strict mode 3.0 also throws on `.Count` or `.Length` of a single object. Always count with `@($value).Count`.
+* Strict mode throws on access to a property that does not exist. Every `Mira.*` object is created by a **factory function** (`New-MiraDevice`, `New-MiraInterface`, ...) that sets **all** properties, using `$null` or empty arrays for unknown values.
+* Objects are created with `[pscustomobject]@{ PSTypeName = 'Mira.Device'; ... }`.
+* When objects are read back from JSON the type name is lost. `ConvertFrom-MiraSnapshot` restores it with `$obj.PSObject.TypeNames.Insert(0, 'Mira.Device')` and fills any property missing in older snapshots (via migration, §5.8).
+* Persisted JSON uses the PowerShell property names as they are (PascalCase) everywhere in the snapshot. The log format (§5.10) and the report model (§5.9) are separate formats with their own lowercase/camelCase names, produced explicitly.
+* No `ScriptProperty` type extensions on persisted data: they do not round-trip through JSON. Computed values (such as `DisplayName`) are stored as plain properties.
+
+### 4.4 Errors
+
+* Non-terminating, per-target problems: `Write-Error -ErrorRecord (New-MiraErrorRecord ...)` or a log entry, and continue.
+* Fatal problems (invalid configuration, scan locked, missing library): `$PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord ...))`. Public commands catch terminating errors from private functions and rethrow them with their own `$PSCmdlet.ThrowTerminatingError()`, so the user sees the error coming from the command they ran, not from an internal function.
+* `ErrorRecord.FullyQualifiedErrorId` equals the event code. `ErrorDetails.RecommendedAction` holds the remediation text from `en-US/Mira.Strings.psd1`.
+* Never set `$ErrorActionPreference` globally in module code. Use `-ErrorAction Stop` on the specific call inside `try`.
+* `catch` blocks catch the narrowest exception type that makes sense, and never swallow silently: every `catch` logs or rethrows.
+
+### 4.5 Comment-based help
+
+Every public function has `.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER` for each parameter, at least two `.EXAMPLE` blocks with an explanation line, `.INPUTS`, `.OUTPUTS`, `.NOTES` (if relevant) and `.LINK`. The module also ships `about_Mira` (`Get-Help about_Mira`) with concepts, configuration and security guidance.
+
+### 4.6 Template for a public function
+
+```powershell
+function Get-MiraDevice {
+    <#
+    .SYNOPSIS
+        Gets devices from a MIRA scan.
+
+    .DESCRIPTION
+        Reads the snapshot of a scan and returns its devices as Mira.Device objects.
+        Without -ScanId the most recent completed scan is used.
+
+    .PARAMETER ScanId
+        The id of the scan to read, as shown by Get-MiraScan.
+
+    .PARAMETER Name
+        Filters on device name. Wildcards are supported.
+
+    .EXAMPLE
+        Get-MiraDevice -Name 'core*'
+
+        Gets all devices whose name starts with "core" from the latest scan.
+
+    .EXAMPLE
+        Get-MiraScan -First 1 | Get-MiraDevice | Where-Object -Property Level -EQ 0
+
+        Gets the core devices of the latest scan through the pipeline.
+
+    .INPUTS
+        System.String
+
+    .OUTPUTS
+        Mira.Device
+
+    .LINK
+        Start-MiraScan
+    #>
+    [CmdletBinding()]
+    [OutputType('Mira.Device')]
+    param(
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [ValidatePattern('^\d{8}T\d{6}Z-[0-9a-f]{8}$', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
+        [string] $ScanId,
+
+        [Parameter()]
+        [SupportsWildcards()]
+        [ValidateNotNullOrEmpty()]
+        [string] $Name = '*'
+    )
+
+    process {
+        $snapshot = Read-MiraSnapshot -ScanId $ScanId
+        foreach ($device in $snapshot.Devices) {
+            if ($device.DisplayName -like $Name) {
+                $device
+            }
+        }
+    }
+}
+```
+
+---
+
+## 5. Architecture
+
+### 5.1 Scan pipeline
+
+```text
+Start-MiraScan -Subnet 10.0.0.0/24
+ │
+ ├─ 0 Prepare    Get-MiraConfiguration, Lock-MiraDataStore, New-MiraScanContext (ScanId, log queue),
+ │                remember the id of the previous completed scan (needed by step 8)
+ ├─ 1 Scope      Resolve-MiraScope: CIDR → targets, exclusions, size limit, allow-list
+ ├─ 2 ICMP       Invoke-MiraIcmpProvider        (parallel, throttled)
+ ├─ 3 Local ARP  Invoke-MiraArpProvider         (Windows: Get-NetNeighbor, Linux: ip -j neigh, macOS: arp -an)
+ ├─ 4 SNMP       Invoke-MiraSnmpProvider        pass 1: alive + ARP-known addresses
+ │                                              pass 2: new in-scope addresses from router ARP tables
+ ├─ 5 Merge      Merge-MiraDevice               identity resolution (§5.4)
+ ├─ 6 Topology   New-MiraTopology               LLDP links + Resolve-MiraTopologyLevel (§5.5)
+ ├─ 7 Persist    Save-MiraSnapshot              storage contract (§5.7), atomic write
+ ├─ 8 Diff       Compare-MiraSnapshot           against previous completed scan (§5.8)
+ ├─ 9 Report     Export-MiraHtmlReport, Export-MiraCsvReport (§5.9)
+ └─ 10 Finish    Sync-MiraLog, Unlock-MiraDataStore, return Mira.ScanSummary
+```
+
+Every phase updates `Write-Progress` (activity "MIRA scan", status such as "Step 4 of 10: SNMP", percentage) and writes a `*_STARTED` and `*_COMPLETED` log entry with duration. The whole body runs in `try/finally` so that the lock is released, the log is flushed and `Write-Progress -Completed` runs even after Ctrl+C. A cancelled scan writes `SCAN_CANCELLED` and **no snapshot**.
+
+### 5.2 Public commands (MVP)
+
+| Command | Purpose | Key parameters | Output |
+|---|---|---|---|
+| `Start-MiraScan` | Run a scan | `-Subnet` (mandatory, pipeline), `-Exclude`, `-SnmpCredential`, `-NoSnmp`, `-NoReport`, `-Open`, `-ConfigPath`, `-WhatIf` | `Mira.ScanSummary` |
+| `New-MiraSnmpCredential` | Build a credential object for v2c or v3 | parameter sets `V2c` (`-Community`) and `V3` (`-UserName`, `-AuthProtocol`, `-AuthPassword`, `-PrivacyProtocol`, `-PrivacyPassword`) | `Mira.SnmpCredential` |
+| `Get-MiraScan` | List or get scans | `-ScanId`, `-First` | `Mira.ScanSummary` |
+| `Get-MiraDevice` | Devices of a scan | `-ScanId`, `-Name`, `-IPAddress`, `-Level` | `Mira.Device` |
+| `Compare-MiraScan` | Diff between any two scans | `-ReferenceScanId`, `-DifferenceScanId` (default: last two) | `Mira.ScanDiff` |
+| `Export-MiraReport` | (Re)generate report for a scan | `-ScanId`, `-CompareToScanId`, `-Format Html,Csv`, `-Path`, `-Open`, `-UseCulture`, `-Language` | `System.IO.FileInfo` |
+| `Get-MiraLog` | Read structured log | `-ScanId`, `-Level`, `-EventCode` | `Mira.LogEntry` |
+
+Behaviour of `Start-MiraScan` without `-SnmpCredential`:
+
+* Interactive session, decided by a private, mockable `Test-MiraInteractive` (host is `ConsoleHost`, `[Console]::IsInputRedirected` is false, and `pwsh` was not started with `-NonInteractive`; `[Environment]::UserInteractive` is not used because it is always true outside Windows): prompt once with `Read-Host -AsSecureString` for an SNMPv2c community, with the option to leave it empty to skip SNMP, and mention `New-MiraSnmpCredential` for v3.
+* Non-interactive: continue without SNMP and log `SNMP_NO_CREDENTIAL` as a warning.
+* `-NoSnmp`: skip SNMP silently.
+
+### 5.3 Data model
+
+All objects are created by factory functions in `Private/Core/Factories.ps1`. Property order below is the order in JSON.
+
+**`Mira.Device`**
+
+| Property | Type | Notes |
+|---|---|---|
+| `Id` | string | Stable identity key (§5.4), for example `mac:00a0c9123456` |
+| `Aliases` | string[] | All identifiers, typed: `chassis:...`, `basemac:...`, `mac:...`, `ip:...` |
+| `DisplayName` | string | `Name`, else `PrimaryIp` |
+| `Name` | string | `sysName` or LLDP `lldpRemSysName` |
+| `PrimaryIp` | string | IP that answered SNMP, else ICMP-alive IP, else lowest |
+| `IpAddresses` | string[] | Sorted numerically |
+| `MacAddresses` | string[] | Normalized `aabbccddeeff`, virtual and multicast removed |
+| `ChassisId` | string | Normalized; MAC subtype converted to MAC form |
+| `ChassisIdSubtype` | int | LLDP subtype (4 = MAC, 7 = local, ...) |
+| `SysObjectId` | string | |
+| `Description` | string | `sysDescr` |
+| `Model` | string | ENTITY-MIB chassis model, else vendor profile regex on `sysDescr` |
+| `SerialNumber` | string | ENTITY-MIB chassis serial |
+| `Location`, `Contact` | string | `sysLocation`, `sysContact` |
+| `UptimeSeconds` | long | From `sysUpTime` (TimeTicks / 100) |
+| `Role` | string | `Router`, `Switch`, `Host`, `Unmanaged` (LLDP placeholder, never contacted), `Unknown`. `Router` requires `ipForwarding = 1` **and** a layer 3 signal (`sysServices` bit or LLDP router capability), because Linux hosts with Docker also forward |
+| `Capabilities` | string[] | From `sysServices` and LLDP capabilities |
+| `Interfaces` | `Mira.Interface[]` | |
+| `LldpNeighbors` | object[] | Raw neighbor entries, resolved into links in phase 6 |
+| `Level` | int? | 0 core, 1 distribution, 2 access, 3+ endpoint, `$null` if flat |
+| `LevelName` | string | `Core`, `Distribution`, `Access`, `Endpoint`, `$null` |
+| `Reachability` | object | `Icmp` (bool), `Snmp` (bool), `SnmpVersion` (string), `RoundTripMs` (int?) |
+| `VendorProfile` | string | Name of the profile used |
+| `Sources` | string[] | `Icmp`, `Arp`, `Snmp`, `RouterArp`, `Lldp` |
+| `Errors` | string[] | Event codes that hit this device in this scan |
+| `LastSeen` | string | ISO 8601 UTC |
+
+**`Mira.Interface`**: `IfIndex`, `Name` (`ifName`), `Description` (`ifDescr`), `Alias` (`ifAlias`), `Type` (`ifType`), `MacAddress`, `SpeedMbps` (`ifHighSpeed`), `AdminStatus`, `OperStatus`.
+
+**`Mira.Link`**: `Id`, `SourceId`, `SourcePort`, `TargetId`, `TargetPort`, `Kind` (`Lldp` or `Subnet`), `Discovered` (event source).
+
+**`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`.
+
+**`Mira.ScanDiff`**: `ReferenceScanId`, `DifferenceScanId`, `Added` (`Mira.DeviceChange[]`), `Removed`, `Changed`, `LinksAdded`, `LinksRemoved`.
+
+**`Mira.DeviceChange`**: `ChangeType` (`Added`, `Removed`, `Changed`), `DeviceId`, `DisplayName`, `Properties` (array of `@{ Name; Old; New }`).
+
+**`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
+
+**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random hex characters). It sorts chronologically, so "latest" needs no extra index.
+
+### 5.4 Identity resolution (MVP M3)
+
+This is core logic and has a coverage target (§7.5).
+
+**Aliases.** Providers attach typed aliases to each partial device:
+
+| Alias | Strength | Origin |
+|---|---|---|
+| `chassis:<subtype>:<value>` (MAC subtype becomes `mac:`) | Strong | `lldpLocChassisId` |
+| `basemac:<mac>` | Strong | `dot1dBaseBridgeAddress` |
+| `mac:<mac>` | Strong | `ifPhysAddress`, ARP tables |
+| `ip:<address>` | Weak | ICMP, ARP, SNMP `ipAddrTable` |
+
+**Normalization.** MACs become lowercase 12-hex without separators. Excluded from identity (never used as alias): all zeros, broadcast, multicast (least significant bit of first octet set), VRRP `00005e0001xx` and `00005e0002xx`, HSRP `00000c07acxx`, HSRPv2 `00000c9ffxxx`, GLBP `0007b400xxxx`. Locally administered MACs (second-least significant bit of the first octet) are normal strong aliases inside one scan, but are ignored when comparing `MacAddresses` between scans. Do not exclude them from identity.
+
+**Merge algorithm** (`Merge-MiraDevice`, union-find over partial devices):
+
+1. Union two partials when they share a **strong** alias.
+2. IP rule, applied after step 1 and per IP in sorted order so the result never depends on input order:
+   * components **with** strong aliases that share an IP are never merged on that IP; if there are several, log `IDENTITY_IP_CONFLICT`;
+   * a component **without** strong aliases (for example an ICMP-only partial) joins the single strong component that has the IP; if several strong components have it, it joins the one that lists the IP in its own `ipAddrTable` (the device owns it), otherwise it stays separate and the conflict is logged;
+   * components without strong aliases that share an IP are merged with each other.
+3. Property precedence when merging: SNMP over ARP over ICMP. Collections (IPs, MACs, sources, errors) are unioned and sorted.
+4. Primary id: `chassis` (MAC form if subtype 4) over `basemac` over the lowest interface `mac` over ARP `mac` over `ip`.
+5. Output is deterministic: devices sorted by `Id`, all arrays sorted. Same input gives byte-identical JSON.
+
+A router answering on two IPs is merged through its `ipAddrTable` aliases and its chassis ID. A host seen only by ICMP and by a router ARP entry is merged on IP, then carries the MAC from the ARP entry.
+
+### 5.5 Topology (MVP M5)
+
+**Links** (`New-MiraTopology`):
+
+* For each device with LLDP data: each `lldpRemTable` entry yields a link from the local port (`lldpRemLocalPortNum` resolved through `lldpLocPortTable`, **not** assumed to equal `ifIndex`) to the remote chassis.
+* The remote chassis is resolved through the alias index. If unknown, MIRA creates a placeholder device with `Role = 'Unmanaged'`, `Sources = @('Lldp')`, name from `lldpRemSysName`. Placeholders are never contacted.
+* Links are deduplicated: A→B and B→A on the same port pair become one link (key: sorted `deviceId:port` pair).
+* MVP has no port map, so endpoints are attached to **subnet nodes** (`Kind = 'Subnet'`). Subnets come from the address and netmask pairs in routers' `ipAddrTable` that overlap the scope; addresses not covered by any router subnet fall back to the CIDR the user gave. Each subnet node is linked to the router that owns it. Nice-to-have 3 later replaces this with real switch-port links.
+
+**Levels** (`Resolve-MiraTopologyLevel`):
+
+1. Infrastructure nodes: devices with LLDP links whose LLDP capabilities include bridge or router, or whose `sysServices` has layer 2 or 3. Neighbors advertising only telephone, station or WLAN access point capability are endpoints.
+2. Per connected component, choose the core: devices listed in config `Topology.CoreDevices` (match on name, IP or id), else the node with the highest LLDP degree; ties go to `Role = Router`, then the lowest `Id`.
+3. Breadth-first search from the core: depth 0 is `Core`, depth 1 nodes that have further infrastructure neighbors are `Distribution`, all other infrastructure nodes are `Access`.
+4. Subnet nodes get level `maxInfraLevel + 1`, endpoints `maxInfraLevel + 2`.
+5. If there are no LLDP links at all, every `Level` is `$null`, `TopologyMode` is `Free`, `TOPOLOGY_FLAT` is logged, and the report uses vis-network's physics layout.
+
+### 5.6 Providers and the provider contract
+
+A provider is a private function `Invoke-Mira<Name>Provider` in `Providers/<Name>.ps1` that registers itself at module load:
+
+```powershell
+Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraIcmpProvider'
+```
+
+**Contract** (verified by `tests/Contract/Provider.Contract.Tests.ps1`, run against every registered provider with mocked transport):
+
+* Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, scope checker).
+* Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias.
+* Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
+* Must never throw for a single failing target: per-target failures become log entries plus a device `Errors` entry.
+* Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings.
+* Must not write files or output anything except `Mira.Device` objects.
+
+**Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Three facts shape the design:
+
+* Module functions are **not available** in those runspaces, so a worker cannot call `Write-MiraLog` or any other private function.
+* Pester **mocks do not reach** those runspaces, so code inside a worker cannot be mocked.
+* A `ScriptBlock` **cannot be passed** with `$using:` into `-Parallel` (PowerShell refuses it, because script blocks are bound to the runspace that created them).
+
+Therefore:
+
+* Each worker is a self-contained script block stored in `$script:MiraWorkers` (`Icmp`, `SnmpWalk`, later `TcpProbe`). Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
+* Every work item is a hashtable that carries everything the worker needs (address, timeouts, port, credential, log queue), so workers need no `$using:` except for the worker source text.
+* One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n>`. In parallel mode it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. With config `Parallel = $false` it calls the stored script block in a plain loop, which helps debugging.
+* `Invoke-MiraWorker` is the **mock boundary**: unit and contract tests mock it and return fixture data, so provider logic is fully testable without network or runspaces. The workers themselves are covered by integration tests against the lab.
+* Parsing and object creation happen in the main runspace in pure, unit-tested functions (`ConvertFrom-MiraSnmpSystem`, `ConvertFrom-MiraLldpRemoteTable`, ...).
+* Workers report log events by enqueueing hashtables into the `ConcurrentQueue[hashtable]` they received in their item. The main runspace drains it (§5.10).
+* Progress is updated in a downstream `ForEach-Object` in the main runspace that counts streamed results.
+
+```powershell
+function Invoke-MiraWorker {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateScript({ $script:MiraWorkers.ContainsKey($_) }, ErrorMessage = 'Unknown worker "{0}".')]
+        [string] $Name,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [hashtable[]] $InputObject,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(1, 256)]
+        [int] $ThrottleLimit,
+
+        [Parameter()]
+        [string] $Activity = $Name
+    )
+
+    $total = $InputObject.Count
+    if ($total -eq 0) {
+        return
+    }
+
+    # Counts results as they stream in, so progress and log flushing happen during the run.
+    $state = @{ Done = 0 }
+    $track = {
+        process {
+            $state.Done++
+            if ($state.Done % 32 -eq 0 -or $state.Done -eq $total) {
+                Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Status "$($state.Done) / $total" -PercentComplete ($state.Done / $total * 100)
+                Sync-MiraLog
+            }
+            $_
+        }
+    }
+
+    if ($script:MiraConfig.Parallel) {
+        $workerText = $script:MiraWorkers[$Name].ToString()
+        $InputObject | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
+            $worker = [scriptblock]::Create($using:workerText)
+            & $worker -Item $_
+        } | & $track
+    }
+    else {
+        $worker = $script:MiraWorkers[$Name]
+        $InputObject | ForEach-Object -Process { & $worker -Item $_ } | & $track
+    }
+
+    Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Completed
+}
+```
+
+ICMP worker (stored in `$script:MiraWorkers.Icmp`):
+
+```powershell
+{
+    param([hashtable] $Item)
+
+    $ping = [System.Net.NetworkInformation.Ping]::new()
+    try {
+        $reply = $ping.Send($Item.Address, $Item.TimeoutMs)
+        $alive = $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success
+        [pscustomobject]@{
+            Address     = $Item.Address
+            Alive       = $alive
+            RoundTripMs = if ($alive) { [int]$reply.RoundtripTime } else { $null }
+        }
+    }
+    catch {
+        $Item.LogQueue.Enqueue(@{ Level = 'Debug'; EventCode = 'ICMP_ERROR'; Target = $Item.Address; Message = $_.Exception.Message })
+        [pscustomobject]@{ Address = $Item.Address; Alive = $false; RoundTripMs = $null }
+    }
+    finally {
+        $ping.Dispose()
+    }
+}
+```
+
+`Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`; the default is chosen in PoC 3 and recorded in `docs/poc/03-icmp-sweep.md`. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method.
+
+**SNMP provider details.**
+
+* All reads are subtree walks (`Messenger.BulkWalk` for v2c and v3, `WalkMode.WithinSubtree`), including scalar groups, so there is one transport code path.
+* **Probe first, cheaply.** Most addresses in a network are hosts without SNMP. Each candidate first gets a single `sysObjectID` request per credential with `Snmp.ProbeTimeoutMs` (default 1000) and **no retries**, at `Snmp.ProbeThrottleLimit` (default 64). Only devices that answer get the full walks, with normal timeouts, retries and the lower `Snmp.ThrottleLimit`.
+* Credentials are tried in the order the user gave and the first one that answers is used for that device. Each extra credential multiplies probe time on silent hosts and may trigger authentication-failure alarms, so the docs recommend one credential per scan.
+* A wrong v2c community looks exactly like a timeout (agents drop such requests silently), so it is reported as `SNMP_TIMEOUT` with a remediation that mentions the community. Only v3 can report `SNMP_AUTH_FAILED` (unknown user or wrong digest in the agent's report).
+* Each walk is independent with retries and backoff (§5.11). A failed walk logs `SNMP_WALK_PARTIAL` and the scan continues.
+* Per-device time budget (`Snmp.DeviceTimeBudgetSeconds`, default 60). Exceeded: `SNMP_DEVICE_BUDGET_EXCEEDED`.
+* Router ARP tables are walked on every device with `ipForwarding = 1`. Entries outside scope are dropped and counted (`TARGET_OUT_OF_SCOPE`, one summary entry per router, not one per address).
+* Pass 2 probes in-scope addresses learned from router ARP that were not probed in pass 1. `Snmp.DiscoveryPasses` (default 2) caps this.
+* Worker output is a list of varbinds as plain objects: `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled.
+* Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged.
+
+The exact SharpSnmpLib API is verified in PoC 1. Expected shape (from the SharpSnmpLib v3 tutorial):
+
+```powershell
+# v2c
+$result = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+$null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
+    [Lextm.SharpSnmpLib.VersionCode]::V2,
+    $endpoint,                                             # [System.Net.IPEndPoint]
+    [Lextm.SharpSnmpLib.OctetString]::new($community),
+    [Lextm.SharpSnmpLib.OctetString]::Empty,               # context name
+    [Lextm.SharpSnmpLib.ObjectIdentifier]::new($rootOid),
+    $result,
+    $timeoutMs,
+    $maxRepetitions,
+    [Lextm.SharpSnmpLib.Messaging.WalkMode]::WithinSubtree,
+    $null,                                                 # privacy provider (v3 only)
+    $null)                                                 # report message (v3 only)
+
+# v3 authPriv: discovery first, then the same call with a privacy provider and the report
+$discovery = [Lextm.SharpSnmpLib.Messaging.Messenger]::GetNextDiscovery([Lextm.SharpSnmpLib.SnmpType]::GetBulkRequestPdu)
+$report    = $discovery.GetResponse($timeoutMs, $endpoint)
+$auth      = [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($authPassword))
+$privacy   = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($privacyPassword), $auth)
+```
+
+**Minimum v3 support: SHA-1 authentication with AES-128 privacy.** Stronger algorithms the pinned SharpSnmpLib version supports (SHA-2 family, AES-192/256) are added on top, and PoC 1 lists them. MD5 and DES are **not offered**. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
+
+**Vendor profiles** (`Data/vendors/*.json`, validated against `vendor-profile.v1.schema.json` at load):
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "netsnmp",
+  "match": { "sysObjectIdPrefixes": ["1.3.6.1.4.1.8072."] },
+  "priority": 10,
+  "extraWalks": [],
+  "fields": {
+    "Model": { "sysDescrRegex": "^Linux\\s+\\S+\\s+(?<value>\\S+)" }
+  }
+}
+```
+
+`generic.json` (priority 0) matches everything and defines the standard-MIB behaviour. The profile with the highest priority whose prefix matches `sysObjectID` wins. Adding a vendor is adding one file. An invalid profile is skipped with `VENDOR_PROFILE_INVALID` and does not stop the module from loading.
+
+### 5.7 Storage and the storage contract
+
+* Data root: `$env:MIRA_HOME` if set (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`.
+* Layout: `scans/<ScanId>.json`, `reports/<ScanId>.html` and `.csv`, `logs/<yyyyMMdd>/<ScanId>.jsonl`, `mira.lock`, optional `mira.config.psd1`.
+* On Linux and macOS the data root is created with mode `700` and files with `600` (`[System.IO.File]::SetUnixFileMode`). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
+* **Atomic writes**: write to a temp file in the same directory, set its Unix mode (600) **before** the move, then `[System.IO.File]::Move($tmp, $path, $true)`. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
+* When `MIRA_HOME` points to a custom location, MIRA does not change permissions on existing folders; on Unix it warns if the folder is readable by other users.
+* **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`. A second scan fails fast with `SCAN_LOCKED`.
+* **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
+
+**Storage contract** (`Storage/Json.ps1` registers with `Register-MiraStorage -Name 'Json'`): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
+
+**Snapshot format**:
+
+```json
+{
+  "SchemaVersion": 1,
+  "ScanId": "20261124T101500Z-1a2b3c4d",
+  "MiraVersion": "1.0.0",
+  "StartedAt": "2026-11-24T10:15:00.0000000Z",
+  "FinishedAt": "2026-11-24T10:16:42.1234567Z",
+  "Parameters": { "Subnets": ["198.18.1.0/24"], "Exclude": [], "SnmpEnabled": true, "CredentialNames": ["lab-v2c"] },
+  "Summary": { "DevicesFound": 55, "UnmanagedNeighbors": 1, "SnmpDevices": 15, "TopologyMode": "Hierarchical" },
+  "Devices": [],
+  "Links": []
+}
+```
+
+* Serialized with `ConvertTo-Json -Depth 12`. A test asserts no depth-truncation warning on the largest fixture.
+* Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
+* `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
+
+### 5.8 History and diff (MVP M4)
+
+* `Compare-MiraSnapshot` builds a dictionary of reference devices by `Id` and by every strong alias.
+* Matching order for each device of the newer scan: same `Id`; else a shared strong alias; else, only if the device has no strong alias, the same IP with a reference device that also has no strong alias. Several candidates: the one with most shared aliases, plus `DIFF_AMBIGUOUS_MATCH`.
+* A host that changed IP but kept its MAC is **Changed**, not Removed plus Added.
+* Compared properties (logical keys, configurable in `Diff.Properties`): `Name`, `Model`, `Description`, `SerialNumber`, `IpAddresses` (as set), `MacAddresses` (as set, locally administered ignored), `Interfaces` (set of interface names), `Level`, `Neighbors` (set of neighbor ids from links), `SnmpReachable` (`Reachability.Snmp`). Never compared: `UptimeSeconds`, `RoundTripMs`, `LastSeen`.
+* A lower `UptimeSeconds` on a matched device adds a synthetic property change `Rebooted`.
+* Links are compared by link key.
+* **Migration**: `ConvertTo-MiraSnapshotCurrent` upgrades older `SchemaVersion`s step by step through a registry of migration functions (`v1 → v2`, ...). A snapshot with a newer `SchemaVersion` than the module supports fails with `SNAPSHOT_VERSION_UNSUPPORTED` and a message to update MIRA. Even with only v1 existing, the mechanism is implemented and tested with a synthetic v0 fixture.
+
+### 5.9 Report (MVP M5)
+
+**Model.** `ConvertTo-MiraReportModel` (pure function) produces a camelCase model for JavaScript: `meta`, `strings` (UI texts from `Data/report/strings/<culture>.json`), `nodes` (id, label, level, group, tooltip fields), `edges`, `devices` (table rows), `changes`, `errors`. Report code never reads snapshots directly.
+
+**Template.** `Data/report/template.html` with four literal placeholders, replaced with `.Replace()`:
+
+| Placeholder | Content |
+|---|---|
+| `<!--MIRA:CSP-->` | `<meta http-equiv="Content-Security-Policy" ...>` with script hashes |
+| `/*MIRA:VIS*/` | `vis-network.min.js` |
+| `/*MIRA:APP*/` | `report.js` |
+| `{{MIRA_DATA}}` | Report model JSON, inside `<script type="application/json" id="mira-data">` |
+
+**Injection safety**:
+
+* Model JSON is produced with `ConvertTo-Json -Depth 12 -Compress -EscapeHandling EscapeHtml`, so `<`, `>`, `&`, `'` and `"` inside strings are written as Unicode escapes (`\u003c`, `\u003e`, `\u0026`, ...). A device named `</script><script>alert(1)</script>` cannot close the data block.
+* `report.js` reads the block with `JSON.parse(document.getElementById('mira-data').textContent)` and writes every value with `textContent` or `document.createTextNode`. `innerHTML`, `insertAdjacentHTML`, `eval` and `new Function` are forbidden (a unit test greps `report.js` for them).
+* vis-network tooltips are built as DOM elements filled with `textContent`, not HTML strings.
+* **Content Security Policy**: `default-src 'none'; script-src 'sha256-<vis>' 'sha256-<app>'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`. Hashes are computed at render time:
+
+  ```powershell
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($scriptText)
+  $hash  = [Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($bytes))
+  ```
+
+  The hash is computed over the exact text placed between `<script>` and `</script>` after all replacements, as UTF-8 without BOM; any later change to that text breaks the hash, which a test checks. The `application/json` data block is not executed, so it needs no hash. The report therefore cannot load or send anything over the network, even if injection slipped through. PoC 4 confirms vis-network runs under this policy (for example that it does not use `eval`).
+
+**Features**: header with scan metadata and counts, topology (hierarchical layout `direction: 'UD'` with `level` per node when `TopologyMode = 'Hierarchical'`, physics otherwise; clustering per subnet node for large networks), device table with free-text search and filters (level, role, source, subnet, changed only), changes panel (added, removed, changed with old and new values), errors panel (unreachable SNMP, timeouts). Timestamps are stored in UTC and shown in the viewer's local time.
+
+**CSV export**:
+
+* One row per device, flat columns (`Id`, `DisplayName`, `PrimaryIp`, `IpAddresses` joined with `; `, `MacAddresses`, `Model`, `Description`, `Level`, `Role`, `Sources`, `LastSeen`, `ChangeType`).
+* Every text value goes through `Protect-MiraCsvValue`: values starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'`.
+* `ConvertTo-Csv -UseQuotes Always`, UTF-8 with BOM (so Excel shows accents correctly), delimiter from `-UseCulture` (semicolon in Belgian Excel) or comma by default.
+
+### 5.10 Logging
+
+* Format: JSON Lines, one object per line: `ts` (ISO 8601 UTC), `level`, `scanId`, `event`, `message`, and optional `target`, `provider`, `durationMs`, `data`.
+* **One writer**: `Write-MiraLog` and workers only enqueue into a `ConcurrentQueue[hashtable]`. `Sync-MiraLog` drains the queue with a single `StreamWriter` (UTF-8 without BOM). It runs between phases, every 500 ms inside long phases (from the progress loop), and in the `finally` block.
+* Mirroring to streams: `Debug` → `Write-Debug`, `Information` → `Write-Verbose`, `Warning` → `Write-Warning`, `Error` → `Write-Error` (non-terminating).
+* Redaction (defense in depth): `data` keys matching `(?i)pass|secret|community|token|key|credential` are replaced by `"[redacted]"`. The canary test (§7.6) is the real guarantee.
+* Event catalog: `Data/events.psd1` maps each code to a default level. Messages and remediation texts live in `en-US/Mira.Strings.psd1`, loaded with `Import-LocalizedData`. A unit test asserts every code used in `src/` exists in both files.
+* **Localization** (English only for now, structure ready for more languages):
+  * User-facing text (event messages, remediation texts, warnings, errors, prompts, report UI) never appears inline in code. Debug and verbose messages meant for developers may stay inline English.
+  * Strings live in `en-US/Mira.Strings.psd1` and are loaded with `Import-LocalizedData -BindingVariable`. It looks for the current `$PSUICulture` folder (and its parent culture, such as `nl` for `nl-BE`), but it does **not** fall back to `en-US` by itself, so `Initialize-MiraModule` retries with `-UICulture 'en-US'` when the first call fails. Adding Dutch later means adding `nl-BE/Mira.Strings.psd1` and `nl-BE/about_Mira.help.txt`, with no code change.
+  * The report reads its UI texts from `Data/report/strings/<culture>.json`, embedded at render time. `Export-MiraReport` gets a `-Language` parameter (default: current UI culture, falling back to `en-US`).
+  * Command help (`Get-Help`) stays English comment-based help. Do not add platyPS.
+  * A unit test asserts every key in `en-US/Mira.Strings.psd1` is used and every key used exists, so a future translation has a complete, checked key list.
+* Retention: log folders older than `Logging.RetentionDays` (default 30) are removed after a scan.
+
+### 5.11 Configuration, retries and timeouts
+
+`Data/defaults.psd1`:
+
+```powershell
+@{
+    SchemaVersion = 1
+    Parallel      = $true
+    Scope         = @{ MaxAddresses = 65536 }
+    Icmp          = @{ Method = 'TestConnection'; TimeoutMs = 1000; ThrottleLimit = 64 }
+    Arp           = @{ Enabled = $true }
+    Snmp          = @{
+        Port                    = 161
+        ProbeTimeoutMs          = 1000
+        ProbeThrottleLimit      = 64
+        TimeoutMs               = 2000
+        Retries                 = 2
+        BackoffBaseMs           = 250
+        MaxRepetitions          = 25
+        ThrottleLimit           = 16
+        DeviceTimeBudgetSeconds = 60
+        DiscoveryPasses         = 2
+    }
+    Topology      = @{ CoreDevices = @() }
+    Storage       = @{ Backend = 'Json'; SnapshotRetention = 0 }
+    Logging       = @{ Level = 'Information'; RetentionDays = 30 }
+    Report        = @{ Formats = @('Html', 'Csv') }
+    Diff          = @{ Properties = @('Name', 'Model', 'Description', 'SerialNumber', 'IpAddresses', 'MacAddresses', 'Interfaces', 'Level', 'Neighbors', 'SnmpReachable') }
+}
+```
+
+* User overrides: `mira.config.psd1` in the data root, or `-ConfigPath`. Loaded with `Import-PowerShellDataFile` (no code execution), deep-merged over defaults.
+* `Test-MiraConfiguration` validates types and ranges and reports the full key path in errors (`Snmp.TimeoutMs must be between 100 and 60000, got 0`). Invalid config is fatal: `CONFIG_INVALID`.
+* SNMP throttle is deliberately lower than ICMP throttle to avoid overloading weak devices.
+* `Invoke-MiraWithRetry`: attempts = 1 + `Retries`, delay `BackoffBaseMs * 2^n` plus random jitter of up to 100 ms. Inside parallel workers the same logic is inlined (module functions are not available there).
+
+### 5.12 Scope and allow-list
+
+* `Resolve-MiraScope` accepts IPv4 CIDR (`10.0.0.0/24`) and single addresses. Invalid input fails parameter validation with an example of valid input.
+* Network and broadcast addresses are excluded for prefixes shorter than /31.
+* Total size above `Scope.MaxAddresses` fails with `SCOPE_TOO_LARGE` and tells the user how to raise the limit. There is no `-Force` that bypasses it silently.
+* `-Exclude` removes addresses or ranges.
+* `Test-MiraTargetInScope` is the **single** check used by every provider and by the merge step. Router ARP entries outside scope are ignored.
+
+---
+
+## 6. Security model (summary)
+
+| Threat | Measure | Verified by |
+|---|---|---|
+| Credentials leak to disk or logs | SecureString in memory only, converted inside workers just before use, never in snapshot/log/report, redaction | Canary test (§7.6) |
+| SNMPv2c community sniffed | Docs recommend SNMPv3 authPriv with read-only accounts; v2c works but logs `SNMP_V2C_IN_USE` once per scan as information | Docs review, unit test for log entry |
+| Malicious device names (XSS) | `EscapeHandling EscapeHtml`, `textContent` only, strict CSP with hashes | Injection tests (P8) |
+| Malicious device names (CSV formulas) | `Protect-MiraCsvValue` | Unit tests (P8) |
+| Scanning outside permission | Explicit subnets, size limit, allow-list check in every provider, `-WhatIf` | Contract tests, scope tests |
+| Overloading weak devices | Low SNMP throttle, per-device time budget, bulk size limit | Config tests, integration test with slow device |
+| Network layout exposed via files | Data root restricted to the user (700/600 on Unix) | Unit test on Linux |
+| Tampered dependencies | Pinned versions, SHA-256 check at build, `pip --require-hashes`, actions pinned by commit SHA | Build fails on mismatch |
+| `SecureString` not encrypted on Linux/macOS | Documented in `about_Mira`; emphasis on least privilege (read-only SNMP accounts) | Docs |
+
+---
+
+## 7. Testing strategy
+
+### 7.1 Layers
+
+| Layer | Location | Runs on | Network | Purpose |
+|---|---|---|---|---|
+| Unit | `tests/Unit` | Windows + Linux CI | none, all transport mocked | Parsing, identity, diff, topology, report model, config, scope, logging |
+| Contract | `tests/Contract` | Windows + Linux CI | none | Every provider and storage backend meets its contract |
+| Build | `tests/Build` | Windows + Linux CI | none | The built module loads, exports exactly the public commands, and runs a mocked smoke scan |
+| Integration | `tests/Integration` | Linux CI | lab range only | End-to-end scans against snmpsim |
+| Browser | `tests/Browser` | Linux CI (integration job) | none (opens a local report file) | Generated report works in a real browser |
+| Performance (informational) | `tests/Performance` | Manual / nightly | none (generated data) or lab | Timings recorded, not gating |
+
+### 7.2 The lab (snmpsim)
+
+* **Address range**: `198.18.0.0/15` (RFC 2544 benchmarking range), so lab traffic can never collide with real networks. Subnets: `198.18.1.0/24` management, `198.18.10.0/24` to `198.18.12.0/24` users, `198.18.20.0/24` servers.
+* **Linux network setup** (`lab/Start-MiraLab.ps1`, needs `sudo`):
+
+  ```bash
+  sudo ip link add mira-lab0 type dummy
+  sudo ip link set mira-lab0 up
+  sudo ip route add blackhole 198.18.0.0/15          # unassigned lab addresses fail fast
+  sudo ip addr add 198.18.1.1/32 dev mira-lab0        # one /32 per simulated alive address
+  ```
+
+  Assigned addresses answer ping, unassigned ones are unreachable. This simulates alive and dead hosts realistically.
+* **SNMP devices**: snmpsim binds to `<deviceIp>:1161` (unprivileged port; MIRA's `Snmp.Port` is set to 1161 in integration tests). PoC 2 decides between one `snmpsim-command-responder` with one `--agent-udpv4-endpoint` per device and transport-based data selection, or one responder process per SNMP device (fallback; fine for up to 20 devices).
+* **Generator** `lab/New-MiraLabData.ps1 -Topology lab/topologies/small.json -OutputPath lab/out` produces:
+  * one `.snmprec` file per SNMP device (system group, ifTable, ifXTable, ipAddrTable, ipForwarding, LLDP local and remote tables, bridge base address, ENTITY-MIB chassis entries, router ARP tables);
+  * `lab.manifest.json` (addresses to assign, endpoints, credentials **names** only);
+  * `expected.json`: the oracle for integration tests (expected devices, merged identities, links, levels, counts).
+* **`small` topology** (MVP gate: at least 50 simulated devices over several subnets):
+
+  | Kind | Count | Notes |
+  |---|---|---|
+  | Core switch | 1 | LLDP to both distribution switches |
+  | Distribution switch | 2 | |
+  | Access switch | 6 | |
+  | Router / firewall | 1 | `ipForwarding = 1`, ARP table with all user hosts, answers SNMP on two IPs, VRRP virtual MAC entry for the gateway |
+  | Linux server (net-snmp profile, LLDP) | 3 | |
+  | Printer (SNMP, no LLDP) | 2 | |
+  | Hosts answering ping | 20 | |
+  | Hosts only in router ARP (ping blocked) | 20 | |
+  | **Total** | **55** | 4 user/server subnets plus management |
+
+  Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device (snmpsim delay variation) that must hit the timeout path, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3 authPriv device plus one v3 device with a wrong password configured in the test credential (`SNMP_AUTH_FAILED`), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
+* **`small-v2` topology** for history tests: one host removed, one host added, one host with a new IP but the same MAC, a printer with a new `sysDescr` (firmware), a server with a lower uptime (reboot), one access switch moved to the other distribution switch.
+* **`small-nolldp` topology**: `small` with all LLDP data removed, to prove the free-layout fallback.
+* **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report.
+
+### 7.3 Unit test conventions (Pester 6)
+
+* Pester 6 runs discovery per file: **every test file is self-contained**. It imports the module in `BeforeAll` through `tests/Helpers/TestHelpers.psm1`, sets `$env:MIRA_HOME` to a `TestDrive:` folder, and restores the previous value in `AfterAll`.
+* Unit and contract tests import the **source** module (`src/Mira/Mira.psd1`), so code coverage maps to the source files. A separate small suite (`tests/Build`) imports the **built** module and checks loading, exports, formats and one smoke scan with mocked workers.
+* The module name is read from the helper (`Mira`, or `PSMira` if renamed in P0.1), never hard-coded in `InModuleScope`.
+* Use the new `Should-*` assertions for new tests (for example `Should-Be`, `Should-BeEquivalent`, `Should-HaveType`). Pass collections with `-Actual` when their type matters, because piping unwraps single-item collections. Use `Should -Invoke` for mocks (Pester 6 removed `Assert-MockCalled`).
+* Pester 6 rules that break v5 habits:
+  * **Mocks no longer fall through.** A call to a mocked command that matches no `-ParameterFilter` fails. Every filtered mock therefore gets a default mock without filter next to it.
+  * An empty or `$null` `-ForEach` throws unless `-AllowNullOrEmptyForEach` is set.
+  * Only one `BeforeAll`, `BeforeEach`, `AfterAll` and `AfterEach` per block.
+  * Mocks only apply in the runspace that defines them, which is why `Invoke-MiraWorker` is the mock boundary (§5.6).
+* **Do not use Pester's own parallel runner** (`Run.Parallel`): it is experimental and can drop test files from the results without reporting a failure.
+* **Guard against silently missing tests**, whatever the runner: the `UnitTest` and `IntegrationTest` tasks fail when the Pester result has a failed or not-run container (`FailedContainersCount`), or when the number of executed tests drops below the count recorded in `tests/expected-test-count.txt` (updated deliberately in the same PR that adds or removes tests).
+* Private functions are tested with `InModuleScope Mira { ... }`.
+* Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls.
+* Fixtures in `tests/Fixtures/snmp/*.json` use the same varbind shape the worker returns, so fixtures and live data are interchangeable. `tests/Helpers/Export-MiraSnmpFixture.ps1` records them from the lab.
+* For commands that do not exist on the test platform (`Get-NetNeighbor` on Linux, later `Get-ADComputer`), define an empty stub function in `BeforeAll` and mock it.
+* Data-driven tests use `-ForEach`.
+* Snapshot and report-model tests use golden files: the generator output is compared with `Should-BeEquivalent`. Golden files are regenerated only by a deliberate helper, never automatically.
+
+```powershell
+BeforeAll {
+    Import-Module -Name "$PSScriptRoot/../../Helpers/TestHelpers.psm1" -Force
+    Import-MiraTestModule                      # imports src/Mira/Mira.psd1 and sets $script:MiraModuleName
+    $script:previousHome = $env:MIRA_HOME
+    $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+}
+
+AfterAll {
+    $env:MIRA_HOME = $script:previousHome
+}
+
+Describe 'Merge-MiraDevice' {
+    It 'merges an ICMP-only partial and an ARP partial on the same IP' {
+        InModuleScope Mira {
+            $icmp = New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp'
+            $arp  = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9123456' -Source 'Arp'
+
+            $result = @(Merge-MiraDevice -Partial $icmp, $arp)
+
+            $result.Count | Should-Be 1
+            $result[0].Id | Should-Be 'mac:00a0c9123456'
+            $result[0].Sources | Should-BeEquivalent @('Arp', 'Icmp')
+        }
+    }
+
+    It 'does not merge two devices with different MACs that claim the same IP' {
+        InModuleScope Mira {
+            Mock Write-MiraLog
+            $a = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9000001' -Source 'Arp'
+            $b = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9000002' -Source 'Snmp'
+
+            @(Merge-MiraDevice -Partial $a, $b).Count | Should-Be 2
+            Should -Invoke Write-MiraLog -ParameterFilter { $EventCode -eq 'IDENTITY_IP_CONFLICT' } -Times 1 -Exactly
+        }
+    }
+}
+```
+
+### 7.4 Browser tests (Playwright, CI only)
+
+* Written in Python with `pytest` and Playwright. Pinned with hashes in `lab/requirements.txt`; Chromium installed in CI with `python -m playwright install --with-deps chromium`. `tests/Browser/conftest.py` defines a `--report-dir` option that points to the reports produced by the integration tests.
+* Input: the report generated by the integration scan of the `small` lab, opened through `file://`. No server, no network.
+* Checks:
+  * no console errors and no CSP violations;
+  * the number of rendered topology nodes and edges equals `expected.json`;
+  * search for a known device name filters the table to that device;
+  * the level and "changed only" filters work after the `small-v2` scan;
+  * the malicious-name device is shown as literal text and no script from it runs (a `window` flag set by the payload stays undefined);
+  * the hierarchical layout is used for the `small` lab and the free layout for `small-nolldp`.
+* A failing browser test fails the integration job. Screenshots of failures are uploaded as CI artifacts.
+
+### 7.5 Coverage
+
+* Target: **80 % line coverage** on core logic: `Private/Scope`, `Private/Identity`, `Private/Diff`, `Private/Topology`, the SNMP parsers in `Private/Snmp`, and `Providers/*` parsing paths.
+* Pester 6 code coverage (Profiler tracer, the v6 default) in Cobertura format, uploaded as a CI artifact. `CodeCoverage.Path` lists the source folders above explicitly; coverage is only measured on the files that tests actually load, which is why unit tests import `src/Mira`. The build fails below 80 % on those paths. Whole-module coverage is reported for information.
+
+### 7.6 Security tests
+
+* **Canary**: integration tests use a community and v3 passwords that start with `MIRA-CANARY-`. After a scan, every file under `MIRA_HOME` plus captured streams are searched for `MIRA-CANARY`. Any hit fails the build.
+* **Injection**: the malicious-name device must appear in the report only in escaped form; the HTML must contain exactly the expected number of `</script>` tags; the CSV cell must start with `'=`.
+* **Static checks**: `report.js` contains no `innerHTML`, `insertAdjacentHTML`, `eval(`, `new Function`; `src/` contains no `Write-Host`, no `Invoke-Expression`, and converts `SecureString` to plain text only inside the SNMP worker (and later the N6 notification sender).
+* **Scope**: contract tests assert providers never hand out-of-scope targets to `Invoke-MiraWorker` (mock it and assert the addresses in `-InputObject`).
+
+---
+
+## 8. Build, dependencies and CI/CD
+
+### 8.1 `build/build.ps1`
+
+Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
+
+| Task | Does |
+|---|---|
+| `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -TrustRepository -Scope CurrentUser` if missing |
+| `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
+| `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule`), copies manifest, formats, data, help, `lib/` and `Data/report/vendor/`; asserts `FunctionsToExport` equals the file names in `Public/` |
+| `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts |
+| `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML and Cobertura output in `out/test-results`, coverage gate |
+| `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
+| `Package` | `out/Mira-<version>.zip` containing the `Mira` folder, plus `SHA256SUMS.txt` |
+
+`build/dependencies.psd1` (versions and hashes are filled in during P0.2 and then never changed without a PR):
+
+```powershell
+@{
+    SharpSnmpLib = @{
+        Package    = 'Lextm.SharpSnmpLib'
+        Version    = '<exact latest stable, confirmed in P0.2>'
+        Url        = 'https://api.nuget.org/v3-flatcontainer/lextm.sharpsnmplib/{0}/lextm.sharpsnmplib.{0}.nupkg'
+        Sha256     = '<sha256 of the .nupkg>'
+        Extract    = 'lib/net8.0/SharpSnmpLib.dll'     # confirm the target framework folder in P0.2
+        License    = 'MIT'
+        TargetPath = 'src/Mira/lib/SharpSnmpLib.dll'
+    }
+    VisNetwork   = @{
+        Package    = 'vis-network'
+        Version    = '<exact, confirmed in P0.2>'
+        Url        = 'https://registry.npmjs.org/vis-network/-/vis-network-{0}.tgz'
+        Sha256     = '<sha256 of the .tgz>'
+        Extract    = 'package/standalone/umd/vis-network.min.js'
+        License    = 'Apache-2.0 OR MIT (used under MIT)'
+        TargetPath = 'src/Mira/Data/report/vendor/vis-network.min.js'
+    }
+    DevModules   = @{
+        Pester           = '<exact 6.x, at least 6.2.0>'
+        PSScriptAnalyzer = '<exact>'
+    }
+}
+```
+
+When filling in a hash for the first time, cross-check it with the publisher's own metadata (npm `dist.integrity`, NuGet catalog `packageHash`) and note both in the PR.
+
+`build/PSScriptAnalyzerSettings.psd1` (do not enable `PSAlignAssignmentStatement`; it conflicts with `PSUseConsistentWhitespace`):
+
+```powershell
+@{
+    IncludeDefaultRules = $true
+    Severity            = @('Error', 'Warning', 'Information')
+    Rules               = @{
+        PSPlaceOpenBrace           = @{ Enable = $true; OnSameLine = $true; NewLineAfter = $true; IgnoreOneLineBlock = $true }
+        PSPlaceCloseBrace          = @{ Enable = $true; NewLineAfter = $false; IgnoreOneLineBlock = $true; NoEmptyLineBefore = $false }
+        PSUseConsistentIndentation = @{ Enable = $true; Kind = 'space'; IndentationSize = 4; PipelineIndentation = 'IncreaseIndentationForFirstPipeline' }
+        PSUseConsistentWhitespace  = @{ Enable = $true; CheckOpenBrace = $true; CheckOpenParen = $true; CheckOperator = $true; CheckSeparator = $true; CheckPipe = $true; CheckInnerBrace = $true }
+        PSUseCorrectCasing         = @{ Enable = $true }
+        PSProvideCommentHelp       = @{ Enable = $true; ExportedOnly = $true; BlockComment = $true; Placement = 'begin' }
+    }
+}
+```
+
+### 8.2 Module manifest essentials
+
+```powershell
+@{
+    RootModule           = 'Mira.psm1'
+    ModuleVersion        = '0.1.0'
+    GUID                 = '<generate once with New-Guid and never change>'
+    Author               = '<NAAM>'
+    Copyright            = '(c) <JAAR> <NAAM>. MIT License.'
+    Description          = 'MIRA: network discovery, inventory, hierarchical topology and change reporting without a server.'
+    PowerShellVersion    = '7.6'
+    CompatiblePSEditions = @('Core')
+    RequiredAssemblies   = @('lib/SharpSnmpLib.dll')
+    FormatsToProcess     = @('Formats/Mira.format.ps1xml')
+    FunctionsToExport    = @('Compare-MiraScan', 'Export-MiraReport', 'Get-MiraDevice', 'Get-MiraLog', 'Get-MiraScan', 'New-MiraSnmpCredential', 'Start-MiraScan')
+    CmdletsToExport      = @()
+    VariablesToExport    = @()
+    AliasesToExport      = @()
+    PrivateData          = @{
+        PSData = @{
+            Tags         = @('network', 'inventory', 'discovery', 'snmp', 'lldp', 'topology', 'PSEdition_Core', 'Windows', 'Linux', 'MacOS')
+            LicenseUri   = '<repo>/blob/main/LICENSE'
+            ProjectUri   = '<repo>'
+            ReleaseNotes = '<repo>/blob/main/CHANGELOG.md'
+        }
+    }
+}
+```
+
+Exports are always explicit lists (no wildcards): faster module loading and a stable public surface. `RequiredAssemblies` is added in P0.2, once `Fetch` provides the DLL; before that, import would fail on the missing file.
+
+Dev loader `src/Mira/Mira.psm1`:
+
+```powershell
+Set-StrictMode -Version 3.0
+
+foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
+    $folderPath = Join-Path -Path $PSScriptRoot -ChildPath $folder
+    if (Test-Path -LiteralPath $folderPath) {
+        $files = Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File -Recurse | Sort-Object -Property FullName
+        foreach ($file in $files) {
+            . $file.FullName
+        }
+    }
+}
+
+Initialize-MiraModule
+```
+
+`Initialize-MiraModule` loads the event catalog, localized strings, vendor profiles and registers providers and storage. It does no network or disk writes.
+
+### 8.3 CI (`.github/workflows/ci.yml`)
+
+```yaml
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # Also test on the minimum supported version (7.6) when the runner ships a newer pwsh, see note below.
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@<commit-sha>   # pin by full commit SHA, note the tag in a comment
+      - name: Require PowerShell 7.6
+        shell: pwsh
+        run: if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw "PowerShell 7.6 or later required, found $($PSVersionTable.PSVersion)" }
+      - name: Build, analyze, unit and contract tests
+        shell: pwsh
+        run: ./build/build.ps1 -Task Bootstrap, Fetch, Build, Analyze, UnitTest
+      - uses: actions/upload-artifact@<commit-sha>
+        if: always()
+        with:
+          name: unit-results-${{ matrix.os }}
+          path: out/test-results
+  integration:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit-sha>
+      - uses: actions/setup-python@<commit-sha>
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r lab/requirements.txt
+      - name: Build module
+        shell: pwsh
+        run: ./build/build.ps1 -Task Bootstrap, Fetch, Build
+      - name: Start lab
+        shell: pwsh
+        run: ./lab/Start-MiraLab.ps1 -Topology small
+      - name: Integration tests
+        shell: pwsh
+        run: ./build/build.ps1 -Task IntegrationTest
+      - name: Install headless browser
+        run: python -m playwright install --with-deps chromium
+      - name: Browser tests of the generated report
+        run: python -m pytest tests/Browser --report-dir out/test-results/reports
+      - name: Stop lab
+        if: always()
+        shell: pwsh
+        run: ./lab/Stop-MiraLab.ps1
+      - uses: actions/upload-artifact@<commit-sha>
+        if: always()
+        with:
+          name: integration-results
+          path: out/test-results
+```
+
+If the runner image does not yet ship PowerShell 7.6, add an install step (Microsoft package repository on Ubuntu, MSI on Windows) rather than lowering the requirement. If the runner ships a newer version, add one job that installs exactly 7.6 so the declared minimum (`PowerShellVersion = '7.6'`) is tested.
+
+### 8.4 Release (`.github/workflows/release.yml`)
+
+* Trigger: tag `v*.*.*`. Job permissions: `contents: write` only in this workflow.
+* Steps: full build and unit tests, `Package`, `gh release create $TAG out/Mira-$VERSION.zip out/SHA256SUMS.txt --notes-file <extracted CHANGELOG section>`, with `GH_TOKEN: ${{ github.token }}` in the step environment.
+* **Distribution is GitHub releases only.** Keep the module Gallery-ready (complete manifest, tags, license, project URI), but do not add a `Publish-PSResource` step.
+* Versioning: SemVer. `0.x` during development, `1.0.0` when the MVP gate passes. `ModuleVersion` in the manifest and the tag must match (checked in the workflow).
+
+---
+
+## 9. Phases: MVP
+
+Sizes: **S** up to half a day, **M** one to two days, **L** three to five days, for one developer writing everything by hand.
+
+**Timeboxes.** Each phase gets a timebox agreed with the human at its start. When it runs out, the agent reports what is left instead of silently continuing. If the MVP gate is at risk, cut in the order given in §12 ("Time pressure").
+
+### Phase 0: Foundations and proofs of concept
+
+Goal: repository, build and CI work end to end, and every provisional technology choice is confirmed or replaced by its named fallback. Each PoC produces `docs/poc/NN-<name>.md` with: goal, setup, measurements or observations, decision, fallback used (if any).
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P0.1 | Public GitHub repository; skeleton (§3), `.gitignore`, `LICENSE` (MIT), empty `CHANGELOG.md`, `README.md` stub, manifest with new GUID. Check the module name with `Find-PSResource -Name Mira -Repository PSGallery`: if it exists, the module name becomes **`PSMira`** (folder, manifest, `RootModule`); the project name, type names and cmdlet nouns (`Start-MiraScan`) stay unchanged | S | `Import-Module ./src/Mira` works on Windows and Linux without errors (no exports yet, no `RequiredAssemblies` yet) |
+| P0.2 | `build.ps1` with `Bootstrap`, `Fetch`, `Build`, `Analyze`; `dependencies.psd1` filled with exact versions and verified hashes; `THIRD-PARTY-NOTICES.md`; `RequiredAssemblies` added to the manifest | M | Clean clone → `build.ps1 -Task Bootstrap, Fetch, Build, Analyze` succeeds; a wrong hash makes `Fetch` fail with a clear message |
+| P0.3 | CI workflow (§8.3, unit job only) with a placeholder test | S | Green on Windows and Linux |
+| P0.4 | **PoC 1 SharpSnmpLib**: load via `RequiredAssemblies` on Windows and Linux; v2c walk; v3 authPriv walk against snmpsim; types usable inside `ForEach-Object -Parallel`; list which auth/priv algorithms the pinned version supports | M | Record written; fallback (Net-SNMP CLI) only if loading or v3 fails |
+| P0.5 | **PoC 2 snmpsim lab**: dummy interface + blackhole route; hand-written `.snmprec` with LLDP data; several devices on separate IPs; one responder with multiple endpoints vs one process per device; v3 user on one device; delay variation | M | Record written; chosen launch mode documented |
+| P0.6 | **PoC 3 ICMP sweep**: `Test-Connection`, `Ping.Send` in parallel, `Ping.SendPingAsync` in batches; /24 and /20 in the lab; throttle 16/32/64/128; note how .NET ping behaves on Linux without raw-socket privilege | S | Record with a timing table; default `Icmp.Method` and `ThrottleLimit` chosen from data |
+| P0.7 | **PoC 4 report**: vis-network with 500 generated nodes, hierarchical layout, clustering, offline, under the strict CSP; compare with Cytoscape.js if problems | M | Record; library choice confirmed; screenshot in `docs/poc/` |
+| P0.8 | **PoC 5 JSON scale**: write, read, schema-validate and diff snapshots of 1 000 and 5 000 devices | S | Record with times and file sizes; JSON confirmed or SQLite backend scheduled (it stays behind the storage contract) |
+| P0.9 | **PoC 6 Pester 6**: coverage in CI on both OS with Cobertura output; mocks with parallel code (`ForEach-Object -Parallel`, `Start-ThreadJob`) and the `Invoke-MiraWorker` mock boundary; `Run.Parallel` reliability | S | Record written; coverage file produced |
+
+PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have 5 and is done at the start of N5, not now.
+
+**Phase gate**: CI green; all six PoC records exist; `dependencies.psd1` has real hashes; any fallback taken is reflected in this plan through a PR that also updates §2.2.
+
+### Phase 1: Core infrastructure
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with restricted permissions | S | Unit tests on both OS; Linux mode 700 asserted |
+| P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
+| P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord` | S | Test: every event code used in `src/` exists in both files |
+| P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved |
+| P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact |
+| P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
+| P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; format views render without errors |
+| P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope`, CIDR validation | M | /32, /31, /30, /24, /16 handled; limit enforced; exclusions applied; invalid input message includes an example |
+| P1.9 | `New-MiraSnmpCredential` (public) with format view hiding secrets | S | v3 passwords shorter than 8 characters rejected (USM minimum); MD5/DES not accepted |
+
+### Phase 2: ICMP and local ARP providers
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker |
+| P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
+| P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
+
+### Phase 3: SNMP provider
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P3.1 | `SnmpWalk` worker (probe and walk modes, v2c and v3, retries, budget) returning plain varbinds | M | Smoke test against the PoC lab; unit tests mock `Invoke-MiraWorker` |
+| P3.2 | Parsers: system group, `sysServices`, ifTable + ifXTable join on index, ipAddrTable, ipForwarding, bridge base address, ENTITY-MIB chassis (class 3) model and serial | M | Fixture tests, including missing columns and odd encodings |
+| P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
+| P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
+| P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json` | S | Adding a test profile file changes the model of a fixture device without code changes |
+| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community) and v3 auth-failure paths covered |
+
+### Phase 4: Lab generator and first integration test
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P4.1 | Topology JSON schema, `small.json`, `small-v2.json`, `small-nolldp.json`, `large.json` | S | Schema-validated |
+| P4.2 | `New-MiraLabData.ps1`: `.snmprec`, `lab.manifest.json`, `expected.json` | L | Generated data loads in snmpsim; `expected.json` lists 55 devices for `small` |
+| P4.3 | `Start-MiraLab.ps1` and `Stop-MiraLab.ps1` (idempotent, refuse to run outside Linux or outside `198.18.0.0/15`) | M | Start, stop, start again works; a second start does not duplicate addresses |
+| P4.4 | Integration job in CI; first test: the SNMP provider returns full data for every SNMP device in the lab except the deliberate failure cases, which carry the expected event codes | S | Green in CI |
+| P4.5 | `tests/Helpers/Export-MiraSnmpFixture.ps1` to refresh unit fixtures from the lab | S | Fixtures regenerated and identical in shape to worker output |
+
+### Phase 5: Identity and merge
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P5.1 | Alias normalization and exclusion list (§5.4) | S | Table-driven tests for every exclusion |
+| P5.2 | `Merge-MiraDevice` (union-find, IP rule, precedence, primary id, deterministic output) | L | Tests for: router on two IPs, host via ICMP + router ARP, IP conflict, VRRP gateway, chassis MAC equals base MAC |
+| P5.3 | Integration: merged result of the `small` lab equals `expected.json` identities | S | Green |
+
+### Phase 6: Storage, history and diff
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P6.1 | Snapshot JSON schema v1, `Register-MiraStorage`, storage contract suite | M | Contract suite defined |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, type names restored), list, remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path |
+| P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
+| P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
+| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`) |
+| P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the expected changes | M | Green |
+
+### Phase 7: Topology
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P7.1 | `New-MiraTopology`: LLDP links, port resolution via `lldpLocPortTable`, placeholders, deduplication, subnet nodes | M | Unit tests with fixture topologies |
+| P7.2 | `Resolve-MiraTopologyLevel` (§5.5) including config override and flat fallback | M | Tests: three-tier, collapsed core (two-tier), two disconnected components, no LLDP at all, phone/AP neighbors as endpoints |
+| P7.3 | Integration: levels in the `small` lab equal `expected.json` | S | Green |
+
+### Phase 8: Report and CSV
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P8.1 | `ConvertTo-MiraReportModel` with golden-file tests | M | Deterministic output |
+| P8.2 | `template.html`, `report.css`, `report.js`, `strings/en-US.json`: topology, search, filters, changes, errors, local time display, keyboard accessible controls; all UI text from the strings file | L | Opens offline; works with 500 nodes (PoC 4 scale) |
+| P8.3 | `Export-MiraHtmlReport`: placeholder replacement, `EscapeHtml`, CSP with computed hashes | M | Injection tests (§7.6) green; static `report.js` checks green |
+| P8.4 | `Export-MiraCsvReport` with `Protect-MiraCsvValue`, BOM, `-UseCulture` | S | Formula test green; opens correctly in Excel with semicolon delimiter (manual check, noted in PR) |
+| P8.5 | Public `Export-MiraReport` with `-Open` (`Invoke-Item` on Windows, `xdg-open` on Linux, `open` on macOS, through `Start-Process`) | S | `-WhatIf` writes nothing |
+| P8.6 | Browser tests (§7.4) in `tests/Browser` and the CI integration job | M | All checks of §7.4 green in CI; screenshots uploaded on failure |
+
+### Phase 9: Orchestration and user experience
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P9.1 | `Start-MiraScan` pipeline (§5.1), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log |
+| P9.2 | Credential prompt behaviour (interactive vs non-interactive) | S | Tests with mocked `Read-Host` and a mocked interactivity check |
+| P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do |
+| P9.4 | `Get-MiraLog` | S | Filters on scan, level and code |
+| P9.5 | Performance check: `large` snapshot through merge, diff, topology and report model; `small` live scan duration recorded | S | Numbers recorded in `docs/poc/05-json-scale.md` follow-up section; no gating |
+
+### Phase 10: Documentation and MVP release
+
+| ID | Task | Size | Acceptance criteria |
+|---|---|---|---|
+| P10.1 | `README.md`: what MIRA is, requirements, install (download the zip from the GitHub release, verify `SHA256SUMS.txt`, copy the module folder into a `$env:PSModulePath` folder; also works offline), quick start with one command, SNMPv3 example, where files go, troubleshooting, security notes | M | A person who has never seen MIRA can run a lab scan with only the README (MVP gate condition) |
+| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md`, `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
+| P10.3 | Release workflow (§8.4), tag `v1.0.0` after the gate passes | S | Release with zip and checksums exists |
+
+---
+
+## 10. MVP gate
+
+The MVP is done when **all** of the following hold:
+
+* [ ] Integration test scans the `small` lab (55 devices, 5 subnets) and the result equals `expected.json` for devices, identities, links and levels.
+* [ ] History test (`small` then `small-v2`) produces exactly the expected Added, Removed and Changed entries, including "new IP, same MAC" as Changed.
+* [ ] HTML report opens offline, shows the hierarchical topology, search, filters and changes; for `small-nolldp` it falls back to the free layout.
+* [ ] CSV export opens correctly in Excel with the Belgian delimiter.
+* [ ] Injection and canary tests are green.
+* [ ] Unit + contract tests green on Windows and Linux, integration and browser tests green on Linux, coverage at least 80 % on core logic.
+* [ ] PSScriptAnalyzer clean.
+* [ ] README walk-through done by someone other than the author (or, if unavailable, by the agent in a clean container following only the README), with findings fixed.
+* [ ] `CHANGELOG.md` has a `1.0.0` section; `v1.0.0` release exists.
+
+Only after every box is checked may work on §11 start.
+
+---
+
+## 11. Phases: nice-to-haves (in this order, each gated)
+
+Each nice-to-have follows the same rules as the MVP: own branch, tests, help, changelog, and it must not reduce coverage on core logic. Each one is optional at runtime and must leave the MVP behaviour unchanged when not used.
+
+### N1. Comparison with a reference source
+
+* `Compare-MiraReference -Path inventory.csv [-ColumnMap @{ Name = 'Hostname'; IPAddress = 'IP'; MacAddress = 'MAC' }]` and later `Compare-MiraReference -ActiveDirectory [-SearchBase] [-Server]`.
+* Matching order: MAC, then name (case-insensitive, domain suffix stripped), then IP.
+* Output and report section: **found but not registered** and **registered but not found**.
+* AD via `Get-ADComputer -Filter * -Properties OperatingSystem, LastLogonDate, DNSHostName, Enabled`. If the module is missing, fail with a message that explains how to install RSAT (`Add-WindowsCapability` on clients, `Install-WindowsFeature RSAT-AD-PowerShell` on servers). On Linux, the AD option is unavailable with a clear message.
+* Tests: CSV fixtures with odd encodings and delimiters; AD through a stub `Get-ADComputer` function plus `Mock`.
+
+### N2. Vendor and device type
+
+* Ship a compressed snapshot of the IEEE OUI list (`Data/oui.csv.gz`) with its license statement in `THIRD-PARTY-NOTICES.md`; `Update-MiraVendorList` downloads the current list from IEEE, validates row count and format, and replaces the file atomically (`SupportsShouldProcess`). Failure keeps the old file.
+* Lookup on the first 24 bits (also handle MA-M and MA-S ranges if the downloaded files are included). Locally administered MACs show `Private (randomized MAC)`.
+* `Data/device-types.json`: ordered rules on vendor regex, `sysObjectID` prefix, `sysServices`, LLDP capabilities and, once N4 exists, open ports. First match wins. Unit-tested rule by rule.
+* Report shows inline SVG icons per type (no external images, CSP stays strict).
+
+### N3. Port map
+
+* Walk `dot1dBasePortIfIndex` (BRIDGE-MIB) and `dot1qTpFdbPort` (Q-BRIDGE-MIB), falling back to `dot1dTpFdbPort`.
+* A port is an uplink when it has an LLDP neighbor or carries more MACs than `PortMap.UplinkMacThreshold` (default 5). Uplink entries are ignored.
+* Endpoint links `Kind = 'Access'` replace the subnet-node attachment for endpoints with a known port. Levels: endpoint below its access switch.
+* Tests: lab topology extended with FDB tables; unit tests for uplink detection.
+
+### N4. Communication map
+
+* **Open ports**: `TcpClient.ConnectAsync` with a timeout on `CommMap.Ports` (default: 22, 23, 80, 443, 445, 3389, 5985, 5986, 9100), parallel and throttled, scope-checked. Results stored per device and used by N2 type rules.
+* **Active TCP connections** via PSRemoting on hosts that support it: WinRM (`Invoke-Command -ComputerName`, Kerberos in a domain) or SSH (`Invoke-Command -HostName`, key-based) chosen per host, after a pre-check (`Test-WSMan` or an SSH connectivity test). Windows: `Get-NetTCPConnection -State Established`; Linux: `ss -tnH state established` parsed.
+* Peers outside scope are aggregated into one "external" node; they are never contacted.
+* Opt-in only (`-IncludeCommunication` plus a remoting credential); never part of a default scan.
+* Report: toggleable layer of `Kind = 'Flow'` edges, aggregated per host pair and port.
+
+### N5. HTML launcher
+
+* Start with **PoC 7**: `HttpListener` on `http://127.0.0.1:<port>/` and `http://localhost:<port>/` without admin rights on Windows, Linux and macOS. If Windows refuses without a URL ACL, the documented fallback is a form in the static report that builds the correct `Start-MiraScan` command for copy and paste.
+* `Start-MiraUI`: picks a random free port, generates a 32-byte token with `RandomNumberGenerator`, opens the browser on `http://127.0.0.1:<port>/#<token>`. The page sends the token in an `X-Mira-Token` header on every API call; the server also checks the `Host` header (DNS rebinding protection) and rejects requests with a foreign `Origin`.
+* Credentials are asked in the console when the launcher starts and **never** accepted over HTTP.
+* API: `GET /api/scans`, `GET /api/scans/{id}`, `GET /api/diff?reference=&difference=`, `POST /api/scan` (subnets and options only), `GET /api/jobs/{id}`. One scan at a time, run with `Start-ThreadJob` so the listener stays responsive.
+* Shuts down on Ctrl+C or after `Launcher.IdleMinutes` (default 30) without requests.
+* Tests: request handler logic as pure functions (request in, response out) with unit tests for token, host and origin checks; one integration test starting the listener on Linux.
+
+### N6. Scheduled scans, notifications and metrics
+
+* `Register-MiraScheduledScan` (`SupportsShouldProcess`): Windows Task Scheduler (`Register-ScheduledTask` running `pwsh -NoProfile -NonInteractive -File`), Linux/macOS: writes a cron line or a systemd user timer after confirmation.
+* Credentials from SecretManagement + SecretStore. Document the trade-off: unattended runs need a vault configured without interactive password, protected by the user's file permissions.
+* `Send-MiraNotification`: `Invoke-RestMethod` POST to a webhook stored as a secret, with payload adapters for Teams (verify the current Workflows webhook format at implementation time, older connector webhooks are being retired) and Slack. Sent only for new unknown devices, with a cap per run.
+* `Export-MiraMetric`: Prometheus textfile (`.prom`) written atomically into the collector directory of `node_exporter` or `windows_exporter`. Metrics: `mira_devices_total{type}`, `mira_devices_added`, `mira_devices_removed`, `mira_devices_unreachable`, `mira_scan_duration_seconds`, `mira_scan_success`, `mira_last_scan_timestamp_seconds`, each with `# HELP` and `# TYPE`. CI validates the format with `promtool check metrics` (test-only binary, pinned and hash-checked).
+
+### N7. Remote terminal
+
+* `Enter-MiraSession -Device <name|ip|id>`: resolves the device from the latest snapshot only (no free-form host), then picks the transport: WinRM with `Enter-PSSession -ComputerName` when `Test-WSMan` succeeds, SSH otherwise (`Enter-PSSession -HostName` for PowerShell hosts, the native `ssh` client for network devices). MIRA itself sends no commands.
+* Launcher button: the server starts the user's own terminal (Windows Terminal `wt.exe` if present, else a new `pwsh` window; `$TERMINAL` or `x-terminal-emulator` on Linux; `open -a Terminal` on macOS) with the session command. Arguments are built from validated inventory values only (strict hostname/IP validation) to prevent command injection.
+
+---
+
+## 12. Risks and fallbacks
+
+| Risk | Signal | Fallback |
+|---|---|---|
+| SharpSnmpLib fails to load on a platform or v3 does not work | PoC 1 | Net-SNMP CLI (`snmpbulkwalk -On -Ox`) inside the `SnmpWalk` worker, returning the same varbind shape |
+| vis-network too slow or blocked by CSP | PoC 4 | Cytoscape.js |
+| JSON too slow or large at scale | PoC 5 / P9.5 | SQLite backend behind the storage contract (dev dependency decision needs approval) |
+| snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
+| Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |
+| LLDP data too hard to generate correctly | P4.2 | Record real `.snmprec` from a single lldpd/net-snmp VM and parametrize it |
+| ICMP on Linux CI needs privileges | PoC 3 | .NET falls back to the system `ping` binary; if too slow, use `PingAsync` batches or document running integration tests with the needed capability |
+| `HttpListener` needs admin on Windows | PoC 7 | Command builder form in the static report |
+| Scope creep before the MVP gate | Any NTH work before §10 | Stop, finish MVP first |
+| Time pressure | MVP gate slipping | Cut in this order: macOS ARP parsing, CSV culture option, v3 algorithms beyond the agreed minimum (keep SHA-1 + AES-128) |
+
+---
+
+## Appendix A: OID reference
+
+| Name | OID | Used for |
+|---|---|---|
+| sysDescr | 1.3.6.1.2.1.1.1.0 | Description, model regex |
+| sysObjectID | 1.3.6.1.2.1.1.2.0 | Vendor profile selection |
+| sysUpTime | 1.3.6.1.2.1.1.3.0 | Uptime, reboot detection |
+| sysContact | 1.3.6.1.2.1.1.4.0 | Contact |
+| sysName | 1.3.6.1.2.1.1.5.0 | Name |
+| sysLocation | 1.3.6.1.2.1.1.6.0 | Location |
+| sysServices | 1.3.6.1.2.1.1.7.0 | Layer 2/3 capability |
+| ifTable | 1.3.6.1.2.1.2.2.1 | `.2` descr, `.3` type, `.6` physAddress, `.7` admin, `.8` oper |
+| ifXTable | 1.3.6.1.2.1.31.1.1.1 | `.1` name, `.15` highSpeed, `.18` alias |
+| ipForwarding | 1.3.6.1.2.1.4.1.0 | Router detection (1 = forwarding) |
+| ipAddrTable | 1.3.6.1.2.1.4.20.1 | `.1` address, `.2` ifIndex, `.3` netmask |
+| ipNetToMediaTable | 1.3.6.1.2.1.4.22.1 | `.2` physAddress, `.3` netAddress (legacy ARP) |
+| ipNetToPhysicalTable | 1.3.6.1.2.1.4.35.1 | `.4` physAddress (ARP, index ifIndex.type.len.addr) |
+| dot1dBaseBridgeAddress | 1.3.6.1.2.1.17.1.1.0 | Base MAC (identity) |
+| dot1dBasePortIfIndex | 1.3.6.1.2.1.17.1.4.1.2 | N3 port mapping |
+| dot1dTpFdbPort | 1.3.6.1.2.1.17.4.3.1.2 | N3 MAC table (fallback) |
+| dot1qTpFdbPort | 1.3.6.1.2.1.17.7.1.2.2.1.2 | N3 MAC table (VLAN-aware) |
+| entPhysicalClass | 1.3.6.1.2.1.47.1.1.1.1.5 | Find chassis (value 3) |
+| entPhysicalSerialNum | 1.3.6.1.2.1.47.1.1.1.1.11 | Serial number |
+| entPhysicalModelName | 1.3.6.1.2.1.47.1.1.1.1.13 | Model |
+| lldpLocChassisIdSubtype | 1.0.8802.1.1.2.1.3.1.0 | Identity |
+| lldpLocChassisId | 1.0.8802.1.1.2.1.3.2.0 | Identity |
+| lldpLocSysName | 1.0.8802.1.1.2.1.3.3.0 | Name fallback |
+| lldpLocPortTable | 1.0.8802.1.1.2.1.3.7.1 | `.3` portId, `.4` portDesc (local port resolution) |
+| lldpRemTable | 1.0.8802.1.1.2.1.4.1.1 | `.4` chassisIdSubtype, `.5` chassisId, `.7` portId, `.8` portDesc, `.9` sysName, `.12` sysCapEnabled |
+| lldpRemManAddrTable | 1.0.8802.1.1.2.1.4.2 | Management address of neighbors (informational, never auto-scanned) |
+
+LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridge, 3 wlanAccessPoint, 4 router, 5 telephone, 6 docsisCableDevice, 7 stationOnly. Bit 0 is the most significant bit of the first octet. Verify all OIDs against the MIB files during P3 and keep them in `Data/vendors/generic.json`, not in code. The LLDP OIDs above are the classic LLDP-MIB, which most devices still offer; devices may also or only offer LLDP-V2-MIB (see §12).
+
+## Appendix B: Event codes (initial catalog)
+
+| Area | Codes |
+|---|---|
+| Scan | `SCAN_STARTED`, `SCAN_COMPLETED`, `SCAN_CANCELLED`, `SCAN_FAILED`, `SCAN_LOCKED` |
+| Config | `CONFIG_INVALID`, `CONFIG_UNKNOWN_KEY` |
+| Scope | `SCOPE_INVALID_CIDR`, `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
+| ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
+| ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
+| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |
+| Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
+| Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
+| Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |
+| Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED` |
+| Diff | `DIFF_NO_REFERENCE`, `DIFF_AMBIGUOUS_MATCH` |
+| Report | `REPORT_WRITTEN`, `REPORT_TEMPLATE_MISSING`, `CSV_WRITTEN` |
+| Logging | `LOG_WRITE_FAILED` |
+
+Every code has a level in `Data/events.psd1` and a message plus remediation in `en-US/Mira.Strings.psd1`, for example:
+
+```powershell
+SNMP_TIMEOUT = @{
+    Message     = 'No SNMP response from {0} within {1} ms after {2} attempts.'
+    Remediation = 'Check that SNMP is enabled on the device, that UDP port {3} is reachable from this machine, and that the credential matches. Run the scan with -Verbose for details.'
+}
+```

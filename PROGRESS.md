@@ -1,0 +1,155 @@
+# MIRA progress
+
+The ledger for the agent and the human. Tasks and acceptance criteria live in `docs/plan/MIRA_implementation_plan.md` §9 and §11; this file only tracks their state.
+
+Status: `Todo`, `In progress` (on the task branch), `Done` (set in the task PR, counts once merged), `Blocked` (reason in Notes).
+Each task gets its own branch `task/<id>-<slug>` and its own PR.
+
+## Phase gates
+
+| Phase | Timebox | Gate | Date | Notes |
+|---|---|---|---|---|
+| 0 Foundations and PoCs | | Open | | |
+| 1 Core infrastructure | | Open | | |
+| 2 ICMP and local ARP | | Open | | |
+| 3 SNMP provider | | Open | | |
+| 4 Lab and first integration test | | Open | | |
+| 5 Identity and merge | | Open | | |
+| 6 Storage, history and diff | | Open | | |
+| 7 Topology | | Open | | |
+| 8 Report and CSV | | Open | | |
+| 9 Orchestration and UX | | Open | | |
+| 10 Documentation and release | | Open | | |
+| MVP gate (§10) | | Open | | |
+
+## Phase 0: Foundations and proofs of concept
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P0.1 | Repository skeleton, `.gitignore`, LICENSE, CHANGELOG, README stub, manifest, module name check | S | Todo | | Human creates the repository and commits the harness first. Extend the existing `.gitignore`, keep its harness lines |
+| P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | Todo | | Approval prompts for the dependency and analyzer settings files |
+| P0.3 | CI workflow, unit job only, placeholder test | S | Todo | | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
+| P0.4 | PoC 1 SharpSnmpLib | M | Todo | | Needs the PoC 2 lab for the v2c and v3 walks: ask the human about the order |
+| P0.5 | PoC 2 snmpsim lab | M | Todo | | Creates `lab/requirements.txt`. Hashing transitive dependencies may need a tool outside §2.2: ask |
+| P0.6 | PoC 3 ICMP sweep | S | Todo | | |
+| P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Todo | | |
+| P0.8 | PoC 5 JSON scale | S | Todo | | |
+| P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | Todo | | Coverage on both OS needs CI |
+
+## Phase 1: Core infrastructure
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | Todo | | |
+| P1.2 | Configuration: defaults, deep merge, validation | M | Todo | | |
+| P1.3 | Event catalog, strings, `New-MiraErrorRecord` | S | Todo | | |
+| P1.4 | Logging: queue, `Sync-MiraLog`, redaction, retention | M | Todo | | |
+| P1.5 | Atomic file writes and data store lock | S | Todo | | |
+| P1.6 | `Invoke-MiraWithRetry` | S | Todo | | |
+| P1.7 | Factories and format views | M | Todo | | |
+| P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope` | M | Todo | | |
+| P1.9 | `New-MiraSnmpCredential` | S | Todo | | |
+
+## Phase 2: ICMP and local ARP providers
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | Todo | | |
+| P2.2 | ICMP provider | M | Todo | | |
+| P2.3 | Local ARP provider (Windows, Linux, macOS parsers) | M | Todo | | |
+
+## Phase 3: SNMP provider
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P3.1 | `SnmpWalk` worker | M | Todo | | |
+| P3.2 | System, interface, address, forwarding, bridge and entity parsers | M | Todo | | |
+| P3.3 | LLDP parsers | M | Todo | | |
+| P3.4 | Router ARP parsers | S | Todo | | |
+| P3.5 | Vendor profiles | S | Todo | | |
+| P3.6 | SNMP provider orchestration | M | Todo | | |
+
+## Phase 4: Lab generator and first integration test
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P4.1 | Lab topology schema and topologies | S | Todo | | |
+| P4.2 | `New-MiraLabData.ps1` | L | Todo | | |
+| P4.3 | `Start-MiraLab.ps1` and `Stop-MiraLab.ps1` | M | Todo | | |
+| P4.4 | Integration job in CI and first integration test | S | Todo | | Approval prompt for the workflow |
+| P4.5 | `Export-MiraSnmpFixture.ps1` | S | Todo | | |
+
+## Phase 5: Identity and merge
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P5.1 | Alias normalization and exclusion list | S | Todo | | |
+| P5.2 | `Merge-MiraDevice` | L | Todo | | |
+| P5.3 | Integration: identities equal `expected.json` | S | Todo | | |
+
+## Phase 6: Storage, history and diff
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P6.1 | Snapshot schema v1, `Register-MiraStorage`, storage contract suite | M | Todo | | |
+| P6.2 | JSON storage backend | M | Todo | | |
+| P6.3 | Snapshot migration registry | S | Todo | | |
+| P6.4 | `Compare-MiraSnapshot` | L | Todo | | |
+| P6.5 | `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Todo | | |
+| P6.6 | Integration: `small` then `small-v2` diff | M | Todo | | |
+
+## Phase 7: Topology
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P7.1 | `New-MiraTopology` | M | Todo | | |
+| P7.2 | `Resolve-MiraTopologyLevel` | M | Todo | | |
+| P7.3 | Integration: levels equal `expected.json` | S | Todo | | |
+
+## Phase 8: Report and CSV
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P8.1 | `ConvertTo-MiraReportModel` | M | Todo | | |
+| P8.2 | Report template, CSS, JS and strings | L | Todo | | |
+| P8.3 | `Export-MiraHtmlReport` | M | Todo | | |
+| P8.4 | `Export-MiraCsvReport` | S | Todo | | Manual Excel check by the human, noted in the PR |
+| P8.5 | `Export-MiraReport` | S | Todo | | |
+| P8.6 | Browser tests in CI | M | Todo | | Runs in CI only. Approval prompt for the workflow |
+
+## Phase 9: Orchestration and user experience
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P9.1 | `Start-MiraScan` pipeline | L | Todo | | |
+| P9.2 | Credential prompt behaviour | S | Todo | | |
+| P9.3 | Progress, verbose messages, remediation texts | M | Todo | | |
+| P9.4 | `Get-MiraLog` | S | Todo | | |
+| P9.5 | Performance check | S | Todo | | |
+
+## Phase 10: Documentation and MVP release
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| P10.1 | README | M | Todo | | |
+| P10.2 | `about_Mira`, help, docs | M | Todo | | |
+| P10.3 | Release workflow | S | Todo | | The human pushes the `v1.0.0` tag after the MVP gate |
+
+## Nice-to-haves (locked until the MVP gate is Passed)
+
+| ID | Task | Size | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| N1 | Comparison with a reference source | | Todo | | |
+| N2 | Vendor and device type | | Todo | | |
+| N3 | Port map | | Todo | | |
+| N4 | Communication map | | Todo | | |
+| N5 | HTML launcher | | Todo | | Starts with PoC 7 |
+| N6 | Scheduled scans, notifications and metrics | | Todo | | |
+| N7 | Remote terminal | | Todo | | |
+
+## Decisions
+
+Answers from the human, newest last.
+
+| Date | Task | Question | Answer |
+|---|---|---|---|

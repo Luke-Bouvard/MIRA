@@ -1,0 +1,60 @@
+# HTTPS destinations the MIRA agent container may reach, besides the GitHub ranges from
+# api.github.com/meta. Copied into the image: rebuild the container after a change.
+# A name that does not resolve is skipped with a warning.
+# Add a documentation site here and to the WebFetch allow list in .claude/settings.json together.
+
+# Claude Code (API and login). The VS Code extension bundles Claude Code and updates through the
+# Marketplace hosts at the end of this file.
+api.anthropic.com
+claude.ai
+platform.claude.com
+console.anthropic.com
+
+# GitHub hosts outside api.github.com/meta (release downloads, raw files)
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+raw.githubusercontent.com
+codeload.github.com
+uploads.github.com
+
+# build.ps1 -Task Bootstrap: Pester and PSScriptAnalyzer from the PowerShell Gallery
+www.powershellgallery.com
+cdn.powershellgallery.com
+
+# build.ps1 -Task Fetch: SharpSnmpLib from NuGet, vis-network from npm
+api.nuget.org
+globalcdn.nuget.org
+registry.npmjs.org
+
+# lab/requirements.txt: snmpsim, pytest and Playwright from PyPI
+pypi.org
+files.pythonhosted.org
+
+# Playwright browser download (only for running browser tests locally)
+cdn.playwright.dev
+playwright.download.prss.microsoft.com
+
+# Documentation the agent may read with WebFetch
+learn.microsoft.com
+pester.dev
+docs.sharpsnmp.com
+docs.lextudio.com
+visjs.github.io
+playwright.dev
+www.rfc-editor.org
+docs.github.com
+developer.mozilla.org
+www.nuget.org
+docs.python.org
+keepachangelog.com
+www.conventionalcommits.org
+code.claude.com
+json.schemastore.org
+
+# VS Code server and extensions (the Claude Code and PowerShell extensions are downloaded from the
+# publishers' gallery CDN hosts)
+marketplace.visualstudio.com
+vscode.blob.core.windows.net
+update.code.visualstudio.com
+anthropic.gallerycdn.vsassets.io
+ms-vscode.gallerycdn.vsassets.io

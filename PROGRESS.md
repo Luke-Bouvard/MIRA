@@ -153,3 +153,6 @@ Answers from the human, newest last.
 
 | Date | Task | Question | Answer |
 |---|---|---|---|
+| 2026-12-04 | P0.1 | §8.2 lists `FormatsToProcess` (file comes in P1.7) and the dev loader calls `Initialize-MiraModule` (no task creates it), so import fails as written. What does P0.1 do? | Leave both out for now. Later tasks add them, like `RequiredAssemblies` in P0.2 |
+| 2026-12-04 | P0.1 | Copyright holder for `LICENSE` and the manifest (§8.2 leaves `<NAAM>` and `<JAAR>` open)? | Luke Bouvard, 2026 |
+| 2026-12-04 | P0.1 | Pester 6 is not installed before P0.2 Bootstrap. Tests in P0.1? | No Pester tests in P0.1. The `/verify` import smoke test covers it |

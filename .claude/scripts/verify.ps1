@@ -117,7 +117,7 @@ Invoke-Step -Name 'Harness checks (secrets, canary values, forbidden APIs)' -Act
     foreach ($rel in $files) {
         if (-not $rel) { continue }
         $full = Join-Path -Path $projectDir -ChildPath $rel
-        if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or (Get-Item -LiteralPath $full).Length -gt 5MB) { continue }
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or (Get-Item -Force -LiteralPath $full).Length -gt 5MB) { continue }
         $text = [System.IO.File]::ReadAllText($full)
         foreach ($f in @(Find-SecretInText -Text $text -RelativePath $rel)) { if ($f) { $found.Add($f) } }
         if ($rel -match '^src/' -and $rel -match '\.ps(m?1|d1)$') {

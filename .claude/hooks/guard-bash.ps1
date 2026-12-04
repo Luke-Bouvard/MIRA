@@ -165,7 +165,7 @@ try {
                 foreach ($rel in @($changed + $untracked | Where-Object { $_ } | Sort-Object -Unique)) {
                     $full = Join-Path -Path $projectDir -ChildPath $rel
                     if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
-                    if ((Get-Item -LiteralPath $full).Length -gt 5MB) { continue }
+                    if ((Get-Item -Force -LiteralPath $full).Length -gt 5MB) { continue }
                     $text = [System.IO.File]::ReadAllText($full)
                     foreach ($f in @(Find-SecretInText -Text $text -RelativePath $rel)) { if ($f) { $findings.Add($f) } }
                 }

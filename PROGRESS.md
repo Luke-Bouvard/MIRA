@@ -27,7 +27,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | P0.1 | Repository skeleton, `.gitignore`, LICENSE, CHANGELOG, README stub, manifest, module name check | S | Done | `task/p0-1-repo-skeleton` | Human creates the repository and commits the harness first. Extend the existing `.gitignore`, keep its harness lines |
-| P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | Blocked | `task/p0-2-build-script` | Blocked: PSScriptAnalyzer 1.25.0 crashes intermittently (thread-safety race). Waiting for `devopsgallerystorage.blob.core.windows.net` in the container allowlist to test and pin 1.24.0. Approval prompts for the dependency and analyzer settings files |
+| P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | In progress | `task/p0-2-build-script` | Approval prompts for the dependency and analyzer settings files |
 | P0.3 | CI workflow, unit job only, placeholder test | S | Todo | | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
 | P0.4 | PoC 1 SharpSnmpLib | M | Todo | | Needs the PoC 2 lab for the v2c and v3 walks: ask the human about the order |
 | P0.5 | PoC 2 snmpsim lab | M | Todo | | Creates `lab/requirements.txt`. Hashing transitive dependencies may need a tool outside §2.2: ask |
@@ -160,3 +160,4 @@ Answers from the human, newest last.
 | 2026-12-05 | P0.2 | The row lists only Bootstrap, Fetch, Build and Analyze, but every task needs Pester tests and a passing UnitTest. Add UnitTest now? | Yes, minimal: NUnit XML, `FailedContainersCount` check, `tests/expected-test-count.txt`. Tests in `tests/Build` (built module, wrong hash with a pre-seeded cache). Cobertura and the coverage gate wait for P0.9 |
 | 2026-12-05 | P0.2 | Pester pin: 6.3.0 (released 2026-12-05) or 6.2.0 (2026-09-09)? | 6.2.0 |
 | 2026-12-05 | P0.2 | The SharpSnmpLib nupkg has no license file and the §8.1 Build copy list has neither `LICENSE` nor `THIRD-PARTY-NOTICES.md`, so `out/Mira` would ship the DLL without its notice. What does Build do? | Copy `LICENSE` and `THIRD-PARTY-NOTICES.md` into `out/Mira`. Request the §8.1 change in the PR |
+| 2026-12-05 | P0.2 | PSScriptAnalyzer 1.25.0 throws intermittently (thread-safety race). The pin to 1.24.0 was dropped from the Decisions table and `cdn.oneget.org` was allowlisted. Which decision holds? | Stay on 1.25.0 and add a warm-up pass before Analyze. P0.2 resumes |

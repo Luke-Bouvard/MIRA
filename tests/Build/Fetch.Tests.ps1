@@ -24,8 +24,8 @@ Describe 'build.ps1 -Task Fetch' {
             $script:licenseTarget = Join-Path -Path $repo -ChildPath ('src/Mira/lib/fake-pkg.' + [System.IO.Path]::GetFileName($LicenseEntry))
             $script:archive = Join-Path -Path $cachePath -ChildPath "fake-pkg-1.2.3.$Extension"
             Write-MiraTestArchive -Path $archive -Entries @{
-                $Extract = 'payload'
-                $LicenseEntry = 'license text'
+                $Extract       = 'payload'
+                $LicenseEntry  = 'license text'
                 'package/note' = 'not extracted'
             }
             $script:actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -110,10 +110,10 @@ Describe 'build.ps1 -Task Fetch' {
             $script:cachePath = Join-Path -Path $repo -ChildPath '.cache'
             $script:depsPath = Join-Path -Path $repo -ChildPath 'build/dependencies.psd1'
             $script:validEntry = @{
-                Path = $depsPath
-                Url = 'https://example.invalid/fake-pkg-{0}.nupkg'
-                Sha256 = 'cd' * 32
-                Extract = 'lib/Fake.dll'
+                Path       = $depsPath
+                Url        = 'https://example.invalid/fake-pkg-{0}.nupkg'
+                Sha256     = 'cd' * 32
+                Extract    = 'lib/Fake.dll'
                 TargetPath = 'src/Mira/lib/Fake.dll'
             }
             Mock Invoke-WebRequest { throw 'No download expected in this test.' }

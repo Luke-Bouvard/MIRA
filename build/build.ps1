@@ -121,14 +121,14 @@ function Get-MiraBuildComponent {
             $entries[[string]$license] = Join-Path -Path ([System.IO.Path]::GetDirectoryName($targetPath)) -ChildPath "$($entry.Package).$([System.IO.Path]::GetFileName([string]$license))"
         }
         [pscustomobject]@{
-            Name = $name
-            Package = [string]$entry.Package
-            Version = [string]$entry.Version
-            Url = $url
-            FileName = $urlFileName
-            Sha256 = ([string]$entry.Sha256).ToLowerInvariant()
+            Name       = $name
+            Package    = [string]$entry.Package
+            Version    = [string]$entry.Version
+            Url        = $url
+            FileName   = $urlFileName
+            Sha256     = ([string]$entry.Sha256).ToLowerInvariant()
             TargetPath = $targetPath
-            Entries = $entries
+            Entries    = $entries
         }
     }
 }
@@ -468,9 +468,9 @@ function Invoke-MiraBuildAnalyze {
     # Export-ModuleMember, is kept out of the analyzed scripts (tests/Build/Analyze.Tests.ps1).
     # Remove both workarounds once a PSScriptAnalyzer release contains its pull requests 2206 and 2304.
     $casingSettings = @{
-        Severity = $fileSettings.Severity
+        Severity     = $fileSettings.Severity
         IncludeRules = @('PSUseCorrectCasing')
-        Rules = @{ PSUseCorrectCasing = $fileSettings.Rules.PSUseCorrectCasing }
+        Rules        = @{ PSUseCorrectCasing = $fileSettings.Rules.PSUseCorrectCasing }
     }
     $otherSettings = $fileSettings.Clone()
     $otherSettings.ExcludeRules = @('PSUseCorrectCasing')

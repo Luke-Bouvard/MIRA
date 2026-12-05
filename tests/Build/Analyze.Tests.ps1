@@ -23,11 +23,11 @@ BeforeAll {
         # A diagnostic record shaped like the ones Invoke-ScriptAnalyzer returns.
         param([string] $Severity)
         [pscustomobject]@{
-            Severity = $Severity
-            RuleName = 'PSAvoidUsingCmdletAliases'
+            Severity   = $Severity
+            RuleName   = 'PSAvoidUsingCmdletAliases'
             ScriptPath = Join-Path -Path $script:repositoryRoot -ChildPath 'build/build.ps1'
-            Line = 1
-            Message = 'test finding'
+            Line       = 1
+            Message    = 'test finding'
         }
     }
 }

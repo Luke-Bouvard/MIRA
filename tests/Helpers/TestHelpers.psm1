@@ -2,6 +2,7 @@ Set-StrictMode -Version 3.0
 
 # Shared helpers for every MIRA test file (plan section 7.3). Each test file imports this module in
 # its BeforeAll block, so the files stay self-contained under Pester 6 discovery.
+# Every function is exported. Export-ModuleMember is not used: it crashes PSScriptAnalyzer at random.
 
 $script:RepositoryRoot = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath '../..')).Path
 
@@ -85,5 +86,3 @@ function Import-MiraBuiltModule {
     Import-Module -Name $manifest -Force -Global -ErrorAction Stop
     $PSCmdlet.SessionState.PSVariable.Set('MiraModuleName', $name)
 }
-
-Export-ModuleMember -Function Get-MiraTestRepositoryRoot, Get-MiraTestModuleName, Import-MiraTestModule, Get-MiraBuiltModulePath, Import-MiraBuiltModule

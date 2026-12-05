@@ -11,7 +11,8 @@
     Build      Creates out/<module>/ with one merged root module, the manifest, data, help, lib/ and
                the fetched report files. Checks that FunctionsToExport matches the files in Public/.
     Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab and
-               tests. Fails on any Error or Warning.
+               tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
+               to avoid a race in PSScriptAnalyzer.
     UnitTest   Runs Pester on tests/Unit, tests/Contract and tests/Build and writes NUnit XML to
                out/test-results. Fails on a failed test, a failed container, or fewer tests than
                tests/expected-test-count.txt.
@@ -338,16 +339,38 @@ function Invoke-MiraBuildBuild {
 function Invoke-MiraBuildAnalyze {
     Import-MiraBuildDevModule -Name PSScriptAnalyzer
     $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
-    # Build and lab scripts may write to the host; module and test code may not (plan section 8.1).
-    $scriptSettings = (Import-PowerShellDataFile -LiteralPath $settingsPath).Clone()
-    $scriptSettings.ExcludeRules = @('PSAvoidUsingWriteHost')
+    $fileSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
+    $targetPaths = [string[]]@(foreach ($target in @('src', 'tests', 'build', 'lab')) {
+            $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
+            if (Test-Path -LiteralPath $targetPath -PathType Container) { $targetPath }
+        })
 
+    # Two passes (decision 2026-12-05). PSScriptAnalyzer 1.24 and 1.25 share command metadata between
+    # rules that run in parallel, which is not thread-safe (PSScriptAnalyzer issues 1708 and 1351).
+    # PSUseCorrectCasing then fails at random with NullReferenceException when it runs beside other
+    # rules, so it runs alone first and the second pass runs every other rule. The other crash path,
+    # Export-ModuleMember, is kept out of the analyzed scripts (tests/Build/Analyze.Tests.ps1).
+    $casingSettings = @{
+        Severity = $fileSettings.Severity
+        IncludeRules = @('PSUseCorrectCasing')
+        Rules = @{ PSUseCorrectCasing = $fileSettings.Rules.PSUseCorrectCasing }
+    }
+    $otherSettings = $fileSettings.Clone()
+    $otherSettings.ExcludeRules = @('PSUseCorrectCasing')
+    # Build and lab scripts may write to the host; module and test code may not (plan section 8.1).
+    $scriptSettings = $fileSettings.Clone()
+    $scriptSettings.ExcludeRules = @('PSUseCorrectCasing', 'PSAvoidUsingWriteHost')
+
+    $passes = @(
+        foreach ($targetPath in $targetPaths) { , @($targetPath, $casingSettings) }
+        foreach ($targetPath in $targetPaths) {
+            $target = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $targetPath
+            , @($targetPath, $(if ($target -in @('build', 'lab')) { $scriptSettings } else { $otherSettings }))
+        }
+    )
     $results = [System.Collections.Generic.List[object]]::new()
-    foreach ($target in @('src', 'tests', 'build', 'lab')) {
-        $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
-        if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) { continue }
-        $settings = if ($target -in @('build', 'lab')) { $scriptSettings } else { $settingsPath }
-        foreach ($finding in @(Invoke-ScriptAnalyzer -Path $targetPath -Recurse -Settings $settings)) {
+    foreach ($pass in $passes) {
+        foreach ($finding in @(Invoke-ScriptAnalyzer -Path $pass[0] -Recurse -Settings $pass[1])) {
             if ($finding) { $results.Add($finding) }
         }
     }

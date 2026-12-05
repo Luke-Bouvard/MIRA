@@ -105,7 +105,7 @@ The agent must not change these without human approval.
 
 `HttpListener`, `Ping`, `TcpClient`, `RandomNumberGenerator` and similar are part of .NET, and `ConvertTo-Json`, `ConvertFrom-Json` and `Test-Json` are part of PowerShell. They need no approval.
 
-Shipped components are **downloaded at build time** in a pinned version, verified against a stored SHA-256 hash, and listed with their license text in `THIRD-PARTY-NOTICES.md`. They are not committed to Git. If a package contains no license file (NuGet packages often carry only a license expression), the license text is taken from the project's repository at the pinned tag and its source URL is recorded. When the package names the source commit it was built from, the license text may come from that commit instead of the tag.
+Shipped components are **downloaded at build time** in a pinned version, verified against a stored SHA-256 hash, and listed with their license text in `THIRD-PARTY-NOTICES.md`. They are not committed to Git. `src/Mira/lib/` and `src/Mira/Data/report/vendor/` hold only the files `Fetch` extracts: `Build` rejects any other file there, so our own report files go elsewhere in `Data/report/`. If a package contains no license file (NuGet packages often carry only a license expression), the license text is taken from the project's repository at the pinned tag and its source URL is recorded. When the package names the source commit it was built from, the license text may come from that commit instead of the tag.
 
 ---
 
@@ -144,8 +144,8 @@ MIRA/
 │       │       ├── report.css
 │       │       ├── report.js
 │       │       ├── strings/en-US.json  # report UI texts, one file per language
-│       │       └── vendor/            # vis-network.min.js (filled by build, git-ignored)
-│       └── lib/                       # SharpSnmpLib.dll (filled by build, git-ignored)
+│       │       └── vendor/            # vis-network.min.js and its license (filled by Fetch, git-ignored, nothing else)
+│       └── lib/                       # SharpSnmpLib.dll (filled by Fetch, git-ignored, nothing else)
 ├── tests/
 │   ├── Unit/                          # mirrors src/Mira structure
 │   ├── Integration/                   # runs against the snmpsim lab
@@ -905,7 +905,7 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 |---|---|
 | `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -Repository PSGallery -TrustRepository -Scope CurrentUser` if missing |
 | `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
-| `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` once the task that creates that function adds the call to the dev loader and to `Build`), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
+| `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` from P1.3 on, see §8.2), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
 | `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts. Runs in two passes as a temporary workaround (see below) |
 | `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura output and the coverage gate (§7.5) |
 | `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
@@ -1029,7 +1029,7 @@ foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
 Initialize-MiraModule
 ```
 
-`Initialize-MiraModule` loads the event catalog, localized strings, vendor profiles and registers providers and storage. It does no network or disk writes. The loader and `Build` leave the call out until the task that creates `Initialize-MiraModule` adds it to both.
+`Initialize-MiraModule` loads the event catalog, localized strings, vendor profiles and registers providers and storage. It does no network or disk writes. It grows with the tasks that bring what it loads: P1.3 creates it (event catalog and strings) and adds the call to the dev loader and to `Build`, P2.1 adds provider registration, P3.5 vendor profiles and P6.1 storage registration. Before P1.3 the loader and `Build` leave the call out.
 
 ### 8.3 CI (`.github/workflows/ci.yml`)
 
@@ -1136,7 +1136,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 |---|---|---|---|
 | P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with restricted permissions | S | Unit tests on both OS; Linux mode 700 asserted |
 | P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
-| P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord` | S | Test: every event code used in `src/` exists in both files |
+| P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2) | S | Test: every event code used in `src/` exists in both files; the source and the built module both import and run `Initialize-MiraModule` |
 | P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved |
 | P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact |
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
@@ -1148,7 +1148,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker |
 | P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
 | P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
 
@@ -1160,7 +1160,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.2 | Parsers: system group, `sysServices`, ifTable + ifXTable join on index, ipAddrTable, ipForwarding, bridge base address, ENTITY-MIB chassis (class 3) model and serial | M | Fixture tests, including missing columns and odd encodings |
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
-| P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json` | S | Adding a test profile file changes the model of a fixture device without code changes |
+| P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
 | P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community) and v3 auth-failure paths covered |
 
 ### Phase 4: Lab generator and first integration test
@@ -1185,7 +1185,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P6.1 | Snapshot JSON schema v1, `Register-MiraStorage`, storage contract suite | M | Contract suite defined |
+| P6.1 | Snapshot JSON schema v1, `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined |
 | P6.2 | JSON backend: save (atomic, sorted), read (schema check, type names restored), list, remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |

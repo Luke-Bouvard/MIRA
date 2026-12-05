@@ -40,9 +40,12 @@ Describe 'Built module in out/' {
         ('Lextm.SharpSnmpLib.ObjectIdentifier' -as [type]) | Should-NotBeNull
     }
 
-    It 'ships the fetched file <RelativePath>' -ForEach @(
+    It 'ships <RelativePath>' -ForEach @(
         @{ RelativePath = 'lib/SharpSnmpLib.dll' }
         @{ RelativePath = 'Data/report/vendor/vis-network.min.js' }
+        @{ RelativePath = 'Data/report/vendor/vis-network.LICENSE-MIT' }
+        @{ RelativePath = 'LICENSE' }
+        @{ RelativePath = 'THIRD-PARTY-NOTICES.md' }
     ) {
         Test-Path -LiteralPath (Join-Path -Path $builtPath -ChildPath $RelativePath) -PathType Leaf | Should-BeTrue
     }

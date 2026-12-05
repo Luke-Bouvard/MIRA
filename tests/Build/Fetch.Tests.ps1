@@ -5,7 +5,7 @@ BeforeAll {
     $script:buildScript = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath 'build/build.ps1'
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.ZipFile, System.Formats.Tar
 
-    function New-TestArchive {
+    function Write-TestArchive {
         # Writes a .nupkg (zip) or .tgz (gzip tar) whose entries hold the given texts.
         param([string] $Path, [hashtable] $Entries)
         if ($Path.EndsWith('.tgz')) {
@@ -38,7 +38,7 @@ BeforeAll {
         }
     }
 
-    function New-TestDependencyFile {
+    function Write-TestDependencyFile {
         # Writes a dependencies.psd1 with one shipped component, shaped like build/dependencies.psd1.
         param([string] $Path, [string] $Url, [string] $Sha256, [string] $Extract, [string] $TargetPath, [string[]] $LicenseFiles)
         $quote = { param($Text) "'" + $Text.Replace("'", "''") + "'" }
@@ -86,25 +86,25 @@ Describe 'build.ps1 -Task Fetch' {
         @{ Kind = 'npm'; Extension = 'tgz'; Extract = 'package/standalone/umd/fake.min.js'; LicenseEntry = 'package/LICENSE-MIT' }
     ) {
         BeforeEach {
-            $caseRoot = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
-            $cachePath = Join-Path -Path $caseRoot -ChildPath 'cache'
-            $targetDir = Join-Path -Path $caseRoot -ChildPath 'target'
-            $null = New-Item -ItemType Directory -Path $cachePath, $targetDir
-            $targetPath = Join-Path -Path $targetDir -ChildPath ([System.IO.Path]::GetFileName($Extract))
-            $licenseTarget = Join-Path -Path $targetDir -ChildPath ('fake-pkg.' + [System.IO.Path]::GetFileName($LicenseEntry))
-            $archive = Join-Path -Path $cachePath -ChildPath "fake-pkg-1.2.3.$Extension"
-            New-TestArchive -Path $archive -Entries @{
-                $Extract       = 'payload'
-                $LicenseEntry  = 'license text'
+            $script:caseRoot = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
+            $script:cachePath = Join-Path -Path $script:caseRoot -ChildPath 'cache'
+            $script:targetDir = Join-Path -Path $script:caseRoot -ChildPath 'target'
+            $null = New-Item -ItemType Directory -Path $script:cachePath, $script:targetDir
+            $script:targetPath = Join-Path -Path $script:targetDir -ChildPath ([System.IO.Path]::GetFileName($Extract))
+            $script:licenseTarget = Join-Path -Path $script:targetDir -ChildPath ('fake-pkg.' + [System.IO.Path]::GetFileName($LicenseEntry))
+            $script:archive = Join-Path -Path $script:cachePath -ChildPath "fake-pkg-1.2.3.$Extension"
+            Write-TestArchive -Path $script:archive -Entries @{
+                $Extract = 'payload'
+                $LicenseEntry = 'license text'
                 'package/note' = 'not extracted'
             }
-            $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            $depsPath = Join-Path -Path $caseRoot -ChildPath 'dependencies.psd1'
-            $url = "https://example.invalid/fake-pkg-{0}.$Extension"
+            $script:actualHash = (Get-FileHash -LiteralPath $script:archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $script:depsPath = Join-Path -Path $script:caseRoot -ChildPath 'dependencies.psd1'
+            $script:url = "https://example.invalid/fake-pkg-{0}.$Extension"
         }
 
         It 'extracts the file and its license text when the hash matches' {
-            New-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
+            Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
 
             & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath $cachePath -Offline -InformationAction Ignore
 
@@ -113,7 +113,7 @@ Describe 'build.ps1 -Task Fetch' {
         }
 
         It 'accepts the hash in upper case' {
-            New-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash.ToUpperInvariant() -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
+            Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash.ToUpperInvariant() -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
 
             & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath $cachePath -Offline -InformationAction Ignore
 
@@ -122,7 +122,7 @@ Describe 'build.ps1 -Task Fetch' {
 
         It 'fails with a message naming the package and both hashes when the hash is wrong' {
             $wrongHash = 'ab' * 32
-            New-TestDependencyFile -Path $depsPath -Url $url -Sha256 $wrongHash -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
+            Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $wrongHash -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
 
             $message = Get-ErrorMessage { & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath $cachePath -Offline -InformationAction Ignore }
 
@@ -133,7 +133,7 @@ Describe 'build.ps1 -Task Fetch' {
         }
 
         It 'fails and names the entry when the archive lacks the file to extract' {
-            New-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash -Extract 'lib/net9.0/Missing.dll' -TargetPath $targetPath -LicenseFiles $LicenseEntry
+            Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash -Extract 'lib/net9.0/Missing.dll' -TargetPath $targetPath -LicenseFiles $LicenseEntry
 
             $message = Get-ErrorMessage { & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath $cachePath -Offline -InformationAction Ignore }
 
@@ -145,7 +145,7 @@ Describe 'build.ps1 -Task Fetch' {
         $caseRoot = Join-Path -Path $TestDrive -ChildPath 'offline-miss'
         $null = New-Item -ItemType Directory -Path $caseRoot
         $depsPath = Join-Path -Path $caseRoot -ChildPath 'dependencies.psd1'
-        New-TestDependencyFile -Path $depsPath -Url 'https://example.invalid/fake-pkg-{0}.nupkg' -Sha256 ('cd' * 32) -Extract 'lib/Fake.dll' -TargetPath (Join-Path -Path $caseRoot -ChildPath 'Fake.dll') -LicenseFiles @()
+        Write-TestDependencyFile -Path $depsPath -Url 'https://example.invalid/fake-pkg-{0}.nupkg' -Sha256 ('cd' * 32) -Extract 'lib/Fake.dll' -TargetPath (Join-Path -Path $caseRoot -ChildPath 'Fake.dll') -LicenseFiles @()
 
         $message = Get-ErrorMessage { & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath (Join-Path -Path $caseRoot -ChildPath 'cache') -Offline -InformationAction Ignore }
 
@@ -159,7 +159,7 @@ Describe 'build.ps1 -Task Fetch' {
         $caseRoot = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $caseRoot
         $depsPath = Join-Path -Path $caseRoot -ChildPath 'dependencies.psd1'
-        New-TestDependencyFile -Path $depsPath -Url 'https://example.invalid/fake-pkg-{0}.nupkg' -Sha256 $Sha256 -Extract 'lib/Fake.dll' -TargetPath (Join-Path -Path $caseRoot -ChildPath 'Fake.dll') -LicenseFiles @()
+        Write-TestDependencyFile -Path $depsPath -Url 'https://example.invalid/fake-pkg-{0}.nupkg' -Sha256 $Sha256 -Extract 'lib/Fake.dll' -TargetPath (Join-Path -Path $caseRoot -ChildPath 'Fake.dll') -LicenseFiles @()
 
         $message = Get-ErrorMessage { & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath (Join-Path -Path $caseRoot -ChildPath 'cache') -Offline -InformationAction Ignore }
 

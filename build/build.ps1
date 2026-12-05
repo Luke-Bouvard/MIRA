@@ -338,36 +338,17 @@ function Invoke-MiraBuildBuild {
 function Invoke-MiraBuildAnalyze {
     Import-MiraBuildDevModule -Name PSScriptAnalyzer
     $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
-    $baseSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
-
-    # PSScriptAnalyzer 1.25.0 can throw a NullReferenceException in PSUseCorrectCasing when that rule
-    # reads command parameters while the other rules run in parallel on a cold command cache. So
-    # PSUseCorrectCasing runs in its own pass, with the same settings. Every rule still runs.
-    $passes = foreach ($scope in @('module', 'script')) {
-        foreach ($pass in @('rules', 'casing')) {
-            $settings = $baseSettings.Clone()
-            $exclude = [System.Collections.Generic.List[string]]::new()
-            # Build and lab scripts may write to the host; module and test code may not (plan section 8.1).
-            if ($scope -eq 'script') { $exclude.Add('PSAvoidUsingWriteHost') }
-            if ($pass -eq 'rules') {
-                $exclude.Add('PSUseCorrectCasing')
-            } else {
-                $settings.IncludeRules = @('PSUseCorrectCasing')
-            }
-            if ($exclude.Count -gt 0) { $settings.ExcludeRules = $exclude.ToArray() }
-            [pscustomobject]@{ Scope = $scope; Settings = $settings }
-        }
-    }
+    # Build and lab scripts may write to the host; module and test code may not (plan section 8.1).
+    $scriptSettings = (Import-PowerShellDataFile -LiteralPath $settingsPath).Clone()
+    $scriptSettings.ExcludeRules = @('PSAvoidUsingWriteHost')
 
     $results = [System.Collections.Generic.List[object]]::new()
     foreach ($target in @('src', 'tests', 'build', 'lab')) {
         $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
         if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) { continue }
-        $scope = if ($target -in @('build', 'lab')) { 'script' } else { 'module' }
-        foreach ($pass in @($passes | Where-Object { $_.Scope -eq $scope })) {
-            foreach ($finding in @(Invoke-ScriptAnalyzer -Path $targetPath -Recurse -Settings $pass.Settings)) {
-                if ($finding) { $results.Add($finding) }
-            }
+        $settings = if ($target -in @('build', 'lab')) { $scriptSettings } else { $settingsPath }
+        foreach ($finding in @(Invoke-ScriptAnalyzer -Path $targetPath -Recurse -Settings $settings)) {
+            if ($finding) { $results.Add($finding) }
         }
     }
     foreach ($finding in $results) {

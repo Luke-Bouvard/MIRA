@@ -186,7 +186,7 @@ MIRA/
 
 These rules are enforced by PSScriptAnalyzer where possible and by review otherwise. They follow the PoshCode PowerShell Practice and Style Guide.
 
-§4.2 and §4.4 target module code in `src/`. Scripts in `build/` and `lab/` follow only their correctness rules: approved verbs, no aliases or positional parameters, `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
+§4 targets module code in `src/`. Scripts in `build/` and `lab/` follow only these rules from §4: approved verbs, no aliases or positional parameters, `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
 
 ### 4.1 Naming
 
@@ -753,7 +753,7 @@ $privacy   = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpS
 | Scanning outside permission | Explicit subnets, size limit, allow-list check in every provider, `-WhatIf` | Contract tests, scope tests |
 | Overloading weak devices | Low SNMP throttle, per-device time budget, bulk size limit | Config tests, integration test with slow device |
 | Network layout exposed via files | Data root restricted to the user (700/600 on Unix) | Unit test on Linux |
-| Tampered dependencies | Shipped components (§2.2): pinned version and SHA-256 check in `Fetch`. Dev modules (Pester, PSScriptAnalyzer): pinned exact version from the PowerShell Gallery, no hash check, never shipped. Python lab packages: `pip --require-hashes`. Actions pinned by commit SHA | `Fetch` and `pip` fail on a hash mismatch |
+| Tampered dependencies | Shipped components (§2.2): pinned version and SHA-256 check in `Fetch`; `Build` re-checks every fetched file against the hash-checked package in the cache and rejects files in their folders that `dependencies.psd1` does not name. Dev modules (Pester, PSScriptAnalyzer): pinned exact version from the PowerShell Gallery, no hash check, never shipped. Python lab packages: `pip --require-hashes`. Actions pinned by commit SHA | `Fetch`, `Build` and `pip` fail on a hash mismatch |
 | `SecureString` not encrypted on Linux/macOS | Documented in `about_Mira`; emphasis on least privilege (read-only SNMP accounts) | Docs |
 
 ---
@@ -845,7 +845,7 @@ Describe 'Merge-MiraDevice' {
     It 'merges an ICMP-only partial and an ARP partial on the same IP' {
         InModuleScope Mira {
             $icmp = New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp'
-            $arp  = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9123456' -Source 'Arp'
+            $arp = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9123456' -Source 'Arp'
 
             $result = @(Merge-MiraDevice -Partial $icmp, $arp)
 
@@ -903,9 +903,9 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 
 | Task | Does |
 |---|---|
-| `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -TrustRepository -Scope CurrentUser` if missing |
+| `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -Repository PSGallery -TrustRepository -Scope CurrentUser` if missing |
 | `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
-| `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` once the task that creates that function adds the call to the dev loader and to `Build`), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/` |
+| `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` once the task that creates that function adds the call to the dev loader and to `Build`), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
 | `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts. Runs in two passes as a temporary workaround (see below) |
 | `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura output and the coverage gate (§7.5) |
 | `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
@@ -944,6 +944,10 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 
 `LicenseFiles` lists license entries in the archive. `Fetch` extracts each one next to `TargetPath` as `<Package>.<file name>` (for example `vis-network.LICENSE-MIT`). An empty list means the package has no license file.
 
+`Fetch` and `Build` reject a dependency entry whose `Sha256` is not 64 hexadecimal characters, whose `Url` is not `https://` or does not end in a file name, whose `Package` has characters other than letters, digits, `.`, `_` and `-`, or whose `TargetPath` lies outside `src/<module>/`. Files in a pre-seeded `-CachePath` are hash-checked like downloads.
+
+When filling in a hash for the first time, cross-check it with the publisher's own metadata (npm `dist.integrity`, NuGet catalog `packageHash`) and note both in the PR.
+
 `build.ps1` parameters besides `-Task`:
 
 | Parameter | Default | Use |
@@ -957,9 +961,7 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 * `Analyze` runs in two passes: `PSUseCorrectCasing` alone first, then every other rule without it. Findings from both passes count.
 * `Export-ModuleMember` does not appear in analyzed scripts, because it is the other crash path. A test in `tests/Build` guards this.
 
-Once such a release exists, pin it in `dependencies.psd1`, then remove the second pass, the guard test and this paragraph in the same PR.
-
-When filling in a hash for the first time, cross-check it with the publisher's own metadata (npm `dist.integrity`, NuGet catalog `packageHash`) and note both in the PR.
+Once such a release exists, pin it in `dependencies.psd1` and, in the same PR, merge the two passes back into one (drop the separate `PSUseCorrectCasing` pass and its `ExcludeRules` entry), and remove the guard test, this paragraph and the §12 risk row.
 
 `build/PSScriptAnalyzerSettings.psd1` (do not enable `PSAlignAssignmentStatement`; it conflicts with `PSUseConsistentWhitespace`):
 

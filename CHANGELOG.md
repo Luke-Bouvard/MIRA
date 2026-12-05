@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * `Build` fails when a fetched file no longer matches the hash-checked package in `.cache/`, or when its folder holds a file that `build/dependencies.psd1` does not name. `Fetch` and `Build` reject a `TargetPath` outside `src/Mira/`, a package name with path characters and a URL without a file name.
 * `THIRD-PARTY-NOTICES.md` with the license texts of SharpSnmpLib and vis-network. The built module carries it and `LICENSE`.
 * The manifest loads `lib/SharpSnmpLib.dll` through `RequiredAssemblies`. Run `Fetch` before importing the module from `src/`.
+* CI workflow `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, the unit job runs `Bootstrap`, `Fetch`, `Build`, `Analyze` and `UnitTest` on Ubuntu and Windows, and uploads `out/test-results`. It has read-only repository access, and its actions are pinned by commit SHA.
 
 ### Changed
 

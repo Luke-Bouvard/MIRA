@@ -102,6 +102,7 @@ Describe 'build.ps1 -Task Analyze' {
     }
 }
 
+# Temporary: remove with the casing pass in build.ps1 once PSScriptAnalyzer ships pull request 2304.
 Describe 'Analyzed scripts' {
     It 'do not call Export-ModuleMember, which crashes PSScriptAnalyzer 1.25.0 at random (PSScriptAnalyzer issue 1351)' {
         $offenders = foreach ($folder in @('src', 'tests', 'build', 'lab')) {

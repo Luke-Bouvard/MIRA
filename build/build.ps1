@@ -350,6 +350,7 @@ function Invoke-MiraBuildAnalyze {
     # PSUseCorrectCasing then fails at random with NullReferenceException when it runs beside other
     # rules, so it runs alone first and the second pass runs every other rule. The other crash path,
     # Export-ModuleMember, is kept out of the analyzed scripts (tests/Build/Analyze.Tests.ps1).
+    # Remove both workarounds once a PSScriptAnalyzer release contains its pull requests 2206 and 2304.
     $casingSettings = @{
         Severity = $fileSettings.Severity
         IncludeRules = @('PSUseCorrectCasing')

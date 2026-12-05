@@ -20,6 +20,7 @@ uploads.github.com
 # build.ps1 -Task Bootstrap: Pester and PSScriptAnalyzer from the PowerShell Gallery
 www.powershellgallery.com
 cdn.powershellgallery.com
+cdn.oneget.org
 
 # build.ps1 -Task Fetch: SharpSnmpLib from NuGet, vis-network from npm
 api.nuget.org

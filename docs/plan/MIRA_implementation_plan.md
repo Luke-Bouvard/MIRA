@@ -916,27 +916,27 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 ```powershell
 @{
     SharpSnmpLib = @{
-        Package = 'Lextm.SharpSnmpLib'
-        Version = '<exact latest stable, confirmed in P0.2>'
-        Url = 'https://api.nuget.org/v3-flatcontainer/lextm.sharpsnmplib/{0}/lextm.sharpsnmplib.{0}.nupkg'
-        Sha256 = '<sha256 of the .nupkg>'
-        Extract = 'lib/net8.0/SharpSnmpLib.dll' # confirm the target framework folder in P0.2
-        LicenseFiles = @() # the nupkg carries only the license expression, see §2.2
-        License = 'MIT'
-        TargetPath = 'src/Mira/lib/SharpSnmpLib.dll'
+        Package      = 'Lextm.SharpSnmpLib'
+        Version      = '<exact latest stable, confirmed in P0.2>'
+        Url          = 'https://api.nuget.org/v3-flatcontainer/lextm.sharpsnmplib/{0}/lextm.sharpsnmplib.{0}.nupkg'
+        Sha256       = '<sha256 of the .nupkg>'
+        Extract      = 'lib/net8.0/SharpSnmpLib.dll'     # confirm the target framework folder in P0.2
+        LicenseFiles = @()                               # the nupkg carries only the license expression, see §2.2
+        License      = 'MIT'
+        TargetPath   = 'src/Mira/lib/SharpSnmpLib.dll'
     }
-    VisNetwork = @{
-        Package = 'vis-network'
-        Version = '<exact, confirmed in P0.2>'
-        Url = 'https://registry.npmjs.org/vis-network/-/vis-network-{0}.tgz'
-        Sha256 = '<sha256 of the .tgz>'
-        Extract = 'package/standalone/umd/vis-network.min.js'
+    VisNetwork   = @{
+        Package      = 'vis-network'
+        Version      = '<exact, confirmed in P0.2>'
+        Url          = 'https://registry.npmjs.org/vis-network/-/vis-network-{0}.tgz'
+        Sha256       = '<sha256 of the .tgz>'
+        Extract      = 'package/standalone/umd/vis-network.min.js'
         LicenseFiles = @('package/LICENSE-MIT')
-        License = 'Apache-2.0 OR MIT (used under MIT)'
-        TargetPath = 'src/Mira/Data/report/vendor/vis-network.min.js'
+        License      = 'Apache-2.0 OR MIT (used under MIT)'
+        TargetPath   = 'src/Mira/Data/report/vendor/vis-network.min.js'
     }
-    DevModules = @{
-        Pester = '<exact 6.x, at least 6.2.0>'
+    DevModules   = @{
+        Pester           = '<exact 6.x, at least 6.2.0>'
         PSScriptAnalyzer = '<exact>'
     }
 }
@@ -963,19 +963,19 @@ When filling in a hash for the first time, cross-check it with the publisher's o
 
 Once such a release exists, pin it in `dependencies.psd1` and, in the same PR, merge the two passes back into one (drop the separate `PSUseCorrectCasing` pass and its `ExcludeRules` entry), and remove the guard test, this paragraph and the §12 risk row.
 
-`build/PSScriptAnalyzerSettings.psd1` (do not enable `PSAlignAssignmentStatement`; it conflicts with `PSUseConsistentWhitespace`):
+`build/PSScriptAnalyzerSettings.psd1`. `IgnoreAssignmentOperatorInsideHashTable` lets `PSUseConsistentWhitespace` accept aligned `=` signs in multi-line hashtables, while it still checks operator spacing everywhere else. Aligning is allowed there, not required: `PSAlignAssignmentStatement` stays off. Aligned `=` signs outside hashtables (consecutive variable assignments) are still flagged:
 
 ```powershell
 @{
     IncludeDefaultRules = $true
-    Severity = @('Error', 'Warning', 'Information')
-    Rules = @{
-        PSPlaceOpenBrace = @{ Enable = $true; OnSameLine = $true; NewLineAfter = $true; IgnoreOneLineBlock = $true }
-        PSPlaceCloseBrace = @{ Enable = $true; NewLineAfter = $false; IgnoreOneLineBlock = $true; NoEmptyLineBefore = $false }
+    Severity            = @('Error', 'Warning', 'Information')
+    Rules               = @{
+        PSPlaceOpenBrace           = @{ Enable = $true; OnSameLine = $true; NewLineAfter = $true; IgnoreOneLineBlock = $true }
+        PSPlaceCloseBrace          = @{ Enable = $true; NewLineAfter = $false; IgnoreOneLineBlock = $true; NoEmptyLineBefore = $false }
         PSUseConsistentIndentation = @{ Enable = $true; Kind = 'space'; IndentationSize = 4; PipelineIndentation = 'IncreaseIndentationForFirstPipeline' }
-        PSUseConsistentWhitespace = @{ Enable = $true; CheckOpenBrace = $true; CheckOpenParen = $true; CheckOperator = $true; CheckSeparator = $true; CheckPipe = $true; CheckInnerBrace = $true }
-        PSUseCorrectCasing = @{ Enable = $true }
-        PSProvideCommentHelp = @{ Enable = $true; ExportedOnly = $true; BlockComment = $true; Placement = 'begin' }
+        PSUseConsistentWhitespace  = @{ Enable = $true; CheckOpenBrace = $true; CheckOpenParen = $true; CheckOperator = $true; CheckSeparator = $true; CheckPipe = $true; CheckInnerBrace = $true; IgnoreAssignmentOperatorInsideHashTable = $true }
+        PSUseCorrectCasing         = @{ Enable = $true }
+        PSProvideCommentHelp       = @{ Enable = $true; ExportedOnly = $true; BlockComment = $true; Placement = 'begin' }
     }
 }
 ```
@@ -984,25 +984,25 @@ Once such a release exists, pin it in `dependencies.psd1` and, in the same PR, m
 
 ```powershell
 @{
-    RootModule = 'Mira.psm1'
-    ModuleVersion = '0.1.0'
-    GUID = '<generate once with New-Guid and never change>'
-    Author = '<NAAM>'
-    Copyright = '(c) <JAAR> <NAAM>. MIT License.'
-    Description = 'MIRA: network discovery, inventory, hierarchical topology and change reporting without a server.'
-    PowerShellVersion = '7.6'
+    RootModule           = 'Mira.psm1'
+    ModuleVersion        = '0.1.0'
+    GUID                 = '<generate once with New-Guid and never change>'
+    Author               = '<NAAM>'
+    Copyright            = '(c) <JAAR> <NAAM>. MIT License.'
+    Description          = 'MIRA: network discovery, inventory, hierarchical topology and change reporting without a server.'
+    PowerShellVersion    = '7.6'
     CompatiblePSEditions = @('Core')
-    RequiredAssemblies = @('lib/SharpSnmpLib.dll')
-    FormatsToProcess = @('Formats/Mira.format.ps1xml')
-    FunctionsToExport = @('Compare-MiraScan', 'Export-MiraReport', 'Get-MiraDevice', 'Get-MiraLog', 'Get-MiraScan', 'New-MiraSnmpCredential', 'Start-MiraScan')
-    CmdletsToExport = @()
-    VariablesToExport = @()
-    AliasesToExport = @()
-    PrivateData = @{
+    RequiredAssemblies   = @('lib/SharpSnmpLib.dll')
+    FormatsToProcess     = @('Formats/Mira.format.ps1xml')
+    FunctionsToExport    = @('Compare-MiraScan', 'Export-MiraReport', 'Get-MiraDevice', 'Get-MiraLog', 'Get-MiraScan', 'New-MiraSnmpCredential', 'Start-MiraScan')
+    CmdletsToExport      = @()
+    VariablesToExport    = @()
+    AliasesToExport      = @()
+    PrivateData          = @{
         PSData = @{
-            Tags = @('network', 'inventory', 'discovery', 'snmp', 'lldp', 'topology', 'PSEdition_Core', 'Windows', 'Linux', 'MacOS')
-            LicenseUri = '<repo>/blob/main/LICENSE'
-            ProjectUri = '<repo>'
+            Tags         = @('network', 'inventory', 'discovery', 'snmp', 'lldp', 'topology', 'PSEdition_Core', 'Windows', 'Linux', 'MacOS')
+            LicenseUri   = '<repo>/blob/main/LICENSE'
+            ProjectUri   = '<repo>'
             ReleaseNotes = '<repo>/blob/main/CHANGELOG.md'
         }
     }

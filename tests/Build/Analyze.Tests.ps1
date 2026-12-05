@@ -30,17 +30,6 @@ BeforeAll {
             Message = 'test finding'
         }
     }
-
-    function Get-ErrorMessage {
-        # Runs the script block and returns the message of the error it throws, or $null.
-        param([scriptblock] $ScriptBlock)
-        try {
-            & $ScriptBlock
-        } catch {
-            return $_.Exception.Message
-        }
-        $null
-    }
 }
 
 AfterAll {
@@ -96,7 +85,7 @@ Describe 'build.ps1 -Task Analyze' {
         $state.FindingSeverity = 'Warning'
         $state.FindingInCasingPass = $InCasingPass
 
-        $message = Get-ErrorMessage { & $buildScript -Task Analyze -InformationAction Ignore }
+        $message = Get-MiraTestErrorMessage { & $buildScript -Task Analyze -InformationAction Ignore }
 
         $message | Should-BeLikeString 'Analyze:*findings with severity Error or Warning*'
     }

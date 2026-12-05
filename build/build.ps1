@@ -7,9 +7,12 @@
 
     Bootstrap  Installs the pinned Pester and PSScriptAnalyzer from the PowerShell Gallery if missing.
     Fetch      Downloads the shipped components into .cache/, verifies their SHA-256 hash against
-               build/dependencies.psd1 and extracts the needed files and their license texts.
+               build/dependencies.psd1 and extracts the needed files and their license texts. Every
+               TargetPath must lie under src/<module>/.
     Build      Creates out/<module>/ with one merged root module, the manifest, data, help, lib/ and
-               the fetched report files. Checks that FunctionsToExport matches the files in Public/.
+               the fetched report files. Checks that FunctionsToExport matches the files in Public/,
+               and that every fetched file still matches the hash-checked package in the cache and
+               sits in a folder with no file that build/dependencies.psd1 does not name.
     Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab and
                tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
                to avoid a race in PSScriptAnalyzer.
@@ -63,6 +66,10 @@ $script:ComponentKeys = @('Package', 'Version', 'Url', 'Sha256', 'Extract', 'Lic
 
 function Get-MiraBuildDependency {
     # Reads the dependency file once.
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
     if (-not (Test-Path -LiteralPath $script:DependencyPath -PathType Leaf)) {
         throw "Dependency file not found: $script:DependencyPath"
     }
@@ -71,9 +78,13 @@ function Get-MiraBuildDependency {
 
 function Get-MiraBuildComponent {
     # Returns the shipped components (entries with a Url), sorted by name, after checking their keys.
+    # Every path that comes from the dependency file stays inside src/<module>/ or the cache.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param([hashtable] $Dependency)
 
     $fileName = [System.IO.Path]::GetFileName($script:DependencyPath)
+    $moduleRoot = [System.IO.Path]::GetFullPath("src/$(Get-MiraBuildModuleName)", $script:RepositoryRoot) + [System.IO.Path]::DirectorySeparatorChar
     $names = [string[]]@($Dependency.Keys | Where-Object { $Dependency[$_] -is [hashtable] -and $Dependency[$_].ContainsKey('Url') })
     [System.Array]::Sort($names, [System.StringComparer]::Ordinal)
     foreach ($name in $names) {
@@ -86,32 +97,82 @@ function Get-MiraBuildComponent {
         if ([string]$entry.Sha256 -notmatch '^[0-9a-fA-F]{64}$') {
             throw "${fileName}: entry '$name' has Sha256 '$($entry.Sha256)'. Expected 64 hexadecimal characters (a SHA-256 hash)."
         }
+        if ([string]$entry.Package -notmatch '^[A-Za-z0-9._-]+$') {
+            throw "${fileName}: entry '$name' has Package '$($entry.Package)'. Use only letters, digits, '.', '_' and '-'."
+        }
         $url = [string]$entry.Url -f $entry.Version
         if (-not $url.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "${fileName}: entry '$name' has Url '$url'. Only https:// downloads are allowed."
         }
+        $urlFileName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+        if ($urlFileName -notmatch '^[A-Za-z0-9._-]+$' -or $urlFileName -in @('.', '..')) {
+            throw "${fileName}: entry '$name' has Url '$url', which does not end in a file name."
+        }
+        $targetPath = [System.IO.Path]::GetFullPath([string]$entry.TargetPath, $script:RepositoryRoot)
+        if (-not $targetPath.StartsWith($moduleRoot, [System.StringComparison]::Ordinal)) {
+            throw "${fileName}: entry '$name' has TargetPath '$($entry.TargetPath)'. It must be a file under $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $moduleRoot)/."
+        }
+
+        # Archive entry name -> destination: the file to extract, then its license texts next to it.
+        $entries = [ordered]@{}
+        $entries[[string]$entry.Extract] = $targetPath
         $licenseFiles = if ($entry.ContainsKey('LicenseFiles')) { @($entry.LicenseFiles) } else { @() }
+        foreach ($license in $licenseFiles) {
+            $entries[[string]$license] = Join-Path -Path ([System.IO.Path]::GetDirectoryName($targetPath)) -ChildPath "$($entry.Package).$([System.IO.Path]::GetFileName([string]$license))"
+        }
         [pscustomobject]@{
             Name = $name
             Package = [string]$entry.Package
             Version = [string]$entry.Version
             Url = $url
-            FileName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+            FileName = $urlFileName
             Sha256 = ([string]$entry.Sha256).ToLowerInvariant()
-            Extract = [string]$entry.Extract
-            LicenseFiles = [string[]]$licenseFiles
-            TargetPath = [System.IO.Path]::GetFullPath([string]$entry.TargetPath, $script:RepositoryRoot)
+            TargetPath = $targetPath
+            Entries = $entries
         }
     }
 }
 
 function Get-MiraBuildFileHash {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string] $Path)
+
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-MiraBuildMismatchMessage {
+    # The message for a package whose SHA-256 does not match the dependency file.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([pscustomobject] $Component, [string] $Actual, [string] $Remedy)
+
+    "Fetch: SHA-256 mismatch for $($Component.Package) $($Component.Version) ($($Component.FileName)). " +
+    "Expected $($Component.Sha256) from $([System.IO.Path]::GetFileName($script:DependencyPath)), got $Actual. $Remedy " +
+    'Change the hash only after checking the package against the publisher''s own metadata (plan section 8.1).'
+}
+
+function Get-MiraBuildCachedArchive {
+    # Returns the path of the cached package after checking its hash, or $null when it is not cached.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([pscustomobject] $Component)
+
+    $cached = Join-Path -Path $script:CacheFolder -ChildPath $Component.FileName
+    if (-not (Test-Path -LiteralPath $cached -PathType Leaf)) { return $null }
+    $actual = Get-MiraBuildFileHash -Path $cached
+    if ($actual -ne $Component.Sha256) {
+        throw (Get-MiraBuildMismatchMessage -Component $Component -Actual $actual -Remedy "The cached file $cached does not match: delete it to download it again.")
+    }
+    $cached
 }
 
 function Get-MiraBuildModuleName {
     # The module folder under src/: Mira, or PSMira if it was renamed in P0.1.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
     $source = Join-Path -Path $script:RepositoryRoot -ChildPath 'src'
     $found = @(Get-ChildItem -LiteralPath $source -Directory | Where-Object {
             Test-Path -LiteralPath (Join-Path -Path $_.FullName -ChildPath "$($_.Name).psd1") -PathType Leaf
@@ -124,6 +185,7 @@ function Get-MiraBuildModuleName {
 
 function Import-MiraBuildDevModule {
     # Imports the exact development module version pinned in the dependency file.
+    [CmdletBinding()]
     param([string] $Name)
 
     $version = [string](Get-MiraBuildDependency).DevModules[$Name]
@@ -135,13 +197,17 @@ function Import-MiraBuildDevModule {
 
 function Get-MiraBuildRelativePath {
     # Path relative to Root with forward slashes, for comments, messages and sorting.
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string] $Root, [string] $Path)
+
     [System.IO.Path]::GetRelativePath($Root, $Path).Replace('\', '/')
 }
 
 function Expand-MiraBuildArchive {
     # Extracts the given entries (entry name -> destination path) from a .nupkg/.zip or .tgz file.
     # Writes temporary files first, so a missing entry leaves no destination half written.
+    [CmdletBinding()]
     param([string] $Path, [System.Collections.Specialized.OrderedDictionary] $Entry, [string] $Label)
 
     $temporary = @{}
@@ -182,7 +248,7 @@ function Expand-MiraBuildArchive {
         }
         $missing = @($Entry.Keys | Where-Object { -not (Test-Path -LiteralPath $temporary[$_] -PathType Leaf) })
         if ($missing.Count -gt 0) {
-            throw "Fetch: $Label has no entry $(($missing | ForEach-Object { "'$_'" }) -join ', '). Check Extract and LicenseFiles in $([System.IO.Path]::GetFileName($script:DependencyPath))."
+            throw "$Label has no entry $(($missing | ForEach-Object { "'$_'" }) -join ', '). Check Extract and LicenseFiles in $([System.IO.Path]::GetFileName($script:DependencyPath))."
         }
         foreach ($name in $Entry.Keys) {
             Move-Item -LiteralPath $temporary[$name] -Destination $Entry[$name] -Force
@@ -195,6 +261,9 @@ function Expand-MiraBuildArchive {
 }
 
 function Invoke-MiraBuildBootstrap {
+    [CmdletBinding()]
+    param()
+
     $modules = (Get-MiraBuildDependency).DevModules
     foreach ($name in @($modules.Keys | Sort-Object)) {
         $version = [string]$modules[$name]
@@ -208,32 +277,28 @@ function Invoke-MiraBuildBootstrap {
 }
 
 function Invoke-MiraBuildFetch {
+    [CmdletBinding()]
+    param()
+
     $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
     foreach ($component in $components) {
         $label = "$($component.FileName) for $($component.Package) $($component.Version)"
-        $cached = Join-Path -Path $script:CacheFolder -ChildPath $component.FileName
-        $mismatch = "Fetch: SHA-256 mismatch for $($component.Package) $($component.Version) ($($component.FileName)). " +
-        "Expected $($component.Sha256) from $([System.IO.Path]::GetFileName($script:DependencyPath)), got {0}. {1} " +
-        'Change the hash only after checking the package against the publisher''s own metadata (plan section 8.1).'
-
-        if (Test-Path -LiteralPath $cached -PathType Leaf) {
-            $actual = Get-MiraBuildFileHash -Path $cached
-            if ($actual -ne $component.Sha256) {
-                throw ($mismatch -f $actual, "The cached file $cached does not match: delete it to download it again.")
-            }
+        $cached = Get-MiraBuildCachedArchive -Component $component
+        if ($cached) {
             Write-Information -MessageData "Using cached $label (SHA-256 verified)."
         } else {
             if ($Offline) {
                 throw "Fetch: $label is not in the cache ($script:CacheFolder) and -Offline is set."
             }
             $null = New-Item -ItemType Directory -Path $script:CacheFolder -Force
+            $cached = Join-Path -Path $script:CacheFolder -ChildPath $component.FileName
             $partial = "$cached.partial"
             Write-Information -MessageData "Downloading $label from $($component.Url)."
             try {
                 Invoke-WebRequest -Uri $component.Url -OutFile $partial -MaximumRedirection 5 -ErrorAction Stop
                 $actual = Get-MiraBuildFileHash -Path $partial
                 if ($actual -ne $component.Sha256) {
-                    throw ($mismatch -f $actual, 'The download was deleted.')
+                    throw (Get-MiraBuildMismatchMessage -Component $component -Actual $actual -Remedy 'The download was deleted.')
                 }
                 Move-Item -LiteralPath $partial -Destination $cached -Force
             } finally {
@@ -242,21 +307,62 @@ function Invoke-MiraBuildFetch {
             Write-Information -MessageData "Downloaded $label (SHA-256 verified)."
         }
 
-        $entries = [ordered]@{}
-        $entries[$component.Extract] = $component.TargetPath
-        $targetFolder = [System.IO.Path]::GetDirectoryName($component.TargetPath)
-        foreach ($license in $component.LicenseFiles) {
-            $entries[$license] = Join-Path -Path $targetFolder -ChildPath "$($component.Package).$([System.IO.Path]::GetFileName($license))"
-        }
-        Expand-MiraBuildArchive -Path $cached -Entry $entries -Label $label
-        foreach ($destination in $entries.Values) {
+        Expand-MiraBuildArchive -Path $cached -Entry $component.Entries -Label "Fetch: $label"
+        foreach ($destination in $component.Entries.Values) {
             Write-Information -MessageData "  -> $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $destination)"
+        }
+    }
+}
+
+function Test-MiraBuildFetchedFile {
+    # Fails unless every fetched file matches its entry in the hash-checked cached package, and the
+    # folders of the fetched files hold nothing else (plan section 6: SHA-256 check at build).
+    [CmdletBinding()]
+    param([pscustomobject[]] $Component)
+
+    $allowed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $folders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $scratch = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "mira-build-$([guid]::NewGuid().ToString('n'))"
+    try {
+        foreach ($item in $Component) {
+            $label = "$($item.FileName) for $($item.Package) $($item.Version)"
+            $cached = Get-MiraBuildCachedArchive -Component $item
+            if (-not $cached) {
+                throw "Build: $label is not in the cache ($script:CacheFolder), so the fetched files cannot be checked. Run ./build/build.ps1 -Task Fetch first."
+            }
+            # Extract the same entries again into a scratch folder and compare them with the fetched files.
+            $fresh = [ordered]@{}
+            $index = 0
+            foreach ($name in $item.Entries.Keys) {
+                $fresh[$name] = Join-Path -Path $scratch -ChildPath "$($item.Name)/$index"
+                $index++
+            }
+            Expand-MiraBuildArchive -Path $cached -Entry $fresh -Label "Build: $label"
+            foreach ($name in $item.Entries.Keys) {
+                $fetched = $item.Entries[$name]
+                $null = $allowed.Add($fetched)
+                $null = $folders.Add([System.IO.Path]::GetDirectoryName($fetched))
+                if ((Get-MiraBuildFileHash -Path $fetched) -ne (Get-MiraBuildFileHash -Path $fresh[$name])) {
+                    throw "Build: $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $fetched) does not match '$name' in $($item.FileName). Run ./build/build.ps1 -Task Fetch to extract it again."
+                }
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
+    }
+    $dependencyName = [System.IO.Path]::GetFileName($script:DependencyPath)
+    foreach ($folder in $folders) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force | Where-Object { $_.Name -ne '.gitkeep' })) {
+            if (-not $allowed.Contains($file.FullName)) {
+                throw "Build: $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $file.FullName) is not named in $dependencyName, so it would ship unchecked. Delete it."
+            }
         }
     }
 }
 
 function Copy-MiraBuildTree {
     # Copies a folder recursively, without the .gitkeep placeholders.
+    [CmdletBinding()]
     param([string] $Source, [string] $Destination)
 
     if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return }
@@ -268,18 +374,25 @@ function Copy-MiraBuildTree {
 }
 
 function Invoke-MiraBuildBuild {
+    [CmdletBinding()]
+    param()
+
     $moduleName = Get-MiraBuildModuleName
     $source = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$moduleName"
     $output = Join-Path -Path $script:RepositoryRoot -ChildPath "out/$moduleName"
     $manifestPath = Join-Path -Path $source -ChildPath "$moduleName.psd1"
     $manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
 
-    # Fetched components and required assemblies must be present before anything is written.
-    foreach ($component in @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))) {
-        if (-not (Test-Path -LiteralPath $component.TargetPath -PathType Leaf)) {
-            throw "Build: $($component.Package) file $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $component.TargetPath) is missing. Run ./build/build.ps1 -Task Fetch first."
+    # Fetched components and required assemblies must be present and unchanged before anything is written.
+    $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
+    foreach ($component in $components) {
+        foreach ($fetched in $component.Entries.Values) {
+            if (-not (Test-Path -LiteralPath $fetched -PathType Leaf)) {
+                throw "Build: $($component.Package) file $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $fetched) is missing. Run ./build/build.ps1 -Task Fetch first."
+            }
         }
     }
+    if ($components.Count -gt 0) { Test-MiraBuildFetchedFile -Component $components }
     $assemblies = if ($manifest.ContainsKey('RequiredAssemblies')) { @($manifest.RequiredAssemblies) } else { @() }
     foreach ($assembly in $assemblies) {
         if (-not (Test-Path -LiteralPath (Join-Path -Path $source -ChildPath $assembly) -PathType Leaf)) {
@@ -337,6 +450,9 @@ function Invoke-MiraBuildBuild {
 }
 
 function Invoke-MiraBuildAnalyze {
+    [CmdletBinding()]
+    param()
+
     Import-MiraBuildDevModule -Name PSScriptAnalyzer
     $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
     $fileSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
@@ -387,6 +503,9 @@ function Invoke-MiraBuildAnalyze {
 }
 
 function Invoke-MiraBuildUnitTest {
+    [CmdletBinding()]
+    param()
+
     Import-MiraBuildDevModule -Name Pester
     $paths = [string[]]@(foreach ($folder in @('tests/Unit', 'tests/Contract', 'tests/Build')) {
             $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder

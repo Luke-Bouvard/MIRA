@@ -11,5 +11,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * Repository skeleton, module manifest and development loader for the `Mira` module. The module imports without exports.
 * `build/build.ps1` with the tasks `Bootstrap`, `Fetch`, `Build`, `Analyze` and `UnitTest`. `Fetch` fails with a message naming both hashes when a download does not match `build/dependencies.psd1`. `Analyze` runs `PSUseCorrectCasing` in its own pass before the other rules, to avoid a race in PSScriptAnalyzer that fails Analyze at random.
 * Pinned dependencies: SharpSnmpLib 12.5.8 and vis-network 10.1.5 with verified SHA-256 hashes, and the development modules Pester 6.2.0 and PSScriptAnalyzer 1.25.0 at exact versions.
+* `Build` fails when a fetched file no longer matches the hash-checked package in `.cache/`, or when its folder holds a file that `build/dependencies.psd1` does not name. `Fetch` and `Build` reject a `TargetPath` outside `src/Mira/`, a package name with path characters and a URL without a file name.
 * `THIRD-PARTY-NOTICES.md` with the license texts of SharpSnmpLib and vis-network. The built module carries it and `LICENSE`.
 * The manifest loads `lib/SharpSnmpLib.dll` through `RequiredAssemblies`. Run `Fetch` before importing the module from `src/`.

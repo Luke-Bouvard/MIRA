@@ -86,3 +86,147 @@ function Import-MiraBuiltModule {
     Import-Module -Name $manifest -Force -Global -ErrorAction Stop
     $PSCmdlet.SessionState.PSVariable.Set('MiraModuleName', $name)
 }
+
+function Get-MiraTestErrorMessage {
+    <#
+    .SYNOPSIS
+        Runs the script block and returns the message of the error it throws, or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [scriptblock] $ScriptBlock)
+
+    try {
+        $null = & $ScriptBlock
+    } catch {
+        return $_.Exception.Message
+    }
+    $null
+}
+
+function Write-MiraTestArchive {
+    <#
+    .SYNOPSIS
+        Writes a .nupkg (zip) or .tgz (gzip tar) whose entries hold the given texts.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [hashtable] $Entries
+    )
+
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.ZipFile, System.Formats.Tar
+    if ($Path.EndsWith('.tgz')) {
+        $file = [System.IO.File]::Create($Path)
+        $gzip = [System.IO.Compression.GZipStream]::new($file, [System.IO.Compression.CompressionLevel]::Optimal)
+        $writer = [System.Formats.Tar.TarWriter]::new($gzip, [System.Formats.Tar.TarEntryFormat]::Pax, $false)
+        try {
+            foreach ($name in $Entries.Keys) {
+                $entry = [System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, $name)
+                $entry.DataStream = [System.IO.MemoryStream]::new([System.Text.Encoding]::UTF8.GetBytes($Entries[$name]))
+                $writer.WriteEntry($entry)
+            }
+        } finally {
+            $writer.Dispose()
+            $gzip.Dispose()
+            $file.Dispose()
+        }
+    } else {
+        $zip = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($name in $Entries.Keys) {
+                $stream = $zip.CreateEntry($name).Open()
+                $bytes = [System.Text.Encoding]::UTF8.GetBytes($Entries[$name])
+                $stream.Write($bytes, 0, $bytes.Length)
+                $stream.Dispose()
+            }
+        } finally {
+            $zip.Dispose()
+        }
+    }
+}
+
+function Write-MiraTestDependencyFile {
+    <#
+    .SYNOPSIS
+        Writes a dependencies.psd1 shaped like build/dependencies.psd1, with at most one shipped component.
+    .DESCRIPTION
+        Without Url the file has no shipped component. DevModules defaults to the pinned versions in
+        build/dependencies.psd1.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [string] $Url,
+        [string] $Sha256,
+        [string] $Extract,
+        [string] $TargetPath,
+        [string[]] $LicenseFiles = @(),
+        [string] $Package = 'fake-pkg',
+        [hashtable] $DevModules
+    )
+
+    if (-not $PSBoundParameters.ContainsKey('DevModules')) {
+        $DevModules = (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:RepositoryRoot -ChildPath 'build/dependencies.psd1')).DevModules
+    }
+    $quote = { param($Text) "'" + ([string]$Text).Replace("'", "''") + "'" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('@{')
+    if ($Url) {
+        $licenses = (@($LicenseFiles) | ForEach-Object { & $quote $_ }) -join ', '
+        $lines.Add('    Fake = @{')
+        $lines.Add("        Package = $(& $quote $Package)")
+        $lines.Add("        Version = '1.2.3'")
+        $lines.Add("        Url = $(& $quote $Url)")
+        $lines.Add("        Sha256 = $(& $quote $Sha256)")
+        $lines.Add("        Extract = $(& $quote $Extract)")
+        $lines.Add("        LicenseFiles = @($licenses)")
+        $lines.Add("        License = 'MIT'")
+        $lines.Add("        TargetPath = $(& $quote $TargetPath)")
+        $lines.Add('    }')
+    }
+    $lines.Add('    DevModules = @{')
+    foreach ($name in @($DevModules.Keys | Sort-Object)) {
+        $lines.Add("        $(& $quote $name) = $(& $quote $DevModules[$name])")
+    }
+    $lines.Add('    }')
+    $lines.Add('}')
+    Set-Content -LiteralPath $Path -Value $lines -Encoding utf8NoBOM
+}
+
+function Initialize-MiraTestRepository {
+    <#
+    .SYNOPSIS
+        Creates a minimal repository under the given folder and returns its root.
+    .DESCRIPTION
+        build.ps1 finds the repository root from its own folder, so a copy of it in this repository
+        works on these files only. The module is named Mira, with the given exports and Public/ files.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $Parent,
+        [string[]] $Export = @(),
+        [string[]] $PublicFile = @()
+    )
+
+    $root = Join-Path -Path $Parent -ChildPath ([guid]::NewGuid().ToString('n'))
+    $null = New-Item -ItemType Directory -Path "$root/build", "$root/src/Mira/Public", "$root/tests"
+    Copy-Item -LiteralPath (Join-Path -Path $script:RepositoryRoot -ChildPath 'build/build.ps1') -Destination "$root/build/build.ps1"
+    $exportList = (@($Export) | ForEach-Object { "'$_'" }) -join ', '
+    Set-Content -LiteralPath "$root/src/Mira/Mira.psd1" -Encoding utf8NoBOM -Value @(
+        '@{'
+        "    RootModule = 'Mira.psm1'"
+        "    ModuleVersion = '0.1.0'"
+        "    FunctionsToExport = @($exportList)"
+        '}'
+    )
+    foreach ($name in @($PublicFile)) {
+        Set-Content -LiteralPath "$root/src/Mira/Public/$name.ps1" -Value "function $name { }" -Encoding utf8NoBOM
+    }
+    foreach ($notice in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
+        Set-Content -LiteralPath "$root/$notice" -Value 'test notice' -Encoding utf8NoBOM
+    }
+    Write-MiraTestDependencyFile -Path "$root/build/dependencies.psd1"
+    $root
+}

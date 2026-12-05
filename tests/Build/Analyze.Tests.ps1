@@ -7,6 +7,18 @@ BeforeAll {
     $version = (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $repositoryRoot -ChildPath 'build/dependencies.psd1')).DevModules.PSScriptAnalyzer
     Import-Module -Name PSScriptAnalyzer -RequiredVersion $version -Force
 
+    function Test-CasingCall {
+        # True when the recorded analyzer call is the pass that runs PSUseCorrectCasing alone.
+        param($Call)
+        $Call.Settings -is [hashtable] -and $Call.Settings.ContainsKey('IncludeRules')
+    }
+
+    function Get-ExcludedRule {
+        # The ExcludeRules of a recorded analyzer call, or an empty array.
+        param($Call)
+        if ($Call.Settings -is [hashtable] -and $Call.Settings.ContainsKey('ExcludeRules')) { @($Call.Settings.ExcludeRules) } else { @() }
+    }
+
     function Get-TestFinding {
         # A diagnostic record shaped like the ones Invoke-ScriptAnalyzer returns.
         param([string] $Severity)
@@ -38,30 +50,73 @@ AfterAll {
 Describe 'build.ps1 -Task Analyze' {
     BeforeEach {
         # build.ps1 has its own script scope, so the mock shares state through this hashtable.
-        $state = @{ Calls = [System.Collections.Generic.List[object]]::new(); FindingSeverity = $null }
+        $state = @{ Calls = [System.Collections.Generic.List[object]]::new(); FindingSeverity = $null; FindingInCasingPass = $false }
         Mock Invoke-ScriptAnalyzer {
-            $state.Calls.Add([pscustomobject]@{ Path = $Path; Settings = $Settings })
-            if ($state.FindingSeverity) { Get-TestFinding -Severity $state.FindingSeverity }
+            $call = [pscustomobject]@{ Path = $Path; Settings = $Settings }
+            $state.Calls.Add($call)
+            if ($state.FindingSeverity -and ((Test-CasingCall -Call $call) -eq $state.FindingInCasingPass)) {
+                Get-TestFinding -Severity $state.FindingSeverity
+            }
         }
+    }
+
+    It 'runs PSUseCorrectCasing alone on every target before the other rules' {
+        & $buildScript -Task Analyze -InformationAction Ignore
+
+        $casing = @($state.Calls | Where-Object { Test-CasingCall -Call $_ })
+        $other = @($state.Calls | Where-Object { -not (Test-CasingCall -Call $_) })
+        $other.Count | Should-BeGreaterThan 0
+        foreach ($call in $casing) {
+            Should-BeEquivalent -Expected @('PSUseCorrectCasing') -Actual @($call.Settings.IncludeRules)
+            $call.Settings.Rules.PSUseCorrectCasing.Enable | Should-BeTrue
+        }
+        foreach ($call in $other) {
+            (Get-ExcludedRule -Call $call) -contains 'PSUseCorrectCasing' | Should-BeTrue
+        }
+        Should-BeEquivalent -Expected @($other.Path | Sort-Object) -Actual @($casing.Path | Sort-Object)
+        $state.Calls.IndexOf($casing[-1]) | Should-BeLessThan $state.Calls.IndexOf($other[0])
     }
 
     It 'excludes PSAvoidUsingWriteHost for build and lab scripts only' {
         & $buildScript -Task Analyze -InformationAction Ignore
 
-        $targets = @($state.Calls | ForEach-Object { [System.IO.Path]::GetFileName($_.Path) })
+        $other = @($state.Calls | Where-Object { -not (Test-CasingCall -Call $_) })
+        $targets = @($other | ForEach-Object { [System.IO.Path]::GetFileName($_.Path) })
         Should-BeEquivalent -Expected @('build', 'src', 'tests') -Actual @($targets | Where-Object { $_ -ne 'lab' } | Sort-Object)
-        foreach ($call in $state.Calls) {
-            $excluded = if ($call.Settings -is [hashtable] -and $call.Settings.ContainsKey('ExcludeRules')) { @($call.Settings.ExcludeRules) } else { @() }
+        foreach ($call in $other) {
             $isScriptFolder = [System.IO.Path]::GetFileName($call.Path) -in @('build', 'lab')
-            ($excluded -contains 'PSAvoidUsingWriteHost') | Should-Be $isScriptFolder
+            ((Get-ExcludedRule -Call $call) -contains 'PSAvoidUsingWriteHost') | Should-Be $isScriptFolder
         }
     }
 
-    It 'fails when the analyzer reports a Warning' {
+    It 'fails when the <Pass> pass reports a Warning' -ForEach @(
+        @{ Pass = 'PSUseCorrectCasing'; InCasingPass = $true }
+        @{ Pass = 'other rules'; InCasingPass = $false }
+    ) {
         $state.FindingSeverity = 'Warning'
+        $state.FindingInCasingPass = $InCasingPass
 
         $message = Get-ErrorMessage { & $buildScript -Task Analyze -InformationAction Ignore }
 
         $message | Should-BeLikeString 'Analyze:*findings with severity Error or Warning*'
+    }
+}
+
+Describe 'Analyzed scripts' {
+    It 'do not call Export-ModuleMember, which crashes PSScriptAnalyzer 1.25.0 at random (PSScriptAnalyzer issue 1351)' {
+        $offenders = foreach ($folder in @('src', 'tests', 'build', 'lab')) {
+            $path = Join-Path -Path $repositoryRoot -ChildPath $folder
+            if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+            foreach ($file in @(Get-ChildItem -LiteralPath $path -Recurse -File -Include '*.ps1', '*.psm1')) {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+                $calls = $ast.FindAll({
+                        param($node)
+                        $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Export-ModuleMember'
+                    }, $true)
+                if (@($calls).Count -gt 0) { [System.IO.Path]::GetRelativePath($repositoryRoot, $file.FullName) }
+            }
+        }
+
+        Should-BeEquivalent -Expected @() -Actual @($offenders)
     }
 }

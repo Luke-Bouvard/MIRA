@@ -132,6 +132,24 @@ Describe 'build.ps1 -Task Fetch' {
             Test-Path -LiteralPath $targetPath | Should-BeFalse
         }
 
+        It 'deletes a download whose hash is wrong and extracts nothing' {
+            # The archive is served by the mocked download instead of sitting in the cache.
+            $served = Join-Path -Path $caseRoot -ChildPath "served.$Extension"
+            Move-Item -LiteralPath $archive -Destination $served
+            Mock Invoke-WebRequest { Copy-Item -LiteralPath $served -Destination $OutFile }
+            $wrongHash = 'ef' * 32
+            Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $wrongHash -Extract $Extract -TargetPath $targetPath -LicenseFiles $LicenseEntry
+
+            $message = Get-ErrorMessage { & $buildScript -Task Fetch -DependencyFile $depsPath -CachePath $cachePath -InformationAction Ignore }
+
+            $message | Should-BeLikeString '*SHA-256 mismatch*fake-pkg 1.2.3*download was deleted*'
+            $message | Should-BeLikeString "*$wrongHash*"
+            $message | Should-BeLikeString "*$actualHash*"
+            Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+            Should-BeEquivalent -Expected @() -Actual @(Get-ChildItem -LiteralPath $cachePath -Force)
+            Test-Path -LiteralPath $targetPath | Should-BeFalse
+        }
+
         It 'fails and names the entry when the archive lacks the file to extract' {
             Write-TestDependencyFile -Path $depsPath -Url $url -Sha256 $actualHash -Extract 'lib/net9.0/Missing.dll' -TargetPath $targetPath -LicenseFiles $LicenseEntry
 

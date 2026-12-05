@@ -580,9 +580,9 @@ $null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
 
 # v3 authPriv: discovery first, then the same call with a privacy provider and the report
 $discovery = [Lextm.SharpSnmpLib.Messaging.Messenger]::GetNextDiscovery([Lextm.SharpSnmpLib.SnmpType]::GetBulkRequestPdu)
-$report    = $discovery.GetResponse($timeoutMs, $endpoint)
-$auth      = [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($authPassword))
-$privacy   = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($privacyPassword), $auth)
+$report = $discovery.GetResponse($timeoutMs, $endpoint)
+$auth = [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($authPassword))
+$privacy = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($privacyPassword), $auth)
 ```
 
 **Minimum v3 support: SHA-1 authentication with AES-128 privacy.** Stronger algorithms the pinned SharpSnmpLib version supports (SHA-2 family, AES-192/256) are added on top, and PoC 1 lists them. MD5 and DES are **not offered**. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
@@ -668,7 +668,7 @@ $privacy   = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpS
 
   ```powershell
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($scriptText)
-  $hash  = [Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($bytes))
+  $hash = [Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($bytes))
   ```
 
   The hash is computed over the exact text placed between `<script>` and `</script>` after all replacements, as UTF-8 without BOM; any later change to that text breaks the hash, which a test checks. The `application/json` data block is not executed, so it needs no hash. The report therefore cannot load or send anything over the network, even if injection slipped through. PoC 4 confirms vis-network runs under this policy (for example that it does not use `eval`).

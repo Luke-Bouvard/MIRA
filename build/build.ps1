@@ -348,6 +348,8 @@ function Invoke-MiraBuildAnalyze {
     # Two passes (decision 2026-12-05). PSScriptAnalyzer 1.25.0 runs rules in parallel, and
     # PSUseCorrectCasing then fails at random in CommandInfo.Parameters with NullReferenceException,
     # or hangs. So PSUseCorrectCasing runs alone first, and the second pass runs every other rule.
+    # The order matters: the casing pass must see command metadata that no parallel pass has touched.
+    # A warm-up followed by all rules, and a split with the casing pass second, both still failed.
     $casingSettings = @{
         Severity = $fileSettings.Severity
         IncludeRules = @('PSUseCorrectCasing')

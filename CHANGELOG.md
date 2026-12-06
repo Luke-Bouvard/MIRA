@@ -15,7 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * `THIRD-PARTY-NOTICES.md` with the license texts of SharpSnmpLib and vis-network. The built module carries it and `LICENSE`.
 * The manifest loads `lib/SharpSnmpLib.dll` through `RequiredAssemblies`. Run `Fetch` before importing the module from `src/`.
 * CI workflow `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, the unit job runs `Bootstrap`, `Fetch`, `Build`, `Analyze` and `UnitTest` on Ubuntu and Windows, and uploads `out/test-results`. It has read-only repository access, and its actions are pinned by commit SHA.
+* `lab/requirements.txt` pins the SNMP lab simulator snmpsim 1.3.0 and every package it needs, including the undeclared `cryptography`, with SHA-256 hashes. Install it with `.venv/bin/pip install --require-hashes -r lab/requirements.txt`.
+* PoC 2 record `docs/poc/02-snmpsim-lab.md` and its scripts in `poc/02-snmpsim-lab/`: the lab runs one snmpsim process with one endpoint per device.
 
 ### Changed
 
 * `Analyze` accepts aligned `=` signs in multi-line hashtables (`IgnoreAssignmentOperatorInsideHashTable` in `PSUseConsistentWhitespace`). Operator spacing is still checked everywhere else.
+* `Analyze` also checks the proof of concept scripts in `poc/`, with the same settings as `build/` and `lab/`.

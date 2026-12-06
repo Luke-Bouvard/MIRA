@@ -55,7 +55,8 @@ param(
     [ValidateRange(1, 20)]
     [int] $Repeat = 3,
 
-    [ValidateNotNullOrEmpty()]
+    # No whitespace or quotes: Start-Process joins arguments with spaces, so either could inject snmpsim options.
+    [ValidatePattern('^[^\s"'']+$')]
     [string] $OutputPath = (Join-Path -Path $PSScriptRoot -ChildPath '../../out/poc02'),
 
     [switch] $KeepNetwork
@@ -281,7 +282,7 @@ function Wait-PocReady {
     $pending.AddRange([object[]]$Device)
     while ($pending.Count -gt 0) {
         if ($Since.Elapsed.TotalSeconds -gt $TimeoutSeconds) {
-            throw "Devices not ready after $TimeoutSeconds s: $(($pending | ForEach-Object Name) -join ', ')"
+            throw "Devices not ready after $TimeoutSeconds s: $(($pending | ForEach-Object -MemberName Name) -join ', ')"
         }
         foreach ($item in @($pending)) {
             # printer1 delays sysName on purpose, so it gets a longer timeout.
@@ -424,7 +425,7 @@ $results = [ordered]@{
 }
 
 $maxExtra = ($ScaleDeviceCount + 0 | Measure-Object -Maximum).Maximum
-Initialize-PocNetwork -Address @(Get-PocDevice -Extra $maxExtra | ForEach-Object Address)
+Initialize-PocNetwork -Address @(Get-PocDevice -Extra $maxExtra | ForEach-Object -MemberName Address)
 $running = @()
 try {
     foreach ($launchMode in $Mode) {
@@ -476,16 +477,18 @@ try {
         }
         $results.Modes[$launchMode] = $modeResult
     }
+    $json = $results | ConvertTo-Json -Depth 6
+    Set-Content -LiteralPath (Join-Path -Path $outputRoot -ChildPath 'results.json') -Value $json
 } finally {
     Stop-PocResponder -Process $running
     if (-not $KeepNetwork) { & (Join-Path -Path $PSScriptRoot -ChildPath 'Remove-SnmpsimPocNetwork.ps1') -Confirm:$false }
+    # On every exit path, failed runs included: the keys must not have reached any file the run
+    # wrote (logs, stdout, stderr, caches, results.json). Files that contain them are deleted.
+    $files = @(Get-ChildItem -LiteralPath $outputRoot -Recurse -File)
+    $leaks = @(@($files | Select-String -SimpleMatch -Pattern $key.Auth, $key.Priv -List | ForEach-Object -MemberName Path) +
+        @($files | Where-Object { $_.FullName.Contains($key.Auth) -or $_.FullName.Contains($key.Priv) } | ForEach-Object -MemberName FullName)) | Sort-Object -Unique
+    foreach ($leak in $leaks) { Remove-Item -LiteralPath $leak -Force }
+    if (@($leaks).Count -gt 0) { throw "SNMPv3 keys found in $(@($leaks).Count) output files. They were deleted." }
+    Write-Information -MessageData "Key scan: none of $($files.Count) output files contains the SNMPv3 keys." -InformationAction Continue
 }
-
-# The keys must not have reached any file the run wrote.
-$files = @(Get-ChildItem -LiteralPath $outputRoot -Recurse -File)
-$leaks = @(@($files | Select-String -SimpleMatch -Pattern $key.Auth, $key.Priv -List) + @($files | Where-Object { $_.FullName.Contains($key.Auth) -or $_.FullName.Contains($key.Priv) }))
-$results['KeyInOutputFiles'] = $leaks.Count
-$json = $results | ConvertTo-Json -Depth 6
-Set-Content -LiteralPath (Join-Path -Path $outputRoot -ChildPath 'results.json') -Value $json
 $json
-if ($leaks.Count -gt 0) { throw "SNMPv3 keys found in $($leaks.Count) output files." }

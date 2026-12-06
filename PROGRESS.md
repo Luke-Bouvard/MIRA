@@ -182,3 +182,5 @@ Answers from the human, newest last.
 | 2026-12-06 | P0.5 | Pin Playwright and pytest in P0.5 as well (§3)? | No. P0.5 pins only the lab. The task that adds the browser tests adds Playwright and pytest |
 | 2026-12-06 | P0.5 | snmpsim 1.3.0 (uploaded 2026-12-06) needs pysnmp 7.1.35 (2026-12-05). Pin those, or the previous releases? | snmpsim 1.2.2 (2026-04-26), pysnmp 7.1.34 (2026-11-24) and pyasn1 0.6.5 (2026-10-27) |
 | 2026-12-06 | P0.5 | snmpsim 1.2.2 does not start: `snmpsim/utils.py` imports `pysmi` for its banner, but pysmi is only in the `dev` extra. Which pysmi to pin? | Verify the crash (confirmed: `ModuleNotFoundError: No module named 'pysmi'`, `pip check` clean). If snmpsim itself is broken, try snmpsim 1.3.0 (with pysnmp 7.1.35) instead |
+| 2026-12-06 | P0.5 | snmpsim 1.3.0 exits without `cryptography` (its default v3 user uses DES privacy). Which cryptography version? | 50.0.2 (2026-09-30), with cffi 2.1.1 (2026-08-03) and pycparser 3.12 (2026-10-22) |
+| 2026-12-06 | P0.5 | Which platform wheels does `lab/requirements.txt` hash for cryptography and cffi? | Linux x86_64 and aarch64 manylinux wheels (cffi only cp312), plus the sdist |

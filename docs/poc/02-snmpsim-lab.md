@@ -8,7 +8,7 @@ Can one `snmpsim-command-responder` serve all lab devices, each on its own IP ad
 
 ## Setup
 
-* Ubuntu 24.04.3 LTS (glibc 2.39) in the dev container, 32 CPUs, 30 GB RAM. PowerShell 7.6.10, Python 3.12.3, Net-SNMP 5.9.4 (`snmpget`, `snmpbulkwalk`).
+* Ubuntu 24.04.3 LTS (glibc 2.39) in the dev container, 32 CPUs, 30 GB RAM. PowerShell 7.6.10, Python 3.12.3, Net-SNMP 5.9.4.pre2 as `snmpget --version` reports it (Ubuntu package 5.9.4+dfsg-1.1ubuntu3.3), used through `snmpget` and `snmpbulkwalk`.
 * `lab/requirements.txt`: snmpsim 1.3.0, pysnmp 7.1.35, pyasn1 0.6.5, cryptography 50.0.2, cffi 2.1.1, pycparser 3.12, all with SHA-256 hashes from pypi.org. `pip install --require-hashes` verified them.
 * Network: `mira-lab0` dummy interface, `blackhole 198.18.0.0/15`, one `/32` per device. Port 1161.
 * Devices in `poc/02-snmpsim-lab/devices/`, written by hand:
@@ -22,14 +22,14 @@ Can one `snmpsim-command-responder` serve all lab devices, each on its own IP ad
   | printer2 | 198.18.1.16 | Accepts only the community `private` |
 
   The scale runs add 20 or 60 copies of dist1 on `198.18.2.0/24`.
-* `poc/02-snmpsim-lab/Invoke-SnmpsimPoc.ps1` sets up the network, writes the data layout for each mode, starts the responders, measures, stops them and removes the network (`Remove-SnmpsimPocNetwork.ps1`, also usable after an aborted run). Every value is the median of three runs. Results go to `out/poc02/results.json`.
+* `poc/02-snmpsim-lab/Invoke-SnmpsimPoc.ps1` sets up the network, writes the data layout for each mode, starts the responders, measures, stops them and removes the network (`Remove-SnmpsimPocNetwork.ps1`, also usable after an aborted run). Startup times, walks, the GET on core1, the parallel walks and the stall test are medians of three runs. The delayed GET is the median of five. Memory and every other check are single runs. Results go to `out/poc02/results.json`.
 
   ```bash
   .venv/bin/pip install --require-hashes -r lab/requirements.txt
   pwsh -NoProfile -File ./poc/02-snmpsim-lab/Invoke-SnmpsimPoc.ps1
   ```
 
-* The v3 keys are random for each run and stay in memory. The script checks that no output file contains them (result: 0 files).
+* The v3 keys are random for each run and stay in memory. On every exit path the script checks that no output file contains them, `results.json` included, and deletes any file that does (result: no file).
 
 ## Results
 
@@ -65,7 +65,7 @@ Observations:
 |---|---|
 | LLDP walk of core1 `lldpRemSysName` | `dist1`, `dist2` |
 | printer1 GET of one delayed record | 507 ms (500 ms wait) |
-| printer1 GET of two delayed records | 1 006 ms: waits add up within one request |
+| printer1 GET of two delayed records (by hand) | 1 006 ms: waits add up within one request |
 | printer1 GET of the dropped record | No answer, client timeout after 2.0 s |
 | server1 v3 authPriv (SHA, AES) | `server1` |
 | server1 v3, wrong authentication key | `Authentication failure (incorrect password, community or key)` |
@@ -85,6 +85,8 @@ Observations:
 The blackhole route makes unassigned addresses fail locally and at once. They do not time out.
 
 ### Problems found
+
+These were seen by hand, outside the script: in the pip install output, in the snmpsim source and in snmpsim logs at log level info and debug, from runs with only the publicly known default keys.
 
 * **snmpsim 1.2.2 does not start.** `snmpsim/utils.py` imports `pysmi` to print its version in a banner, but the package declares pysmi only in its `dev` extra. `pip check` does not notice. snmpsim 1.3.0 starts.
 * **snmpsim needs `cryptography`, which neither snmpsim nor pysnmp declares.** Without `--v3-user`, snmpsim configures a default user `simulator` with DES privacy, and it exits before binding any port when `cryptography` is missing. The v3 device needs it as well.
@@ -108,5 +110,5 @@ Confirmed: **one responder process** for the lab, with one endpoint per device a
 * v3 keys and communities reach snmpsim and the Net-SNMP tools as command line arguments, so other local users can see them in the process list. That is acceptable for the lab and its canary values (§7.6), never for real credentials.
 * SNMPv3 errors as Net-SNMP sees them: a wrong authentication key gives an authentication failure report, a wrong privacy key a decryption error. PoC 1 (P0.4) checks how SharpSnmpLib reports both, for `SNMP_AUTH_FAILED`.
 * An unassigned lab address fails at once with `Invalid argument` instead of timing out. PoC 3 (P0.6) checks how .NET `Ping` reports this.
-* pysnmp needs Python 3.11.5 or later. The Linux CI integration job must use at least that version (ubuntu-24.04 has 3.12).
-* Plan changes requested in the PR: §7.2 (launch mode decided, layout, dropped answers for the slow device) and §2.2 (snmpsim needs the undeclared `cryptography`, pinned in `lab/requirements.txt`).
+* pysnmp needs Python 3.11.5 or later, and the hash scope makes the limit stricter. cffi is hashed only for CPython 3.12 wheels and cryptography only for `manylinux_2_34` wheels. Elsewhere pip falls back to the sdists, which need a C compiler, the libffi headers and Rust. The Linux CI integration job therefore needs Python 3.12 on glibc 2.34 or later. ubuntu-24.04 meets both.
+* Plan changes requested in the PR: §7.2 (launch mode decided, layout, dropped answers for the slow device), §2.2 (snmpsim needs the undeclared `cryptography`, pinned in `lab/requirements.txt`) and §8.1 (`Analyze` also checks `poc/`, with the rules for module and test code).

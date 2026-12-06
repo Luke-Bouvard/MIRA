@@ -66,14 +66,21 @@ Describe 'build.ps1 -Task Analyze' {
         $state.Calls.IndexOf($casing[-1]) | Should-BeLessThan $state.Calls.IndexOf($other[0])
     }
 
-    It 'excludes PSAvoidUsingWriteHost for build and lab scripts only' {
+    It 'analyzes the proof of concept scripts in poc' {
+        & $buildScript -Task Analyze -InformationAction Ignore
+
+        $targets = @($state.Calls | ForEach-Object { [System.IO.Path]::GetFileName($_.Path) })
+        @($targets | Where-Object { $_ -eq 'poc' }).Count | Should-Be 2
+    }
+
+    It 'excludes PSAvoidUsingWriteHost for build, lab and poc scripts only' {
         & $buildScript -Task Analyze -InformationAction Ignore
 
         $other = @($state.Calls | Where-Object { -not (Test-CasingCall -Call $_) })
         $targets = @($other | ForEach-Object { [System.IO.Path]::GetFileName($_.Path) })
-        Should-BeEquivalent -Expected @('build', 'src', 'tests') -Actual @($targets | Where-Object { $_ -ne 'lab' } | Sort-Object)
+        Should-BeEquivalent -Expected @('build', 'src', 'tests') -Actual @($targets | Where-Object { $_ -notin @('lab', 'poc') } | Sort-Object)
         foreach ($call in $other) {
-            $isScriptFolder = [System.IO.Path]::GetFileName($call.Path) -in @('build', 'lab')
+            $isScriptFolder = [System.IO.Path]::GetFileName($call.Path) -in @('build', 'lab', 'poc')
             ((Get-ExcludedRule -Call $call) -contains 'PSAvoidUsingWriteHost') | Should-Be $isScriptFolder
         }
     }
@@ -94,7 +101,7 @@ Describe 'build.ps1 -Task Analyze' {
 # Temporary: remove with the casing pass in build.ps1 once PSScriptAnalyzer ships pull request 2304.
 Describe 'Analyzed scripts' {
     It 'do not call Export-ModuleMember, which crashes PSScriptAnalyzer 1.25.0 at random (PSScriptAnalyzer issue 1351)' {
-        $offenders = foreach ($folder in @('src', 'tests', 'build', 'lab')) {
+        $offenders = foreach ($folder in @('src', 'tests', 'build', 'lab', 'poc')) {
             $path = Join-Path -Path $repositoryRoot -ChildPath $folder
             if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
             foreach ($file in @(Get-ChildItem -LiteralPath $path -Recurse -File -Include '*.ps1', '*.psm1')) {

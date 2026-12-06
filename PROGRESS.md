@@ -30,7 +30,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | Done | `task/p0-2-build-script` | Approval prompts for the dependency and analyzer settings files |
 | P0.3 | CI workflow, unit job only, placeholder test | S | Done | `task/p0-3-ci-workflow` | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
 | P0.4 | PoC 1 SharpSnmpLib | M | Todo | | Needs the PoC 2 lab for the v2c and v3 walks: ask the human about the order |
-| P0.5 | PoC 2 snmpsim lab | M | Todo | | Creates `lab/requirements.txt`. Hashing transitive dependencies may need a tool outside §2.2: ask |
+| P0.5 | PoC 2 snmpsim lab | M | In progress | `task/p0-5-snmpsim-lab` | Creates `lab/requirements.txt`. Hashing transitive dependencies may need a tool outside §2.2: ask |
 | P0.6 | PoC 3 ICMP sweep | S | Todo | | |
 | P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Todo | | |
 | P0.8 | PoC 5 JSON scale | S | Todo | | |
@@ -176,3 +176,4 @@ Answers from the human, newest last.
 | 2026-12-05 | P0.2 | `Build` rejects files in `src/Mira/lib/` and `src/Mira/Data/report/vendor/` that `dependencies.psd1` does not name. Keep that as a fixed rule, or narrow it? | Claude decides (asked by the human): keep it. Those folders hold only files `Fetch` extracts, which matches §2.2 (every shipped component is pinned and hash-checked). Our own report files go elsewhere in `Data/report/`. Recorded in §2.2 and §3 |
 | 2026-12-05 | P0.3 | §8.3 pins actions by full commit SHA, but Claude cannot look the SHAs up (`gh api`, WebFetch to api.github.com and `git ls-remote` are blocked). Which SHAs? | The human supplied them: `actions/checkout` v7.0.1 `3d3c42e5aac5ba805825da76410c181273ba90b1`, `actions/upload-artifact` v7.0.2 `cf430e030ddbb5b0abf93d22962f4752f3646cd9`. Checked by the human with `git ls-remote 'refs/tags/<tag>*'`: one line per tag, no `^{}` line, so both are lightweight tags and the SHAs are commits |
 | 2026-12-05 | P0.3 | P0.3 asks for "a placeholder test". Add a trivial test under `tests/Unit`, or count the existing tests? | Claude decides (asked by the human): no placeholder. The 62 `tests/Build` tests give the unit job real work, and `UnitTest` already runs `tests/Unit` and `tests/Contract` once they hold tests |
+| 2026-12-06 | P0.4 | P0.4 needs the snmpsim lab and `lab/requirements.txt` from P0.5 for its v2c and v3 walks. Which order? | P0.5 first. P0.4 then runs both walks against the finished lab |

@@ -73,14 +73,14 @@ Describe 'build.ps1 -Task Analyze' {
         @($targets | Where-Object { $_ -eq 'poc' }).Count | Should-Be 2
     }
 
-    It 'excludes PSAvoidUsingWriteHost for build, lab and poc scripts only' {
+    It 'excludes PSAvoidUsingWriteHost for build and lab scripts only' {
         & $buildScript -Task Analyze -InformationAction Ignore
 
         $other = @($state.Calls | Where-Object { -not (Test-CasingCall -Call $_) })
         $targets = @($other | ForEach-Object { [System.IO.Path]::GetFileName($_.Path) })
         Should-BeEquivalent -Expected @('build', 'src', 'tests') -Actual @($targets | Where-Object { $_ -notin @('lab', 'poc') } | Sort-Object)
         foreach ($call in $other) {
-            $isScriptFolder = [System.IO.Path]::GetFileName($call.Path) -in @('build', 'lab', 'poc')
+            $isScriptFolder = [System.IO.Path]::GetFileName($call.Path) -in @('build', 'lab')
             ((Get-ExcludedRule -Call $call) -contains 'PSAvoidUsingWriteHost') | Should-Be $isScriptFolder
         }
     }

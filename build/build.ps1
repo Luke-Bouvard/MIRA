@@ -474,7 +474,7 @@ function Invoke-MiraBuildAnalyze {
     }
     $otherSettings = $fileSettings.Clone()
     $otherSettings.ExcludeRules = @('PSUseCorrectCasing')
-    # Build, lab and PoC scripts may write to the host; module and test code may not (plan section 8.1).
+    # Build and lab scripts may write to the host; module, test and PoC code may not (plan section 8.1).
     $scriptSettings = $fileSettings.Clone()
     $scriptSettings.ExcludeRules = @('PSUseCorrectCasing', 'PSAvoidUsingWriteHost')
 
@@ -482,7 +482,7 @@ function Invoke-MiraBuildAnalyze {
         foreach ($targetPath in $targetPaths) { , @($targetPath, $casingSettings) }
         foreach ($targetPath in $targetPaths) {
             $target = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $targetPath
-            , @($targetPath, $(if ($target -in @('build', 'lab', 'poc')) { $scriptSettings } else { $otherSettings }))
+            , @($targetPath, $(if ($target -in @('build', 'lab')) { $scriptSettings } else { $otherSettings }))
         }
     )
     $results = [System.Collections.Generic.List[object]]::new()

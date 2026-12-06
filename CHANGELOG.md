@@ -21,4 +21,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 * `Analyze` accepts aligned `=` signs in multi-line hashtables (`IgnoreAssignmentOperatorInsideHashTable` in `PSUseConsistentWhitespace`). Operator spacing is still checked everywhere else.
-* `Analyze` also checks the proof of concept scripts in `poc/`, with the same settings as `build/` and `lab/`.
+* `Analyze` also checks the proof of concept scripts in `poc/`, with the same rules as module and test code.

@@ -15,6 +15,8 @@
     * Ping: Ping.Send per address, in ForEach-Object -Parallel.
     * PingAsync: Ping.SendPingAsync in batches of -ThrottleLimit addresses in this runspace.
       Each batch waits for its slowest ping before the next batch starts.
+    * PingAsyncWindow: Ping.SendPingAsync in this runspace with at most -ThrottleLimit pings in
+      flight. A new ping starts as soon as one ends. Not in plan 5.6: measured for comparison.
 
     The parallel methods run their worker as plan 5.6 describes: the worker source text goes into
     each runspace with $using: and is rebuilt there with [scriptblock]::Create().
@@ -25,7 +27,7 @@
     The ICMP method to measure.
 
 .PARAMETER ThrottleLimit
-    Runspaces for TestConnection and Ping, batch size for PingAsync.
+    Runspaces for TestConnection and Ping, batch size for PingAsync, pings in flight for PingAsyncWindow.
 
 .PARAMETER Range
     The lab range to sweep, as IPv4 CIDR inside 198.18.0.0/15.
@@ -50,7 +52,7 @@
 [OutputType([string])]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('TestConnection', 'Ping', 'PingAsync')]
+    [ValidateSet('TestConnection', 'Ping', 'PingAsync', 'PingAsyncWindow')]
     [string] $Method,
 
     [Parameter(Mandatory)]
@@ -135,6 +137,38 @@ function Invoke-PocPingAsyncBatch {
     }
 }
 
+function Invoke-PocPingAsyncWindow {
+    # SendPingAsync with at most $Limit pings in flight: a new ping starts as soon as one ends.
+    param([hashtable[]] $Item, [int] $Limit)
+    $tasks = [System.Collections.Generic.List[System.Threading.Tasks.Task]]::new()
+    $pending = [System.Collections.Generic.List[object]]::new()
+    $next = 0
+    try {
+        while ($next -lt $Item.Count -or $tasks.Count -gt 0) {
+            while ($next -lt $Item.Count -and $tasks.Count -lt $Limit) {
+                $ping = [System.Net.NetworkInformation.Ping]::new()
+                $pending.Add([pscustomobject]@{ Address = $Item[$next].Address; Ping = $ping })
+                $tasks.Add($ping.SendPingAsync([ipaddress]$Item[$next].Address, [int]$Item[$next].TimeoutMs))
+                $next++
+            }
+            # WaitAny returns the index of a finished task and does not throw for a faulted one.
+            $index = [System.Threading.Tasks.Task]::WaitAny($tasks.ToArray())
+            $task = $tasks[$index]
+            $entry = $pending[$index]
+            if ($task.IsCompletedSuccessfully) {
+                [pscustomobject]@{ Address = $entry.Address; Status = [string]$task.Result.Status; Error = $null }
+            } else {
+                [pscustomobject]@{ Address = $entry.Address; Status = 'Exception'; Error = $task.Exception.GetBaseException().Message }
+            }
+            $entry.Ping.Dispose()
+            $tasks.RemoveAt($index)
+            $pending.RemoveAt($index)
+        }
+    } finally {
+        foreach ($entry in $pending) { $entry.Ping.Dispose() }
+    }
+}
+
 $addresses = @(Get-PocHostAddress -Cidr $Range)
 $expectedAlive = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-PocAliveAddress -Cidr $Range -AliveEvery $AliveEvery))
 $timeoutSeconds = [int][math]::Ceiling($TimeoutMs / 1000)
@@ -144,7 +178,9 @@ $items = [hashtable[]]@(foreach ($address in $addresses) {
 
 $cpuBefore = Get-PocCpuTick
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-if ($Method -eq 'PingAsync') {
+if ($Method -eq 'PingAsyncWindow') {
+    $results = @(Invoke-PocPingAsyncWindow -Item $items -Limit $ThrottleLimit)
+} elseif ($Method -eq 'PingAsync') {
     $results = @(for ($offset = 0; $offset -lt $items.Count; $offset += $ThrottleLimit) {
             $last = [math]::Min($offset + $ThrottleLimit, $items.Count) - 1
             Invoke-PocPingAsyncBatch -Batch $items[$offset..$last]

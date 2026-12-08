@@ -30,7 +30,8 @@
     ICMP methods to measure.
 
 .PARAMETER ThrottleLimit
-    Throttle limits to measure: runspaces for TestConnection and Ping, batch size for PingAsync.
+    Throttle limits to measure: runspaces for TestConnection and Ping, batch size for PingAsync,
+    pings in flight for PingAsyncWindow.
 
 .PARAMETER PrefixLength
     Range sizes to measure: 24 and 20.
@@ -69,7 +70,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('TestConnection', 'Ping', 'PingAsync')]
+    [ValidateSet('TestConnection', 'Ping', 'PingAsync', 'PingAsyncWindow')]
     [string[]] $Method = @('TestConnection', 'Ping', 'PingAsync'),
 
     [ValidateRange(1, 1024)]
@@ -178,23 +179,28 @@ function Get-PocPlatform {
 }
 
 function Get-PocPingPath {
-    # Traces one Ping.Send to an alive lab address and reports which ICMP path .NET took.
+    # Traces pings to an alive lab address and reports which ICMP path .NET took: Ping.Send with
+    # four timeouts, SendPingAsync and Test-Connection, in this order.
     param([string] $Address)
     if (-not (Get-Command -Name strace -CommandType Application -ErrorAction SilentlyContinue)) { return $null }
     Assert-PocLabAddress -Address $Address
     $traceFile = Join-Path -Path $outputRoot -ChildPath 'ping-path.strace.txt'
-    $probe = "`$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.Send('$Address', 1000).Status; `$p.Dispose()"
+    $probe = @(
+        "foreach (`$t in 300, 1000, 1500, 2500) { `$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.Send('$Address', `$t).Status; `$p.Dispose() }"
+        "`$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.SendPingAsync([ipaddress]'$Address', 1000).GetAwaiter().GetResult().Status; `$p.Dispose()"
+        "[string](Test-Connection -TargetName '$Address' -Count 1 -TimeoutSeconds 1).Status"
+    ) -join '; '
     $status = & strace -f -qq -e 'trace=socket,execve' -o $traceFile $pwshPath -NoProfile -NonInteractive -Command $probe
     $lines = @(Get-Content -LiteralPath $traceFile | Where-Object { $_ -notmatch 'AF_UNIX' -and $_ -match 'IPPROTO_ICMP|execve\("[^"]*ping' })
     # Lines start with the process ID. ICMP sockets of the ping processes are not .NET's.
     $pingProcess = @($lines -match 'execve\(' | ForEach-Object { ($_ -split '\s+')[0] })
     $dotNet = @($lines | Where-Object { ($_ -split '\s+')[0] -notin $pingProcess })
     [ordered]@{
-        Status               = ($status -join ' ').Trim()
-        DotNetRawSocket      = ($dotNet -match 'SOCK_RAW' | Select-Object -First 1) -replace '^\d+\s+', ''
+        Status               = @($status)
+        DotNetRawSocket      = @($dotNet -match 'SOCK_RAW' | ForEach-Object { $_ -replace '^\d+\s+', '' })
         DotNetDgramIcmp      = @($dotNet -match 'SOCK_DGRAM').Count
         PingUtilityProcesses = $pingProcess.Count
-        PingUtilityCommand   = ($lines -match 'execve\(' | Select-Object -First 1) -replace '^\d+\s+', '' -replace ', 0x[0-9a-f]+ /\*.*$', ''
+        PingUtilityCommand   = @($lines -match 'execve\(' | ForEach-Object { $_ -replace '^\d+\s+', '' -replace ', 0x[0-9a-f]+ /\*.*$', '' })
     }
 }
 

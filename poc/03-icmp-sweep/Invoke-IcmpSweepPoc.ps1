@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    PoC 3 (task P0.6): measures ICMP sweeps of a /24 and a /20 in the lab with three methods and four throttle limits.
+    PoC 3 (task P0.6): measures ICMP sweeps of a /24 and a /20 in the lab with up to four methods and four throttle limits.
 
 .DESCRIPTION
     Sets up the lab network (dummy interface mira-lab0, blackhole route for 198.18.0.0/15) and
@@ -18,8 +18,10 @@
       Unassigned addresses there go into the dummy interface, get no answer and time out, as
       dead hosts in a real network do.
 
-    Before measuring, the script records the platform and traces one Ping.Send with strace to
-    show which ICMP path .NET takes without raw-socket privilege. Results go to
+    Before measuring, the script records the platform and traces seven pings with strace to show
+    which ICMP path .NET takes without raw-socket privilege: Ping.Send with four timeouts,
+    SendPingAsync and Test-Connection to an alive address, and Ping.Send to an address on the
+    blackhole route. It also times the blackhole ping without strace. Results go to
     <OutputPath>/results.json after every run, so an aborted run keeps what it measured.
 
     The measurement processes start in -WorkingDirectory. ForEach-Object -Parallel sets every
@@ -55,8 +57,9 @@
     Folder the measurement processes start in. Defaults to the home folder.
 
 .PARAMETER KeepNetwork
-    Leave mira-lab0, its addresses and the blackhole route in place after the run. Removing
-    mira-lab0 also removes the human's timeout route.
+    Leave mira-lab0, its addresses and the blackhole route in place after the run. Without it,
+    the script removes them only if this run created mira-lab0. Removing mira-lab0 also removes
+    the human's timeout route.
 
 .EXAMPLE
     pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -DeadHost FastFail -KeepNetwork
@@ -91,6 +94,7 @@ param(
     [ValidateRange(100, 60000)]
     [int] $TimeoutMs = 1000,
 
+    [ValidateNotNullOrEmpty()]
     [string] $OutputPath = (Join-Path -Path $PSScriptRoot -ChildPath '../../out/poc03'),
 
     [ValidateNotNullOrEmpty()]
@@ -179,28 +183,38 @@ function Get-PocPlatform {
 }
 
 function Get-PocPingPath {
-    # Traces pings to an alive lab address and reports which ICMP path .NET took: Ping.Send with
-    # four timeouts, SendPingAsync and Test-Connection, in this order.
-    param([string] $Address)
+    # Traces pings with strace and reports which ICMP path .NET took: Ping.Send with four timeouts,
+    # SendPingAsync and Test-Connection to an alive address, then Ping.Send to a blackhole address.
+    # The blackhole ping is timed again without strace, because strace slows every system call.
+    param([string] $Address, [string] $DeadAddress)
     if (-not (Get-Command -Name strace -CommandType Application -ErrorAction SilentlyContinue)) { return $null }
-    Assert-PocLabAddress -Address $Address
+    # Only the canonical dotted quads reach the command text below.
+    $alive = Get-PocLabAddress -Address $Address
+    $dead = Get-PocLabAddress -Address $DeadAddress
     $traceFile = Join-Path -Path $outputRoot -ChildPath 'ping-path.strace.txt'
     $probe = @(
-        "foreach (`$t in 300, 1000, 1500, 2500) { `$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.Send('$Address', `$t).Status; `$p.Dispose() }"
-        "`$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.SendPingAsync([ipaddress]'$Address', 1000).GetAwaiter().GetResult().Status; `$p.Dispose()"
-        "[string](Test-Connection -TargetName '$Address' -Count 1 -TimeoutSeconds 1).Status"
+        "foreach (`$t in 300, 1000, 1500, 2500) { `$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.Send('$alive', `$t).Status; `$p.Dispose() }"
+        "`$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.SendPingAsync([ipaddress]'$alive', 1000).GetAwaiter().GetResult().Status; `$p.Dispose()"
+        "[string](Test-Connection -TargetName '$alive' -Count 1 -TimeoutSeconds 1).Status"
+        "`$p = [System.Net.NetworkInformation.Ping]::new(); [string]`$p.Send('$dead', 1000).Status; `$p.Dispose()"
     ) -join '; '
-    $status = & strace -f -qq -e 'trace=socket,execve' -o $traceFile $pwshPath -NoProfile -NonInteractive -Command $probe
-    $lines = @(Get-Content -LiteralPath $traceFile | Where-Object { $_ -notmatch 'AF_UNIX' -and $_ -match 'IPPROTO_ICMP|execve\("[^"]*ping' })
+    $status = & strace -f -qq -e 'trace=socket,execve,connect' -o $traceFile $pwshPath -NoProfile -NonInteractive -Command $probe
+    $all = @(Get-Content -LiteralPath $traceFile | Where-Object { $_ -notmatch 'AF_UNIX' })
+    $lines = @($all | Where-Object { $_ -match 'IPPROTO_ICMP|execve\("[^"]*ping' })
     # Lines start with the process ID. ICMP sockets of the ping processes are not .NET's.
     $pingProcess = @($lines -match 'execve\(' | ForEach-Object { ($_ -split '\s+')[0] })
     $dotNet = @($lines | Where-Object { ($_ -split '\s+')[0] -notin $pingProcess })
+    $timing = "foreach (`$i in 1..3) { `$p = [System.Net.NetworkInformation.Ping]::new(); `$w = [System.Diagnostics.Stopwatch]::StartNew(); `$s = `$p.Send('$dead', 1000).Status; '{0} {1}' -f `$s, `$w.ElapsedMilliseconds; `$p.Dispose() }"
+    $timed = @(& $pwshPath -NoProfile -NonInteractive -Command $timing)
     [ordered]@{
         Status               = @($status)
         DotNetRawSocket      = @($dotNet -match 'SOCK_RAW' | ForEach-Object { $_ -replace '^\d+\s+', '' })
         DotNetDgramIcmp      = @($dotNet -match 'SOCK_DGRAM').Count
         PingUtilityProcesses = $pingProcess.Count
         PingUtilityCommand   = @($lines -match 'execve\(' | ForEach-Object { $_ -replace '^\d+\s+', '' -replace ', 0x[0-9a-f]+ /\*.*$', '' })
+        DeadAddress          = $dead
+        DeadConnect          = @($all | Where-Object { $_ -match "connect\(.*inet_addr\(`"$([regex]::Escape($dead))`"\)" } | ForEach-Object { $_ -replace '^\d+\s+', '' })
+        DeadUntraced         = $timed
     }
 }
 
@@ -255,6 +269,10 @@ foreach ($mode in $DeadHost) {
     }
 }
 $alive = @(foreach ($range in $ranges) { Get-PocAliveAddress -Cidr $range.Cidr -AliveEvery $AliveEvery })
+# Host 2 of the fast-fail /24 is never alive (AliveEvery is at least 2) and lies outside the timeout route.
+$deadProbe = ConvertFrom-PocNumber -Number ((Get-PocLabRange -Cidr $rangeMap.FastFail[24]).Network + 2)
+$null = & ip link show dev mira-lab0 2>&1
+$interfaceExisted = $LASTEXITCODE -eq 0
 
 try {
     Initialize-PocNetwork -Address $alive
@@ -262,7 +280,7 @@ try {
     $results = [ordered]@{
         Date     = (Get-Date).ToString('yyyy-MM-dd')
         Platform = Get-PocPlatform -Timeout $TimeoutMs
-        PingPath = Get-PocPingPath -Address $alive[0]
+        PingPath = Get-PocPingPath -Address $alive[0] -DeadAddress $deadProbe
         Runs     = [System.Collections.Generic.List[object]]::new()
         Summary  = @()
     }
@@ -290,5 +308,12 @@ try {
     Set-Content -LiteralPath $resultsPath -Value ($results | ConvertTo-Json -Depth 6)
     $results.Summary
 } finally {
-    if (-not $KeepNetwork) { & (Join-Path -Path $PSScriptRoot -ChildPath '../02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1') -Confirm:$false }
+    if ($KeepNetwork) {
+        Write-Information -MessageData 'Network kept (-KeepNetwork).' -InformationAction Continue
+    } elseif ($interfaceExisted) {
+        # Another lab may be using it: remove only what this run created.
+        Write-Information -MessageData 'Network kept: mira-lab0 existed before this run.' -InformationAction Continue
+    } else {
+        & (Join-Path -Path $PSScriptRoot -ChildPath '../02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1') -Confirm:$false
+    }
 }

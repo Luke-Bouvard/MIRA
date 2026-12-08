@@ -4,7 +4,10 @@ function ConvertTo-PocNumber {
     # IPv4 address to a number, so ranges can be counted and enumerated.
     [OutputType([long])]
     param([string] $Address)
-    $bytes = ([ipaddress]$Address).GetAddressBytes()
+    $parsed = [ipaddress]$Address
+    # An IPv6 address would pass the range check on its first four bytes alone.
+    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { throw "Address $Address is not IPv4." }
+    $bytes = $parsed.GetAddressBytes()
     ([long]$bytes[0] * 16777216) + ([long]$bytes[1] * 65536) + ([long]$bytes[2] * 256) + [long]$bytes[3]
 }
 
@@ -30,11 +33,14 @@ function Get-PocLabRange {
     [pscustomobject]@{ Cidr = $Cidr; Network = $network; PrefixLength = $prefixLength; HostCount = $size - 2 }
 }
 
-function Assert-PocLabAddress {
-    # Refuses a single address outside the lab range 198.18.0.0/15.
+function Get-PocLabAddress {
+    # Refuses a single address outside the lab range 198.18.0.0/15 and returns it as a plain
+    # dotted quad, so only digits and dots ever reach a command line.
+    [OutputType([string])]
     param([string] $Address)
     $number = ConvertTo-PocNumber -Address $Address
     if ($number -lt 3323068416 -or $number -gt 3323199487) { throw "Address $Address is outside the lab range 198.18.0.0/15." }
+    ConvertFrom-PocNumber -Number $number
 }
 
 function Get-PocHostAddress {

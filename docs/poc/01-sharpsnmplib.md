@@ -10,8 +10,8 @@ Does the pinned SharpSnmpLib work for MIRA, or does the `SnmpWalk` worker need t
 
 * SharpSnmpLib 12.5.8 (`Lextm.SharpSnmpLib`, assembly version 12.5.8.0, built from commit `c1d30bd`, target framework net8.0), from `build/dependencies.psd1` through `Fetch`.
 * Linux: Ubuntu 24.04.3 LTS in the dev container, 32 CPUs. PowerShell 7.6.10 on .NET 10.0.15. Python 3.12.3 with snmpsim 1.3.0, pysnmp 7.1.35, pyasn1 0.6.5 and cryptography 50.0.2 from `lab/requirements.txt`. Net-SNMP 5.9.4.pre2 as the reference client.
-* Windows: GitHub Actions `windows-latest` (image windows-2025), PowerShell 7.6.10. There is no lab on Windows (§3, §7.2), so Windows covers loading and parallel use, not walks.
-* Lab: one snmpsim responder, the launch mode PoC 2 chose. One engine serves the v2c devices core1, dist1, dist2 and printer1 from `poc/02-snmpsim-lab/devices/`, plus `poc/01-sharpsnmplib/devices/types1.snmprec` with one value of every SNMP type. A second engine serves server1 (SNMPv3) with 40 USM users: every pair of five authentication protocols (MD5, SHA, SHA256, SHA384, SHA512) and eight privacy settings (none, DES, 3DES, AES, AES192, AES192BLMT, AES256, AES256BLMT). The keys are random for each run and stay in memory.
+* Windows: GitHub Actions `windows-latest` (image windows-2025), PowerShell 7.6.10. The CI log does not show the .NET runtime version. There is no lab on Windows (§3, §7.2), so Windows covers loading and parallel use, not walks.
+* Lab: one snmpsim responder, the launch mode PoC 2 chose. One engine serves the v2c devices core1, dist1, dist2 and printer1 from `poc/02-snmpsim-lab/devices/`, plus `poc/01-sharpsnmplib/devices/types1.snmprec` with one value of every SNMP type. A second engine serves server1 (SNMPv3) with 40 USM users: every pair of five authentication protocols (MD5, SHA, SHA256, SHA384, SHA512) and eight privacy settings (none, DES, 3DES, AES, AES192, AES192BLMT, AES256, AES256BLMT). The keys are random for each run and are never written to a file. They reach snmpsim and the Net-SNMP tools as command line arguments, so other local users can read them in the process list (PoC 2).
 * `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is shaped like the `SnmpWalk` worker of §5.6: one hashtable in, plain data out, secrets as `SecureString` and converted only inside the worker. It probes `sysObjectID.0` first and then bulk walks each root with `WalkMode.WithinSubtree`. Settings are the §5.11 defaults: `TimeoutMs` 2000, `MaxRepetitions` 25, `ThrottleLimit` 16. The failure cases use a 1 s timeout.
 * `poc/01-sharpsnmplib/Invoke-SharpSnmpLibPoc.ps1` imports `src/Mira`, sets up the lab network, starts snmpsim, measures, stops it and removes the network. It runs the worker in a plain loop and through `ForEach-Object -Parallel` with the script block rebuilt from its text, as `Invoke-MiraWorker` will. Walk times and the sequential and parallel runs are medians of three runs. Every other check is a single run. Results go to `out/poc01/results.json`. On every exit path the script checks that no output file contains a key (result: none of 18 files).
 
@@ -21,7 +21,7 @@ Does the pinned SharpSnmpLib work for MIRA, or does the `SnmpWalk` worker need t
   pwsh -NoProfile -File ./poc/01-sharpsnmplib/Invoke-SharpSnmpLibPoc.ps1
   ```
 
-* `tests/Build/BuiltModule.Tests.ps1` holds the checks that run on both operating systems in the CI unit job: the existing `loads SharpSnmpLib through RequiredAssemblies` and the new `makes SharpSnmpLib types usable in ForEach-Object -Parallel runspaces`. The new test rebuilds a worker from its text in four runspaces, converts a `SecureString` there, and builds an `ObjectIdentifier`, a SHA-1 authentication provider and an AES privacy provider.
+* `tests/Build/BuiltModule.Tests.ps1` holds the checks that run on both operating systems in the CI unit job: the existing `loads SharpSnmpLib through RequiredAssemblies` and the new `makes SharpSnmpLib types usable in ForEach-Object -Parallel runspaces`. The new test runs four items in parallel runspaces. Each rebuilds the worker from its text, converts a `SecureString`, and builds an `ObjectIdentifier`, a SHA-1 authentication provider and an AES privacy provider.
 
 ## Results
 
@@ -85,7 +85,7 @@ Net-SNMP times include starting the process.
 
 ### Failures
 
-| Case (1 s timeout) | Outcome | Time |
+| Case (1 s timeout) | Outcome | Time (single run) |
 |---|---|---|
 | v2c, wrong community | `Lextm.SharpSnmpLib.Messaging.TimeoutException`: `Request timed out after 1000-ms.` | 1 028 ms |
 | v2c to the v3-only device | `TimeoutException` | 1 020 ms |

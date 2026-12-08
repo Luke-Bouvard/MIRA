@@ -38,6 +38,8 @@ Which ICMP method and throttle limit does MIRA use by default (`Icmp.Method` in 
   pwsh -NoProfile -Command './poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -Method PingAsyncWindow -DeadHost FastFail, Timeout -KeepNetwork -OutputPath ./out/poc03/window'
   # The first fast-fail run, from the 9p mount:
   pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -DeadHost FastFail -KeepNetwork -WorkingDirectory /workspaces/MIRA -OutputPath ./out/poc03/fastfail-workspace
+  # Timeout below one second, on the timeout /24:
+  pwsh -NoProfile -Command './poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -Method TestConnection, Ping, PingAsync, PingAsyncWindow -DeadHost Timeout -PrefixLength 24 -ThrottleLimit 128 -TimeoutMs 300 -KeepNetwork -OutputPath ./out/poc03/timeout-300ms'
   # The strace probe alone, with one short run:
   pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -Method PingAsyncWindow -DeadHost FastFail -PrefixLength 24 -ThrottleLimit 128 -Repeat 1 -KeepNetwork -OutputPath ./out/poc03/probe
   # Dispatch alone: started in the home folder, then started in /workspaces/MIRA with three locations
@@ -45,7 +47,7 @@ Which ICMP method and throttle limit does MIRA use by default (`Icmp.Method` in 
   pwsh -NoProfile -Command './poc/03-icmp-sweep/Measure-ParallelDispatch.ps1 -Location $HOME, /tmp, /workspaces/MIRA | ConvertTo-Json | Set-Content -LiteralPath ./out/poc03/dispatch-from-workspace-pushlocation.json'
   ```
 
-  Without `-KeepNetwork` the script removes `mira-lab0` with `poc/02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1`, and the timeout route goes with it.
+  Without `-KeepNetwork` the script removes `mira-lab0` with `poc/02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1`, but only if the run created it. The timeout route goes with the interface.
 
 ## Results
 
@@ -58,11 +60,11 @@ From the probe in `Invoke-IcmpSweepPoc.ps1` (`out/poc03/probe/results.json` and 
 | Raw ICMP socket | `socket(AF_INET, SOCK_RAW, IPPROTO_ICMP)` fails with `EPERM`. .NET tries it once per process |
 | Unprivileged ICMP datagram socket | Not tried by .NET, although `ping_group_range` allows it |
 | What .NET does instead | Starts `/bin/ping4 -c 1 -W <seconds> -s 32 <address>`: **one process per ping**, for `Ping.Send`, `SendPingAsync` and `Test-Connection` alike. `Test-Connection` adds `-t 128 -M dont` and sends 16 bytes instead of 32 |
-| Timeout | `-W` takes whole seconds, rounded up: 300, 1 000, 1 500 and 2 500 ms become 1, 1, 2 and 3 s |
+| Timeout | `ping` gets `-W` in whole seconds, rounded up: 300, 1 000, 1 500 and 2 500 ms become 1, 1, 2 and 3 s. .NET still applies the timeout itself (see "Timeout below one second") |
 | Alive lab address | `Success` |
 | Address that hits the blackhole route | `ping4` fails at `connect` with `EINVAL` and exits at once. Without strace, `Ping.Send` reports `TimedOut` in 5 ms on the first call and 1 ms after that, without an exception. The sweeps show `TimedOut` for these addresses with every method |
 
-Every run below found exactly the expected alive hosts: no false negative, no false positive and no exception in any run.
+Every one of the 277 runs in `out/poc03/` found exactly the expected alive hosts: no false negative, no false positive and no exception.
 
 ### Fast fail, started in the home folder
 
@@ -138,7 +140,20 @@ After these results the PoC measured a fourth variant that the plan does not nam
 | 64 | 140 | 1 481 | 3.8 | 3 100 | 48 164 | 4.9 | 171 |
 | 128 | 139 | 1 460 | 3.8 | 2 115 | 24 198 | 4.7 | 168 |
 
-The window is as fast as batches when dead hosts fail fast and as fast as the parallel methods when they time out. It uses the same CPU as batches, 40 % to 60 % less than the runspace methods, and its memory stays flat. Up to throttle-limit pings run at the same time, without a runspace for each.
+The window is as fast as batches when dead hosts fail fast and as fast as the parallel methods when they time out. It uses the same CPU as batches, 39 % to 67 % less than the runspace methods, and its memory stays flat. Up to throttle-limit pings run at the same time, without a runspace for each.
+
+### Timeout below one second
+
+The timeout /24 at throttle 128 with `-TimeoutMs 300` instead of 1000, median of three runs (`out/poc03/timeout-300ms/`):
+
+| Method | 300 ms timeout | 1 000 ms timeout (table above) |
+|---|---|---|
+| TestConnection | 2 516 ms | 2 500 ms |
+| Ping | 1 182 ms | 2 492 ms |
+| PingAsync (batches) | 768 ms | 2 146 ms |
+| PingAsyncWindow | 698 ms | 2 115 ms |
+
+The 190 dead hosts fill two rounds of 128. `Ping`, batches and the window save 0.65 to 0.71 s per round, close to the 700 ms between the two timeouts: .NET applies `TimeoutMs` itself, although it gives `ping` a whole second. Only `Test-Connection` saves nothing, because `-TimeoutSeconds` rounds 300 ms up to one second.
 
 ## Decision
 
@@ -146,7 +161,7 @@ Chosen from the data, with no fallback: the default **`Icmp.Method` is `PingAsyn
 
 The window is the fastest or equal fastest variant in every case measured. For the /20 it takes 1.5 s when dead hosts fail fast, less than half the time of the runspace methods. When they time out it takes 24 s, where batches take 33 s. It uses as little CPU as batches, and its memory does not grow with the throttle limit, because it starts no runspaces. That also frees it from the per-item cost of `ForEach-Object -Parallel`, which depends on the folder a scan starts from. Batches, the variant the plan named, take a third longer exactly where real sweeps spend their time: waiting on dead hosts.
 
-The throttle limit is the main lever where hosts time out. For the /20, every doubling up to 128 halved the sweep time. No run of the 264 missed a host or reported a false one. 128 is the highest limit measured.
+The throttle limit is the main lever where hosts time out. For the /20, every doubling up to 128 halved the sweep time. None of the 277 runs missed a host or reported a false one. 128 is the highest limit measured.
 
 Without `CAP_NET_RAW`, .NET on Linux needs no privilege of its own: it starts the system `ping` for every ping. That is the path §12 expected, and it is fast enough. With the window, a ping costs about 1 ms of CPU, half in the `ping` process and half in `pwsh` to start it.
 
@@ -155,7 +170,7 @@ Without `CAP_NET_RAW`, .NET on Linux needs no privilege of its own: it starts th
 * §5.11 defaults: `Icmp = @{ Method = 'PingAsync'; TimeoutMs = 1000; ThrottleLimit = 128 }`.
 * §5.6 and P2.1: workers are registered as per-item or all-items (decided by the human after the plan review). `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `Parallel = $false` changes nothing for it. P2.1 builds and tests the mode. `Invoke-MiraWorker` stays the single mock boundary.
 * §5.6 and P2.2: the `PingAsync` worker is an all-items worker. It keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight and starts the next as soon as one ends. `TestConnection` and `Ping` keep the per-item worker.
-* §5.6 timeouts: on Linux without `CAP_NET_RAW`, .NET passes the timeout to `ping` in whole seconds, rounded up. So `Icmp.TimeoutMs` is rounded up for every method there, not only for `Test-Connection`, and a value below 1000 acts as 1000. `docs/configuration.md` and `about_Mira` say so (P10.2).
+* §5.6 timeouts: on Linux without `CAP_NET_RAW`, .NET passes the timeout to `ping` in whole seconds, rounded up, but applies `Icmp.TimeoutMs` itself. `Ping` and `PingAsync` honour 300 ms. Only `TestConnection` rounds up to whole seconds, as §5.6 already said.
 * §5.6 parallel execution model: `ForEach-Object -Parallel` costs 0.7 to 3.9 ms per item, depending on the working directory. That is fine for the SNMP probe and walks (hundreds of devices) but not for tens of thousands of ICMP targets. `Push-Location` to a local folder removes only part of the cost.
 * §12: the ICMP risk was not seen in the dev container. The row records the ping-process path and the measured times, and names the Linux integration job (P4) as the remaining signal.
 * On Linux without `CAP_NET_RAW` there is one short `ping` process per ping in flight, so throttle 128 means up to 128 of them. They cost little: at throttle 128 the window used 3.8 s (fast fail) and 4.7 s (timeout) of CPU for the 4 094 pings of a /20, `pwsh` included.

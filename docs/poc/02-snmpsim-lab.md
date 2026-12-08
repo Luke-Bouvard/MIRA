@@ -44,7 +44,7 @@ Single: one process with three engines. The `public` engine has one endpoint per
 | Startup, 66 devices | 10.6 s | 21.3 s |
 | Resident memory, 6 / 26 / 66 devices | 43 / 44 / 46 MB | 248 / 1 048 / 2 629 MB |
 | GET sysName on core1 | 6.0 ms | 6.7 ms |
-| Bulk walk of core1 `1.3.6.1.2.1` (50 varbinds) | 29.6 ms | 30.4 ms |
+| Bulk walk of core1 `1.3.6.1.2.1` (40 varbinds, 50 output lines: see PoC 1) | 29.6 ms | 30.4 ms |
 | 4 devices walked at the same time | 83 ms | 55 ms |
 | 25 devices walked at the same time | 424 ms | 206 ms |
 | 65 devices walked at the same time | 4 685 ms | 603 ms |

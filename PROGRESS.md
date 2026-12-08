@@ -31,7 +31,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.3 | CI workflow, unit job only, placeholder test | S | Done | `task/p0-3-ci-workflow` | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
 | P0.4 | PoC 1 SharpSnmpLib | M | Done | `task/p0-4-sharpsnmplib` | SharpSnmpLib 12.5.8 confirmed, no fallback. Walks run against the PoC 2 lab (see Decisions) |
 | P0.5 | PoC 2 snmpsim lab | M | Done | `task/p0-5-snmpsim-lab` | Creates `lab/requirements.txt`, hashed with pip and the PyPI JSON API (see Decisions). One snmpsim responder confirmed |
-| P0.6 | PoC 3 ICMP sweep | S | In progress | `task/p0-6-icmp-sweep` | |
+| P0.6 | PoC 3 ICMP sweep | S | Done | `task/p0-6-icmp-sweep` | Default `Icmp.Method` `PingAsync` as a sliding window, `Icmp.ThrottleLimit` 128 (see Decisions). The human added the timeout route as root |
 | P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Todo | | |
 | P0.8 | PoC 5 JSON scale | S | Todo | | |
 | P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | Todo | | Coverage on both OS needs CI |

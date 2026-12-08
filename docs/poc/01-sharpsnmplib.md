@@ -30,8 +30,8 @@ Does the pinned SharpSnmpLib work for MIRA, or does the `SnmpWalk` worker need t
 | Check | Linux (container) | Windows (CI) |
 |---|---|---|
 | Module import loads `lib/SharpSnmpLib.dll` through `RequiredAssemblies` | Yes, one assembly in the process | Yes: `loads SharpSnmpLib through RequiredAssemblies` passed in the unit job of run 48043762171 on `main` |
-| Types usable in `ForEach-Object -Parallel`, worker rebuilt from text, `SecureString` converted in the runspace | Yes: the new test, and every parallel run below | The new test runs in the unit job of this PR |
-| Runspaces see the same assembly as the main runspace | Yes | Covered by the new test |
+| Types usable in `ForEach-Object -Parallel`, worker rebuilt from text, `SecureString` converted in the runspace | Yes: the new test, and every parallel run below | Yes: the new test passed in the unit job of run 48049630977 (this PR, PowerShell 7.6.10) |
+| Runspaces see the same assembly as the main runspace | Yes | Yes, checked by the new test in run 48049630977 |
 | `Remove-Module`, then `Import-Module` again | Still one assembly loaded | Not checked |
 
 .NET does not unload an assembly, so a rebuilt DLL needs a new PowerShell process.

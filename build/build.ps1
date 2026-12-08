@@ -13,8 +13,8 @@
                the fetched report files. Checks that FunctionsToExport matches the files in Public/,
                and that every fetched file still matches the hash-checked package in the cache and
                sits in a folder with no file that build/dependencies.psd1 does not name.
-    Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab and
-               tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
+    Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab, poc
+               and tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
                to avoid a race in PSScriptAnalyzer.
     UnitTest   Runs Pester on tests/Unit, tests/Contract and tests/Build and writes NUnit XML to
                out/test-results. Fails on a failed test, a failed container, or fewer tests than
@@ -456,7 +456,7 @@ function Invoke-MiraBuildAnalyze {
     Import-MiraBuildDevModule -Name PSScriptAnalyzer
     $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
     $fileSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
-    $targetPaths = [string[]]@(foreach ($target in @('src', 'tests', 'build', 'lab')) {
+    $targetPaths = [string[]]@(foreach ($target in @('src', 'tests', 'build', 'lab', 'poc')) {
             $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
             if (Test-Path -LiteralPath $targetPath -PathType Container) { $targetPath }
         })
@@ -474,7 +474,7 @@ function Invoke-MiraBuildAnalyze {
     }
     $otherSettings = $fileSettings.Clone()
     $otherSettings.ExcludeRules = @('PSUseCorrectCasing')
-    # Build and lab scripts may write to the host; module and test code may not (plan section 8.1).
+    # Build and lab scripts may write to the host; module, test and PoC code may not (plan section 8.1).
     $scriptSettings = $fileSettings.Clone()
     $scriptSettings.ExcludeRules = @('PSUseCorrectCasing', 'PSAvoidUsingWriteHost')
 

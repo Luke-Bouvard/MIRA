@@ -69,10 +69,11 @@ Describe 'Built module in out/' {
             })
 
         $results.Count | Should-Be 4
-        @($results.Oid | Sort-Object) | Should-BeCollection -Expected @('1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.4.0')
-        @($results.Privacy | Sort-Object -Unique) | Should-BeCollection -Expected @('Lextm.SharpSnmpLib.Security.AESPrivacyProvider')
-        @($results.Assembly | Sort-Object -Unique) | Should-BeCollection -Expected @([Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location)
+        Should-BeCollection -Actual @($results.Oid | Sort-Object) -Expected @('1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.4.0')
+        Should-BeCollection -Actual @($results.Privacy | Sort-Object -Unique) -Expected @('Lextm.SharpSnmpLib.Security.AESPrivacyProvider')
+        Should-BeCollection -Actual @($results.Assembly | Sort-Object -Unique) -Expected @([Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location)
         @($results.Runspace | Where-Object { $_ -eq [runspace]::DefaultRunspace.InstanceId }).Count | Should-Be 0
+        ($results | ConvertTo-Json -Depth 5).Contains('MIRA-CANARY') | Should-BeFalse
     }
 
     It 'ships <RelativePath>' -ForEach @(

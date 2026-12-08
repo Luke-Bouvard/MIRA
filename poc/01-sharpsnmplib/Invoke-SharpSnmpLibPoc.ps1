@@ -73,6 +73,13 @@ $ownDevicePath = Join-Path -Path $PSScriptRoot -ChildPath 'devices'
 $workerPath = Join-Path -Path $PSScriptRoot -ChildPath 'SnmpWalkWorker.ps1'
 $networkCleanupPath = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1'
 $outputRoot = [System.IO.Path]::GetFullPath($OutputPath)
+# The script deletes and rewrites <OutputPath>/lab, so the folder must lie inside out/. The full
+# path is checked for whitespace and quotes too: Start-Process joins arguments with spaces.
+$outFolder = Join-Path -Path $repositoryRoot -ChildPath 'out'
+if (-not $outputRoot.StartsWith($outFolder + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::Ordinal)) {
+    throw "OutputPath must be a folder under $outFolder."
+}
+if ($outputRoot -notmatch '^[^\s"'']+$') { throw 'The full OutputPath must not contain whitespace or quotes.' }
 $port = 1161
 $labPrefix = '198.18.'
 # Plan section 5.11 defaults.
@@ -386,7 +393,8 @@ $results = [ordered]@{
 
 $script:workerText = Get-Content -LiteralPath $workerPath -Raw
 $script:worker = [scriptblock]::Create($script:workerText)
-$key = @{ Auth = (Get-PocRandomKey); Priv = (Get-PocRandomKey) }
+# Wrong is sent in clear text as a v2c community in one failure case, so the scan covers it too.
+$key = @{ Auth = (Get-PocRandomKey); Priv = (Get-PocRandomKey); Wrong = (Get-PocRandomKey) }
 $script:authKey = ConvertTo-PocSecureString -Text $key.Auth
 $script:privKey = ConvertTo-PocSecureString -Text $key.Priv
 $script:publicCommunity = ConvertTo-PocSecureString -Text 'public'
@@ -417,6 +425,9 @@ try {
         RedirectStandardOutput = Join-Path -Path $labFolder -ChildPath 'responder.stdout.txt'
         RedirectStandardError  = Join-Path -Path $labFolder -ChildPath 'responder.stderr.txt'
         PassThru               = $true
+        # The ShouldProcess target of Start-Process holds every argument, keys included.
+        WhatIf                 = $false
+        Confirm                = $false
     }
     $responder = Start-Process @responderParameters
     $readyItems = [System.Collections.Generic.List[hashtable]]::new()
@@ -490,6 +501,7 @@ try {
 
     # Which key extension Net-SNMP uses for AES-192 and AES-256 with SHA-1, as a reference for
     # real agents: its plain names against the Reeder and the Blumenthal users, and its C variants.
+    Assert-PocLabAddress -Address $script:v3Device.Address
     $results['NetSnmpKeyExtension'] = @(foreach ($pair in @(
                 @('sha1-aes192', 'AES192'), @('sha1-aes192', 'AES192C'), @('sha1-aes192blmt', 'AES192'), @('sha1-aes192blmt', 'AES192C'),
                 @('sha1-aes256', 'AES256'), @('sha1-aes256', 'AES256C'), @('sha1-aes256blmt', 'AES256'), @('sha1-aes256blmt', 'AES256C'))) {
@@ -522,7 +534,7 @@ try {
     # Failure paths, one run each, with a 1 s timeout. The printer1 cases come last: snmpsim
     # sleeps through delayed answers in its only thread even after the client gave up (PoC 2).
     $printer = $byName['printer1']
-    $wrongKey = ConvertTo-PocSecureString -Text (Get-PocRandomKey)
+    $wrongKey = ConvertTo-PocSecureString -Text $key.Wrong
     $cases = [ordered]@{
         V2WrongCommunity           = Get-PocV2Item -Device $core -Root $system -Timeout 1000 -Community $wrongKey
         V2OnV3OnlyDevice           = Get-PocV2Item -Device $script:v3Device -Root $system -Timeout 1000
@@ -554,6 +566,7 @@ try {
     # ErrorException. MIRA itself never sends SNMPv1.
     $missing = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
     $missing.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new('1.3.6.1.2.1.1.99.0')))
+    Assert-PocLabAddress -Address $core.Address
     try {
         $null = [Lextm.SharpSnmpLib.Messaging.Messenger]::Get(
             [Lextm.SharpSnmpLib.VersionCode]::V1,
@@ -569,7 +582,7 @@ try {
             ErrorMessage          = $errorException.Message
             ToStringFirstLine     = ($errorException.ToString() -split "`n")[0].Trim()
             ToStringHasCommunity  = $errorException.ToString().Contains('public')
-            Body                  = $errorException.Body.ToString()
+            Body                  = $errorException.Body.ToString().Replace('public', '<community>')
             BodyHasCommunity      = $errorException.Body.ToString().Contains('public')
         }
     }
@@ -582,15 +595,23 @@ try {
     $json = $results | ConvertTo-Json -Depth 8
     Set-Content -LiteralPath (Join-Path -Path $outputRoot -ChildPath 'results.json') -Value $json
 } finally {
-    Stop-PocResponder -Process $responder
-    if (-not $KeepNetwork) { & $networkCleanupPath -Confirm:$false }
-    # On every exit path, failed runs included: the keys must not have reached any file the run
-    # wrote (logs, stdout, stderr, caches, results.json). Files that contain them are deleted.
-    $files = @(Get-ChildItem -LiteralPath $outputRoot -Recurse -File)
-    $leaks = @(@($files | Select-String -SimpleMatch -Pattern $key.Auth, $key.Priv -List | ForEach-Object -MemberName Path) +
-        @($files | Where-Object { $_.FullName.Contains($key.Auth) -or $_.FullName.Contains($key.Priv) } | ForEach-Object -MemberName FullName)) | Sort-Object -Unique
-    foreach ($leak in $leaks) { Remove-Item -LiteralPath $leak -Force }
-    if (@($leaks).Count -gt 0) { throw "SNMPv3 keys found in $(@($leaks).Count) output files. They were deleted." }
-    Write-Information -MessageData "Key scan: none of $($files.Count) output files contains the SNMPv3 keys." -InformationAction Continue
+    try {
+        Stop-PocResponder -Process $responder
+    } finally {
+        try {
+            # On every exit path, failed runs included: the keys must not have reached any file
+            # the run wrote (logs, stdout, stderr, caches, results.json). Files that contain them
+            # are deleted. This runs before the network cleanup, which can throw.
+            $secrets = @($key.Auth, $key.Priv, $key.Wrong)
+            $files = @(Get-ChildItem -LiteralPath $outputRoot -Recurse -File)
+            $leaks = @(@($files | Select-String -SimpleMatch -Pattern $secrets -List | ForEach-Object -MemberName Path) +
+                @($files | Where-Object { $path = $_.FullName; @($secrets | Where-Object { $path.Contains($_) }).Count -gt 0 } | ForEach-Object -MemberName FullName)) | Sort-Object -Unique
+            foreach ($leak in $leaks) { Remove-Item -LiteralPath $leak -Force }
+            if (@($leaks).Count -gt 0) { throw "SNMP keys found in $(@($leaks).Count) output files. They were deleted." }
+            Write-Information -MessageData "Key scan: none of $($files.Count) output files contains the SNMP keys." -InformationAction Continue
+        } finally {
+            if (-not $KeepNetwork) { & $networkCleanupPath -Confirm:$false }
+        }
+    }
 }
 $json

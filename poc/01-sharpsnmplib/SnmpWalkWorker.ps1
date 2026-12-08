@@ -74,6 +74,12 @@ $reportNames = @{
 }
 
 try {
+    # NetworkCredential also accepts a plain string, so a plain secret would pass unnoticed.
+    foreach ($secretKey in 'Community', 'AuthKey', 'PrivKey') {
+        if ($Item.ContainsKey($secretKey) -and $null -ne $Item[$secretKey] -and $Item[$secretKey] -isnot [securestring]) {
+            throw [System.ArgumentException]::new("Item key $secretKey must be a SecureString.")
+        }
+    }
     $endpoint = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($Item.Address), $Item.Port)
     $context = [Lextm.SharpSnmpLib.OctetString]::Empty
     $probeList = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()

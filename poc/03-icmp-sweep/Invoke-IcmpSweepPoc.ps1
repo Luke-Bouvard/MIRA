@@ -21,6 +21,9 @@
     Before measuring, the script records the platform and traces one Ping.Send with strace to
     show which ICMP path .NET takes without raw-socket privilege. Results go to
     <OutputPath>/results.json after every run, so an aborted run keeps what it measured.
+
+    The measurement processes start in -WorkingDirectory. ForEach-Object -Parallel sets every
+    task's location to the caller's, so a slow file system there slows the parallel methods.
     Linux only. Uses the limited sudo for the lab interface. Sends ICMP only to 198.18.0.0/15.
 
 .PARAMETER Method
@@ -46,6 +49,9 @@
 
 .PARAMETER OutputPath
     Folder for results.json and the strace output.
+
+.PARAMETER WorkingDirectory
+    Folder the measurement processes start in. Defaults to the home folder.
 
 .PARAMETER KeepNetwork
     Leave mira-lab0, its addresses and the blackhole route in place after the run. Removing
@@ -86,6 +92,9 @@ param(
 
     [string] $OutputPath = (Join-Path -Path $PSScriptRoot -ChildPath '../../out/poc03'),
 
+    [ValidateNotNullOrEmpty()]
+    [string] $WorkingDirectory = $HOME,
+
     [switch] $KeepNetwork
 )
 
@@ -97,6 +106,7 @@ if (-not $IsLinux) { throw 'The ICMP sweep PoC runs on Linux only.' }
 
 $measurePath = Join-Path -Path $PSScriptRoot -ChildPath 'Measure-IcmpSweep.ps1'
 $outputRoot = [System.IO.Path]::GetFullPath($OutputPath)
+$workingRoot = (Resolve-Path -LiteralPath $WorkingDirectory).ProviderPath
 $pwshPath = [System.Environment]::ProcessPath
 $timeoutRoute = '198.18.64.0/18'
 $rangeMap = @{
@@ -156,6 +166,8 @@ function Get-PocPlatform {
         LogicalCpus     = [System.Environment]::ProcessorCount
         User            = (& id -un)
         CapEff          = (($status -match '^CapEff:') -replace '^CapEff:\s*', '') | Select-Object -First 1
+        WorkingDir      = $workingRoot
+        WorkingDirFs    = (& stat -f -c '%T' $workingRoot) -join ''
         PingGroupRange  = (Get-Content -LiteralPath '/proc/sys/net/ipv4/ping_group_range' -Raw).Trim() -replace '\s+', ' '
         PingBinary      = $pingPath
         PingCapability  = if ($pingPath -and (Get-Command -Name getcap -ErrorAction SilentlyContinue)) { (& getcap $pingPath) -join ' ' } else { $null }
@@ -191,7 +203,12 @@ function Invoke-PocMeasure {
     param([string] $RunMethod, [int] $RunThrottle, [string] $Range, [int] $Timeout)
     $null = Get-PocLabRange -Cidr $Range
     $arguments = @('-NoProfile', '-NonInteractive', '-File', $measurePath, '-Method', $RunMethod, '-ThrottleLimit', $RunThrottle, '-Range', $Range, '-AliveEvery', $AliveEvery, '-TimeoutMs', $Timeout)
-    $output = @(& $pwshPath @arguments 2>&1 | ForEach-Object { [string]$_ })
+    Push-Location -LiteralPath $workingRoot
+    try {
+        $output = @(& $pwshPath @arguments 2>&1 | ForEach-Object { [string]$_ })
+    } finally {
+        Pop-Location
+    }
     $json = $output | Where-Object { $_.StartsWith('{') } | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0 -or -not $json) { throw "Measure-IcmpSweep.ps1 failed ($RunMethod, $RunThrottle, $Range): $($output -join ' ')" }
     $json | ConvertFrom-Json

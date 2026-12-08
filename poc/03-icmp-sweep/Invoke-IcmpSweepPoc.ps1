@@ -311,7 +311,7 @@ try {
     if ($KeepNetwork) {
         Write-Information -MessageData 'Network kept (-KeepNetwork).' -InformationAction Continue
     } elseif ($interfaceExisted) {
-        # Another lab may be using it: remove only what this run created.
+        # Another lab may be using it, so nothing is removed, not even the /32 addresses this run added.
         Write-Information -MessageData 'Network kept: mira-lab0 existed before this run.' -InformationAction Continue
     } else {
         & (Join-Path -Path $PSScriptRoot -ChildPath '../02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1') -Confirm:$false

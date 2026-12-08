@@ -29,7 +29,7 @@ Which ICMP method and throttle limit does MIRA use by default (`Icmp.Method` in 
   | `PingAsyncWindow` | `Ping.SendPingAsync` in one runspace with at most throttle-limit pings in flight. Added after the first results, see "Sliding window" |
 
   The parallel methods run their worker as §5.6 describes: the worker text goes into each runspace with `$using:` and is rebuilt there with `[scriptblock]::Create()`, once per item.
-* Scripts in `poc/03-icmp-sweep/`. `Invoke-IcmpSweepPoc.ps1` sets up the network, records the platform, traces six pings with strace, and starts `Measure-IcmpSweep.ps1` in a fresh `pwsh` process for every run. The processes start in the home folder (`-WorkingDirectory`, see "ForEach-Object -Parallel and the working directory"). A fresh process means each run pays runspace creation and JIT compilation, as a scan does. Each run reports the elapsed time of the sweep alone, the CPU time of `pwsh` and of the ping processes it waited for (from `/proc/self/stat`), peak memory (`VmHWM`) and the alive hosts found against the expected ones. Every combination ran three times; the tables show the median. Results go to `<OutputPath>/results.json`. `Measure-ParallelDispatch.ps1` measures `ForEach-Object -Parallel` alone, without any traffic.
+* Scripts in `poc/03-icmp-sweep/`. `Invoke-IcmpSweepPoc.ps1` sets up the network, records the platform, traces seven pings with strace (`out/poc03/probe/`), and starts `Measure-IcmpSweep.ps1` in a fresh `pwsh` process for every run. The processes start in the home folder (`-WorkingDirectory`, see "ForEach-Object -Parallel and the working directory"). A fresh process means each run pays runspace creation and JIT compilation, as a scan does. Each run reports the elapsed time of the sweep alone, the CPU time of `pwsh` and of the ping processes it waited for (from `/proc/self/stat`), peak memory (`VmHWM`) and the alive hosts found against the expected ones. Every combination ran three times. The tables show the median, except peak memory, which is the highest of the three runs. Results go to `<OutputPath>/results.json`. `Measure-ParallelDispatch.ps1` measures `ForEach-Object -Parallel` alone, without any traffic.
 
   ```bash
   pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -DeadHost FastFail -KeepNetwork -OutputPath ./out/poc03/fastfail
@@ -38,9 +38,11 @@ Which ICMP method and throttle limit does MIRA use by default (`Icmp.Method` in 
   pwsh -NoProfile -Command './poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -Method PingAsyncWindow -DeadHost FastFail, Timeout -KeepNetwork -OutputPath ./out/poc03/window'
   # The first fast-fail run, from the 9p mount:
   pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -DeadHost FastFail -KeepNetwork -WorkingDirectory /workspaces/MIRA -OutputPath ./out/poc03/fastfail-workspace
+  # The strace probe alone, with one short run:
+  pwsh -NoProfile -File ./poc/03-icmp-sweep/Invoke-IcmpSweepPoc.ps1 -Method PingAsyncWindow -DeadHost FastFail -PrefixLength 24 -ThrottleLimit 128 -Repeat 1 -KeepNetwork -OutputPath ./out/poc03/probe
   # Dispatch alone: started in the home folder, then started in /workspaces/MIRA with three locations
-  (cd ~ && pwsh -NoProfile -File /workspaces/MIRA/poc/03-icmp-sweep/Measure-ParallelDispatch.ps1)
-  pwsh -NoProfile -Command './poc/03-icmp-sweep/Measure-ParallelDispatch.ps1 -Location $HOME, /tmp, /workspaces/MIRA'
+  (cd ~ && pwsh -NoProfile -Command '/workspaces/MIRA/poc/03-icmp-sweep/Measure-ParallelDispatch.ps1 | ConvertTo-Json | Set-Content -LiteralPath /workspaces/MIRA/out/poc03/dispatch-from-home.json')
+  pwsh -NoProfile -Command './poc/03-icmp-sweep/Measure-ParallelDispatch.ps1 -Location $HOME, /tmp, /workspaces/MIRA | ConvertTo-Json | Set-Content -LiteralPath ./out/poc03/dispatch-from-workspace-pushlocation.json'
   ```
 
   Without `-KeepNetwork` the script removes `mira-lab0` with `poc/02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1`, and the timeout route goes with it.
@@ -49,22 +51,22 @@ Which ICMP method and throttle limit does MIRA use by default (`Icmp.Method` in 
 
 ### .NET ping on Linux without raw-socket privilege
 
-From the strace probe in `Invoke-IcmpSweepPoc.ps1` (`out/poc03/*/ping-path.strace.txt`):
+From the probe in `Invoke-IcmpSweepPoc.ps1` (`out/poc03/probe/results.json` and `ping-path.strace.txt`). It traces `socket`, `execve` and `connect`:
 
 | Check | Result |
 |---|---|
 | Raw ICMP socket | `socket(AF_INET, SOCK_RAW, IPPROTO_ICMP)` fails with `EPERM`. .NET tries it once per process |
 | Unprivileged ICMP datagram socket | Not tried by .NET, although `ping_group_range` allows it |
-| What .NET does instead | Starts `/bin/ping4 -c 1 -W <seconds> -s 32 <address>`: **one process per ping**, for `Ping.Send`, `SendPingAsync` and `Test-Connection` alike. `Test-Connection` adds `-t 128 -M dont` |
+| What .NET does instead | Starts `/bin/ping4 -c 1 -W <seconds> -s 32 <address>`: **one process per ping**, for `Ping.Send`, `SendPingAsync` and `Test-Connection` alike. `Test-Connection` adds `-t 128 -M dont` and sends 16 bytes instead of 32 |
 | Timeout | `-W` takes whole seconds, rounded up: 300, 1 000, 1 500 and 2 500 ms become 1, 1, 2 and 3 s |
 | Alive lab address | `Success` |
-| Address that hits the blackhole route | `ping4` fails at `connect` with `EINVAL` and exits at once. All three methods report `TimedOut` after about 20 ms, without an exception |
+| Address that hits the blackhole route | `ping4` fails at `connect` with `EINVAL` and exits at once. Without strace, `Ping.Send` reports `TimedOut` in 5 ms on the first call and 1 ms after that, without an exception. The sweeps show `TimedOut` for these addresses with every method |
 
 Every run below found exactly the expected alive hosts: no false negative, no false positive and no exception in any run.
 
 ### Fast fail, started in the home folder
 
-Median of three runs, in milliseconds. CPU is the CPU time of `pwsh` plus the ping processes for the /20. Peak memory is the `pwsh` process.
+Median of three runs, in milliseconds. CPU is the CPU time of `pwsh` plus the ping processes for the /20. Peak memory is that of `pwsh`, the highest of the three runs.
 
 | Method | Throttle | /24 ms | /20 ms | /20 CPU s | /20 peak MB |
 |---|---|---|---|---|---|
@@ -93,7 +95,7 @@ The cause is in PowerShell, not in ping. `ForEach-Object -Parallel` sets every t
 | Process started in | PowerShell location | ms per item | 4 094 items |
 |---|---|---|---|
 | `/home/vscode` (overlayfs) | the same | 0.66 | 2.7 s |
-| `/workspaces/MIRA` (9p) | `Push-Location` to `/home/vscode` or `/tmp` | 2.3 | 9.2 to 9.5 s |
+| `/workspaces/MIRA` (9p) | `Push-Location` to `/home/vscode` or `/tmp` | 2.3 | 9.1 to 9.7 s |
 | `/workspaces/MIRA` (9p) | the same | 3.9 | 15.8 s |
 | any | plain loop, worker rebuilt per item, no runspaces | 0.01 | 52 to 60 ms |
 
@@ -120,37 +122,43 @@ Dead hosts get no answer and the ping waits its full timeout (1 s), as in a real
 | PingAsync | 64 | 4 140 | 65 318 | 5.1 | 178 |
 | PingAsync | 128 | 2 146 | 33 335 | 4.9 | 174 |
 
-* Now the throttle limit decides everything, and the time halves with each doubling up to 128. The parallel methods take dead hosts ÷ throttle × timeout: 3 070 ÷ 16 × 1 s = 192 s.
+* Now the throttle limit decides everything. For the /20 the time halves with each doubling up to 128. The /24 gains less from 64 to 128 (3.5 to 2.5 s), because its 190 dead hosts fill only two rounds of 128.
+* The parallel methods take dead hosts ÷ throttle × timeout: 3 070 ÷ 16 × 1 s = 192 s.
 * PingAsync in batches takes all addresses ÷ throttle × timeout: 4 094 ÷ 16 × 1 s = 256 s. Almost every batch holds a dead host and waits its full second, so the alive hosts save nothing. With a quarter of the hosts alive, batches take a third longer than the parallel methods.
-* Memory of the parallel methods grows with the throttle limit (one runspace each): 221 MB at 16, 368 MB at 128. PingAsync stays at about 175 MB and uses half the CPU or less.
+* Memory of the parallel methods grows with the throttle limit (one runspace each): 221 MB at 16, 368 MB at 128. PingAsync stays at about 175 MB and uses 44 % to 61 % of the CPU of `Ping`.
 
 ### Sliding window
 
 After these results the PoC measured a fourth variant that the plan does not name: `PingAsyncWindow`, `SendPingAsync` with at most throttle-limit pings in flight in one runspace, where a new ping starts as soon as one ends (`out/poc03/window/`). Median of three runs:
 
-| Throttle | Fast fail /24 ms | Fast fail /20 ms | Timeout /24 ms | Timeout /20 ms | Timeout /20 CPU s | /20 peak MB |
-|---|---|---|---|---|---|---|
-| 16 | 132 | 1 466 | 12 062 | 192 209 | 5.4 | 168 |
-| 32 | 143 | 1 463 | 6 066 | 96 191 | 5.1 | 170 |
-| 64 | 140 | 1 481 | 3 100 | 48 164 | 4.9 | 171 |
-| 128 | 139 | 1 460 | 2 115 | 24 198 | 4.7 | 168 |
+| Throttle | Fast fail /24 ms | Fast fail /20 ms | Fast fail /20 CPU s | Timeout /24 ms | Timeout /20 ms | Timeout /20 CPU s | Timeout /20 peak MB |
+|---|---|---|---|---|---|---|---|
+| 16 | 132 | 1 466 | 3.8 | 12 062 | 192 209 | 5.4 | 168 |
+| 32 | 143 | 1 463 | 3.8 | 6 066 | 96 191 | 5.1 | 170 |
+| 64 | 140 | 1 481 | 3.8 | 3 100 | 48 164 | 4.9 | 171 |
+| 128 | 139 | 1 460 | 3.8 | 2 115 | 24 198 | 4.7 | 168 |
 
-The window is as fast as batches when dead hosts fail fast and as fast as the parallel methods when they time out, with the lowest CPU and flat memory. Up to throttle-limit pings run at the same time, without a runspace for each.
+The window is as fast as batches when dead hosts fail fast and as fast as the parallel methods when they time out. It uses the same CPU as batches, 40 % to 60 % less than the runspace methods, and its memory stays flat. Up to throttle-limit pings run at the same time, without a runspace for each.
 
 ## Decision
 
-Confirmed: the default **`Icmp.Method` is `PingAsync`, run as a sliding window**, and the default **`Icmp.ThrottleLimit` is 128** (decided by the human, PROGRESS.md Decisions, 2026-12-08). No fallback from §2.2 applies to PoC 3: `Ping`, `Test-Connection` and `SendPingAsync` are all part of .NET and PowerShell. The window is the fastest or equal fastest variant in every case measured: 1.5 s for the /20 when dead hosts fail fast, less than half the time of the runspace methods, and 24 s when they time out, where batches take 33 s. It uses the least CPU, and its memory does not grow with the throttle limit, because it starts no runspaces. That also frees it from the per-item cost of `ForEach-Object -Parallel`, which depends on the folder a scan starts from. Batches, the variant the plan names, take a third longer exactly where real sweeps spend their time: waiting on dead hosts. The throttle limit is the main lever where hosts time out, and every doubling up to 128 halved the sweep time with no missed or false host in 192 runs. 128 is the highest limit measured.
+Chosen from the data, with no fallback: the default **`Icmp.Method` is `PingAsync`, run as a sliding window**, and the default **`Icmp.ThrottleLimit` is 128**. The human decided both (PROGRESS.md Decisions, 2026-12-08). No fallback from §2.2 applies to PoC 3, because `Ping`, `Test-Connection` and `SendPingAsync` are all part of .NET and PowerShell.
 
-Without `CAP_NET_RAW`, .NET on Linux needs no privilege of its own: it starts the system `ping` for every ping. That is the path §12 expected, and it is fast enough: with the window, a ping costs about 1 ms of CPU, half in the `ping` process and half in `pwsh` to start it.
+The window is the fastest or equal fastest variant in every case measured. For the /20 it takes 1.5 s when dead hosts fail fast, less than half the time of the runspace methods. When they time out it takes 24 s, where batches take 33 s. It uses as little CPU as batches, and its memory does not grow with the throttle limit, because it starts no runspaces. That also frees it from the per-item cost of `ForEach-Object -Parallel`, which depends on the folder a scan starts from. Batches, the variant the plan named, take a third longer exactly where real sweeps spend their time: waiting on dead hosts.
+
+The throttle limit is the main lever where hosts time out. For the /20, every doubling up to 128 halved the sweep time. No run of the 264 missed a host or reported a false one. 128 is the highest limit measured.
+
+Without `CAP_NET_RAW`, .NET on Linux needs no privilege of its own: it starts the system `ping` for every ping. That is the path §12 expected, and it is fast enough. With the window, a ping costs about 1 ms of CPU, half in the `ping` process and half in `pwsh` to start it.
 
 ## Consequences
 
 * §5.11 defaults: `Icmp = @{ Method = 'PingAsync'; TimeoutMs = 1000; ThrottleLimit = 128 }`.
-* §5.6: `PingAsync` is a sliding window of up to `Icmp.ThrottleLimit` `SendPingAsync` calls in one runspace, not batches. It does not fit the per-item worker that `Invoke-MiraWorker` runs through `ForEach-Object -Parallel`: the ICMP worker for `PingAsync` takes all targets in one call. `Invoke-MiraWorker` stays the mock boundary for it. `TestConnection` and `Ping` keep the per-item worker.
-* §5.6 timeouts: on Linux without `CAP_NET_RAW` .NET passes the timeout to `ping` in whole seconds, rounded up, so `Icmp.TimeoutMs` is rounded up for every method there, not only for `Test-Connection`. A value below 1000 has no effect on such a host. The help of the ICMP settings says so (P2.2).
-* §5.6 parallel execution model: `ForEach-Object -Parallel` costs 0.7 to 3.9 ms per item, depending on the working directory. That is fine for the SNMP walks (few devices, seconds each) but not for tens of thousands of ICMP targets. `Push-Location` to a local folder removes only part of the cost.
-* §12: the ICMP risk did not occur as a failure. The row records the ping-process path and the measured times.
-* Per ping in flight there is one short `ping` process on Linux without `CAP_NET_RAW`, so throttle 128 means up to 128 of them. They cost little: 3.8 to 4.7 s of CPU for the 4 094 pings of a /20 with the window, `pwsh` included.
+* §5.6 and P2.1: workers are registered as per-item or all-items (decided by the human after the plan review). `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `Parallel = $false` changes nothing for it. P2.1 builds and tests the mode. `Invoke-MiraWorker` stays the single mock boundary.
+* §5.6 and P2.2: the `PingAsync` worker is an all-items worker. It keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight and starts the next as soon as one ends. `TestConnection` and `Ping` keep the per-item worker.
+* §5.6 timeouts: on Linux without `CAP_NET_RAW`, .NET passes the timeout to `ping` in whole seconds, rounded up. So `Icmp.TimeoutMs` is rounded up for every method there, not only for `Test-Connection`, and a value below 1000 acts as 1000. `docs/configuration.md` and `about_Mira` say so (P10.2).
+* §5.6 parallel execution model: `ForEach-Object -Parallel` costs 0.7 to 3.9 ms per item, depending on the working directory. That is fine for the SNMP probe and walks (hundreds of devices) but not for tens of thousands of ICMP targets. `Push-Location` to a local folder removes only part of the cost.
+* §12: the ICMP risk was not seen in the dev container. The row records the ping-process path and the measured times, and names the Linux integration job (P4) as the remaining signal.
+* On Linux without `CAP_NET_RAW` there is one short `ping` process per ping in flight, so throttle 128 means up to 128 of them. They cost little: at throttle 128 the window used 3.8 s (fast fail) and 4.7 s (timeout) of CPU for the 4 094 pings of a /20, `pwsh` included.
 * Not measured: Windows, where .NET sends ICMP through the system API without a process per ping, and the GitHub Actions Linux runner. The Linux integration job (P4) shows whether `ping` works there without extra rights. Neither changes the comparison between batches and window, which comes from the scheduling and not from the ping path.
 * P2.2 implements the three methods with these defaults and checks them against the lab in P4. The integration lab keeps the blackhole route (§7.2): its dead hosts fail fast, so integration tests do not wait on timeouts.
-* Plan changes applied in this PR, as the human decided: §5.6 (dispatch cost, the `PingAsync` worker, timeout rounding, defaults), §5.11 (`Icmp` defaults) and §12 (ICMP risk row).
+* Plan changes applied in this PR, as the human decided: §5.6 (dispatch cost, worker modes, the `PingAsync` worker, timeout rounding, defaults), §5.11 (`Icmp` defaults), §12 (ICMP risk row) and the P2.1 criterion.

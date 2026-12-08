@@ -448,17 +448,19 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 * Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings.
 * Must not write files or output anything except `Mira.Device` objects.
 
-**Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Three facts shape the design:
+**Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Four facts shape the design:
 
 * Module functions are **not available** in those runspaces, so a worker cannot call `Write-MiraLog` or any other private function.
 * Pester **mocks do not reach** those runspaces, so code inside a worker cannot be mocked.
 * A `ScriptBlock` **cannot be passed** with `$using:` into `-Parallel` (PowerShell refuses it, because script blocks are bound to the runspace that created them).
+* Every item **pays a dispatch cost**: PowerShell sets each task's location to the caller's location. PoC 3 measured 0.7 ms per item from a local folder and 3.9 ms from a slow mount, whatever the throttle limit. That suits the SNMP walks, not tens of thousands of ICMP targets.
 
 Therefore:
 
 * Each worker is a self-contained script block stored in `$script:MiraWorkers` (`Icmp`, `SnmpWalk`, later `TcpProbe`). Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
 * Every work item is a hashtable that carries everything the worker needs (address, timeouts, port, credential, log queue), so workers need no `$using:` except for the worker source text.
 * One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n>`. In parallel mode it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. With config `Parallel = $false` it calls the stored script block in a plain loop, which helps debugging.
+* The ICMP worker for `Icmp.Method = 'PingAsync'` (the default) is the exception. It needs no runspace per item: `Invoke-MiraWorker` calls it once with all targets, and it keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight in that one runspace, starting the next as soon as one ends. `TestConnection` and `Ping` use the per-item worker.
 * `Invoke-MiraWorker` is the **mock boundary**: unit and contract tests mock it and return fixture data, so provider logic is fully testable without network or runspaces. The workers themselves are covered by integration tests against the lab.
 * Parsing and object creation happen in the main runspace in pure, unit-tested functions (`ConvertFrom-MiraSnmpSystem`, `ConvertFrom-MiraLldpRemoteTable`, ...).
 * Workers report log events by enqueueing hashtables into the `ConcurrentQueue[hashtable]` they received in their item. The main runspace drains it (§5.10).
@@ -545,7 +547,7 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
 }
 ```
 
-`Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`; the default is chosen in PoC 3 and recorded in `docs/poc/03-icmp-sweep.md`. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method.
+`Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`. The default is `'PingAsync'` with `Icmp.ThrottleLimit` 128 (PoC 3, `docs/poc/03-icmp-sweep.md`). `PingAsync` is a sliding window, not batches: a batch waits for its slowest ping, so batches took a third longer when dead hosts time out. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method. On Linux without `CAP_NET_RAW`, .NET starts the system `ping` once per ping and passes the timeout in whole seconds, so there it is rounded up for every method.
 
 **SNMP provider details.**
 
@@ -693,7 +695,7 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
     SchemaVersion = 1
     Parallel      = $true
     Scope         = @{ MaxAddresses = 65536 }
-    Icmp          = @{ Method = 'TestConnection'; TimeoutMs = 1000; ThrottleLimit = 64 }
+    Icmp          = @{ Method = 'PingAsync'; TimeoutMs = 1000; ThrottleLimit = 128 }
     Arp           = @{ Enabled = $true }
     Snmp          = @{
         Port                    = 161
@@ -1306,7 +1308,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |
 | LLDP data too hard to generate correctly | P4.2 | Record real `.snmprec` from a single lldpd/net-snmp VM and parametrize it |
-| ICMP on Linux CI needs privileges | PoC 3 | .NET falls back to the system `ping` binary; if too slow, use `PingAsync` batches or document running integration tests with the needed capability |
+| ICMP on Linux CI needs privileges | PoC 3 (dev container, not CI): did not occur. Without `CAP_NET_RAW`, .NET starts the system `ping` once per ping, which carries the capability itself. `PingAsync` swept a lab /20 in 1.5 s with fast-failing dead hosts and 24 s with dead hosts timing out (`docs/poc/03-icmp-sweep.md`) | If `ping` cannot send on the runner: give it the capability, or run the integration tests with the needed capability and document it |
 | `HttpListener` needs admin on Windows | PoC 7 | Command builder form in the static report |
 | Scope creep before the MVP gate | Any NTH work before §10 | Stop, finish MVP first |
 

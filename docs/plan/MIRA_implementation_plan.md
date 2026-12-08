@@ -453,14 +453,15 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 * Module functions are **not available** in those runspaces, so a worker cannot call `Write-MiraLog` or any other private function.
 * Pester **mocks do not reach** those runspaces, so code inside a worker cannot be mocked.
 * A `ScriptBlock` **cannot be passed** with `$using:` into `-Parallel` (PowerShell refuses it, because script blocks are bound to the runspace that created them).
-* Every item **pays a dispatch cost**: PowerShell sets each task's location to the caller's location. PoC 3 measured 0.7 ms per item from a local folder and 3.9 ms from a slow mount, whatever the throttle limit. That suits the SNMP walks, not tens of thousands of ICMP targets.
+* Every item **pays a dispatch cost** that depends on the working directory, whatever the throttle limit: PoC 3 measured 0.7 ms per item from a local folder and 3.9 ms from a slow mount. PowerShell sets each task's location to the caller's, and the process working directory counts as well. That suits the SNMP probe and walks (hundreds of devices), not tens of thousands of ICMP targets.
 
 Therefore:
 
 * Each worker is a self-contained script block stored in `$script:MiraWorkers` (`Icmp`, `SnmpWalk`, later `TcpProbe`). Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
 * Every work item is a hashtable that carries everything the worker needs (address, timeouts, port, credential, log queue), so workers need no `$using:` except for the worker source text.
 * One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n>`. In parallel mode it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. With config `Parallel = $false` it calls the stored script block in a plain loop, which helps debugging.
-* The ICMP worker for `Icmp.Method = 'PingAsync'` (the default) is the exception. It needs no runspace per item: `Invoke-MiraWorker` calls it once with all targets, and it keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight in that one runspace, starting the next as soon as one ends. `TestConnection` and `Ping` use the per-item worker.
+* A worker is registered as **per-item** (the default) or **all-items**. `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `Parallel = $false` changes nothing for it. The sample below shows the per-item path; P2.1 adds the all-items path.
+* The ICMP worker for `Icmp.Method = 'PingAsync'` (the default) is the all-items worker. It keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight and starts the next as soon as one ends (PoC 3). `TestConnection` and `Ping` use per-item workers.
 * `Invoke-MiraWorker` is the **mock boundary**: unit and contract tests mock it and return fixture data, so provider logic is fully testable without network or runspaces. The workers themselves are covered by integration tests against the lab.
 * Parsing and object creation happen in the main runspace in pure, unit-tested functions (`ConvertFrom-MiraSnmpSystem`, `ConvertFrom-MiraLldpRemoteTable`, ...).
 * Workers report log events by enqueueing hashtables into the `ConcurrentQueue[hashtable]` they received in their item. The main runspace drains it (§5.10).
@@ -521,7 +522,7 @@ function Invoke-MiraWorker {
 }
 ```
 
-ICMP worker (stored in `$script:MiraWorkers.Icmp`):
+ICMP worker for the `Ping` method, per item (stored in `$script:MiraWorkers.Icmp`):
 
 ```powershell
 {
@@ -547,7 +548,7 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
 }
 ```
 
-`Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`. The default is `'PingAsync'` with `Icmp.ThrottleLimit` 128 (PoC 3, `docs/poc/03-icmp-sweep.md`). `PingAsync` is a sliding window, not batches: a batch waits for its slowest ping, so batches took a third longer when dead hosts time out. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method. On Linux without `CAP_NET_RAW`, .NET starts the system `ping` once per ping and passes the timeout in whole seconds, so there it is rounded up for every method.
+`Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`. The default is `'PingAsync'` with `Icmp.ThrottleLimit` 128 (PoC 3, `docs/poc/03-icmp-sweep.md`). `PingAsync` is a sliding window, not batches: a batch waits for its slowest ping, so batches took a third longer when dead hosts time out. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method. On Linux without `CAP_NET_RAW`, .NET starts the system `ping` once per ping and passes the timeout in whole seconds, so there it is rounded up for every method and a value below 1000 acts as 1000. `docs/configuration.md` and `about_Mira` say so.
 
 **SNMP provider details.**
 
@@ -1138,7 +1139,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item (§5.6) |
 | P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
 | P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
 
@@ -1308,7 +1309,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |
 | LLDP data too hard to generate correctly | P4.2 | Record real `.snmprec` from a single lldpd/net-snmp VM and parametrize it |
-| ICMP on Linux CI needs privileges | PoC 3 (dev container, not CI): did not occur. Without `CAP_NET_RAW`, .NET starts the system `ping` once per ping, which carries the capability itself. `PingAsync` swept a lab /20 in 1.5 s with fast-failing dead hosts and 24 s with dead hosts timing out (`docs/poc/03-icmp-sweep.md`) | If `ping` cannot send on the runner: give it the capability, or run the integration tests with the needed capability and document it |
+| ICMP on Linux CI needs privileges | Not seen in the dev container (PoC 3, `docs/poc/03-icmp-sweep.md`). Without `CAP_NET_RAW`, .NET starts the system `ping` once per ping, and `ping` brings its own capability. `PingAsync` swept a lab /20 in 1.5 s with fast-failing dead hosts and in 24 s with dead hosts timing out. The remaining signal is the Linux integration job (P4) | If `ping` cannot send on the runner: give it the capability, or run the integration tests with the needed capability and document it |
 | `HttpListener` needs admin on Windows | PoC 7 | Command builder form in the static report |
 | Scope creep before the MVP gate | Any NTH work before §10 | Stop, finish MVP first |
 

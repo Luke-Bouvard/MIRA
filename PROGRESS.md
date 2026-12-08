@@ -29,7 +29,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.1 | Repository skeleton, `.gitignore`, LICENSE, CHANGELOG, README stub, manifest, module name check | S | Done | `task/p0-1-repo-skeleton` | Human creates the repository and commits the harness first. Extend the existing `.gitignore`, keep its harness lines |
 | P0.2 | `build.ps1` (Bootstrap, Fetch, Build, Analyze), `dependencies.psd1` with hashes, notices, `RequiredAssemblies` | M | Done | `task/p0-2-build-script` | Approval prompts for the dependency and analyzer settings files |
 | P0.3 | CI workflow, unit job only, placeholder test | S | Done | `task/p0-3-ci-workflow` | Approval prompt for `.github/workflows/`. Human sets required checks afterwards |
-| P0.4 | PoC 1 SharpSnmpLib | M | In progress | `task/p0-4-sharpsnmplib` | Needs the PoC 2 lab for the v2c and v3 walks: ask the human about the order |
+| P0.4 | PoC 1 SharpSnmpLib | M | Done | `task/p0-4-sharpsnmplib` | SharpSnmpLib 12.5.8 confirmed, no fallback. Walks run against the PoC 2 lab (see Decisions) |
 | P0.5 | PoC 2 snmpsim lab | M | Done | `task/p0-5-snmpsim-lab` | Creates `lab/requirements.txt`, hashed with pip and the PyPI JSON API (see Decisions). One snmpsim responder confirmed |
 | P0.6 | PoC 3 ICMP sweep | S | Todo | | |
 | P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Todo | | |

@@ -17,8 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * CI workflow `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, the unit job runs `Bootstrap`, `Fetch`, `Build`, `Analyze` and `UnitTest` on Ubuntu and Windows, and uploads `out/test-results`. It has read-only repository access, and its actions are pinned by commit SHA.
 * `lab/requirements.txt` pins the SNMP lab simulator snmpsim 1.3.0 and every package it needs, including the undeclared `cryptography`, with SHA-256 hashes of their wheels. No sdist is hashed, so pip never builds from source with unchecked build requirements. Install it with `.venv/bin/pip install --require-hashes -r lab/requirements.txt`.
 * PoC 2 record `docs/poc/02-snmpsim-lab.md` and its scripts in `poc/02-snmpsim-lab/`: the lab runs one snmpsim process with one endpoint per device.
+* PoC 1 record `docs/poc/01-sharpsnmplib.md` and its scripts in `poc/01-sharpsnmplib/`: SharpSnmpLib 12.5.8 stays the SNMP library. SNMPv2c and SNMPv3 walks work, and its types work inside `ForEach-Object -Parallel`. A build test checks the parallel use on Windows and Linux.
 
 ### Changed
 
 * `Analyze` accepts aligned `=` signs in multi-line hashtables (`IgnoreAssignmentOperatorInsideHashTable` in `PSUseConsistentWhitespace`). Operator spacing is still checked everywhere else.
 * `Analyze` also checks the proof of concept scripts in `poc/`, with the same rules as module and test code.
+
+### Fixed
+
+* The PoC 2 record counted 50 varbinds for the core1 walk. It is 40: the other 10 Net-SNMP output lines are end-of-MIB markers.

@@ -390,7 +390,7 @@ function Measure-PocBase {
 
     [ordered]@{
         CoreWalkMs           = Get-PocMedian -Value $walks.Ms
-        CoreWalkVarbinds     = @($walks[0].Output).Count
+        CoreWalkLines        = @($walks[0].Output).Count
         LldpNeighbors        = @($lldpWalk.Output | ForEach-Object { ($_ -split 'STRING: ')[-1].Trim('"') })
         CoreGetMs            = Get-PocMedian -Value $gets.Ms
         ParallelWalk4Ms      = Get-PocMedian -Value $parallel

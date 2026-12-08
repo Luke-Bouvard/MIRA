@@ -549,43 +549,31 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
 
 **SNMP provider details.**
 
-* All reads are subtree walks (`Messenger.BulkWalk` for v2c and v3, `WalkMode.WithinSubtree`), including scalar groups, so there is one transport code path.
+* All reads except the probe are subtree walks (`Messenger.BulkWalk` for v2c and v3, `WalkMode.WithinSubtree`), including scalar groups, so there is one transport code path. The probe is a single GET (see the SharpSnmpLib calls below).
 * **Probe first, cheaply.** Most addresses in a network are hosts without SNMP. Each candidate first gets a single `sysObjectID` request per credential with `Snmp.ProbeTimeoutMs` (default 1000) and **no retries**, at `Snmp.ProbeThrottleLimit` (default 64). Only devices that answer get the full walks, with normal timeouts, retries and the lower `Snmp.ThrottleLimit`.
 * Credentials are tried in the order the user gave and the first one that answers is used for that device. Each extra credential multiplies probe time on silent hosts and may trigger authentication-failure alarms, so the docs recommend one credential per scan.
-* A wrong v2c community looks exactly like a timeout (agents drop such requests silently), so it is reported as `SNMP_TIMEOUT` with a remediation that mentions the community. Only v3 can report `SNMP_AUTH_FAILED` (unknown user or wrong digest in the agent's report).
+* A wrong v2c community looks exactly like a timeout (agents drop such requests silently), so it is reported as `SNMP_TIMEOUT` with a remediation that mentions the community. Only v3 can report `SNMP_AUTH_FAILED`.
+* **v3 report reasons.** A v3 agent that rejects a request answers with a REPORT whose first varbind is a `usmStats` counter (RFC 3414) that names the reason. Four reasons mean the credential does not match the device. Each ends as `SNMP_AUTH_FAILED` with the reason in the message: `usmStatsUnknownUserNames` (user name), `usmStatsWrongDigests` (authentication key or protocol), `usmStatsDecryptionErrors` (privacy key or protocol) and `usmStatsUnsupportedSecLevels` (security level). They are not retried, because a retry fails the same way and only raises the device's failure counters. `usmStatsUnknownEngineIDs` and `usmStatsNotInTimeWindows` belong to engine discovery: the worker discovers once more and retries, and only a second such report ends as `SNMP_AUTH_FAILED`. snmpsim drops a request with privacy for a user without privacy, so in the lab that case ends as `SNMP_TIMEOUT` (PoC 1).
 * Each walk is independent with retries and backoff (§5.11). A failed walk logs `SNMP_WALK_PARTIAL` and the scan continues.
+* `Snmp.TimeoutMs` applies to each request, not to a whole walk, and `Messenger.BulkWalk` does not retry. The worker therefore runs the retries, the backoff and the device time budget itself.
 * Per-device time budget (`Snmp.DeviceTimeBudgetSeconds`, default 60). Exceeded: `SNMP_DEVICE_BUDGET_EXCEEDED`.
 * Router ARP tables are walked on every device with `ipForwarding = 1`. Entries outside scope are dropped and counted (`TARGET_OUT_OF_SCOPE`, one summary entry per router, not one per address).
 * Pass 2 probes in-scope addresses learned from router ARP that were not probed in pass 1. `Snmp.DiscoveryPasses` (default 2) caps this.
-* Worker output is a list of varbinds as plain objects: `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled.
+* **Exceptions.** The worker catches `Lextm.SharpSnmpLib.Messaging.TimeoutException` (`SNMP_TIMEOUT`), `System.Net.Sockets.SocketException` (`SNMP_UNREACHABLE`) and `Lextm.SharpSnmpLib.Messaging.ErrorException` (the agent answered with an error status), and keeps only the exception type and `Exception.Message`. It never reads `ErrorException.Body`: the body is the whole response, including the v1/v2c community. A `SocketException` comes at once, without waiting for the timeout, when this machine cannot send to the address (for example no route). It is not retried, and the message names its `SocketErrorCode`.
+* Worker output is a list of varbinds as plain objects: `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled. For `OctetString`, `Text` is `ToString([System.Text.Encoding]::UTF8)`, because `ToString()` decodes ASCII and turns every other character into `?`, and `Hex` is `ToHexString()` (upper case, no separators). For `TimeTicks`, `Text` is `ToUInt32()` in hundredths of a second, because `ToString()` gives a `TimeSpan` text. Other types use `ToString()`.
 * Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged.
 
-The exact SharpSnmpLib API is verified in PoC 1. Expected shape (from the SharpSnmpLib v3 tutorial):
+**SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker:
 
-```powershell
-# v2c
-$result = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
-$null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
-    [Lextm.SharpSnmpLib.VersionCode]::V2,
-    $endpoint,                                             # [System.Net.IPEndPoint]
-    [Lextm.SharpSnmpLib.OctetString]::new($community),
-    [Lextm.SharpSnmpLib.OctetString]::Empty,               # context name
-    [Lextm.SharpSnmpLib.ObjectIdentifier]::new($rootOid),
-    $result,
-    $timeoutMs,
-    $maxRepetitions,
-    [Lextm.SharpSnmpLib.Messaging.WalkMode]::WithinSubtree,
-    $null,                                                 # privacy provider (v3 only)
-    $null)                                                 # report message (v3 only)
+* v2c probe: `Messenger.Get` for `sysObjectID.0`.
+* v3: one engine discovery per device (`Messenger.GetNextDiscovery` with `GetBulkRequestPdu`, then `GetResponse`). Its report serves the probe and every walk.
+* v3 probe: `Messenger.BulkWalk` returns an empty list, without an exception, when the agent answers with a REPORT. So the probe is a `GetRequestMessage` for `sysObjectID.0`, sent with `SnmpMessageExtension.GetResponse()`, and the worker checks the answer for a `ReportPdu` before any walk.
+* Walks: the 11-argument `Messenger.BulkWalk` with `WalkMode.WithinSubtree`. For v3 it also takes the privacy provider and the discovery report.
+* Credentials: one `<Algorithm>AuthenticationProvider` and one privacy provider (`AESPrivacyProvider`, `AES192PrivacyProvider`, `AES256PrivacyProvider`, or `DefaultPrivacyProvider` for `AuthNoPriv`), built from `OctetString` keys right after the `SecureString` conversion.
 
-# v3 authPriv: discovery first, then the same call with a privacy provider and the report
-$discovery = [Lextm.SharpSnmpLib.Messaging.Messenger]::GetNextDiscovery([Lextm.SharpSnmpLib.SnmpType]::GetBulkRequestPdu)
-$report = $discovery.GetResponse($timeoutMs, $endpoint)
-$auth = [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($authPassword))
-$privacy = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($privacyPassword), $auth)
-```
+**Minimum v3 support: SHA-1 authentication with AES-128 privacy.** On top of that, MIRA offers what the pinned SharpSnmpLib version supports (PoC 1): SHA-256, SHA-384 and SHA-512 authentication (SharpSnmpLib has no SHA-224), and AES-192 and AES-256 privacy. MD5, DES and 3DES are **not offered**. 3DES works in SharpSnmpLib, but NIST has disallowed it for encryption since 2024 (64-bit blocks), SNMP only ever defined it in an expired draft, and devices that offer it generally offer AES-128 too. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
 
-**Minimum v3 support: SHA-1 authentication with AES-128 privacy.** Stronger algorithms the pinned SharpSnmpLib version supports (SHA-2 family, AES-192/256) are added on top, and PoC 1 lists them. MD5 and DES are **not offered**. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
+**SHA-1 with AES-192 or AES-256.** These keys are longer than the 20 bytes SHA-1 gives, so the agent extends the key, in one of two incompatible ways: Reeder (used by Cisco; Net-SNMP `AES192C` and `AES256C`) or Blumenthal (Net-SNMP `AES192` and `AES256`). SharpSnmpLib implements Reeder only (PoC 1, confirmed in the source of 12.5.8 and 12.5.9). Against a Blumenthal agent the pair fails with `usmStatsDecryptionErrors`. MIRA allows the pair anyway. Refusing it would gain no security, because the extra key bytes derive from the same 20 bytes either way, and it would block Reeder agents, where the pair works. The `SNMP_AUTH_FAILED` remediation names this case. The docs and the `New-MiraSnmpCredential` help recommend SHA-256 or longer: those digests need no key extension, so they work with both kinds of agent.
 
 **Vendor profiles** (`Data/vendors/*.json`, validated against `vendor-profile.v1.schema.json` at load):
 
@@ -890,7 +878,7 @@ Describe 'Merge-MiraDevice' {
 
 * **Canary**: integration tests use a community and v3 passwords that start with `MIRA-CANARY-`. After a scan, every file under `MIRA_HOME` plus captured streams are searched for `MIRA-CANARY`. Any hit fails the build.
 * **Injection**: the malicious-name device must appear in the report only in escaped form; the HTML must contain exactly the expected number of `</script>` tags; the CSV cell must start with `'=`.
-* **Static checks**: `report.js` contains no `innerHTML`, `insertAdjacentHTML`, `eval(`, `new Function`; `src/` contains no `Write-Host`, no `Invoke-Expression`, and converts `SecureString` to plain text only inside the SNMP worker (and later the N6 notification sender).
+* **Static checks**: `report.js` contains no `innerHTML`, `insertAdjacentHTML`, `eval(`, `new Function`; `src/` contains no `Write-Host`, no `Invoke-Expression`, converts `SecureString` to plain text only inside the SNMP worker (and later the N6 notification sender), and never reads `.Body` of a SharpSnmpLib exception, because it holds the whole response, including the v1/v2c community.
 * **Scope**: contract tests assert providers never hand out-of-scope targets to `Invoke-MiraWorker` (mock it and assert the addresses in `-InputObject`).
 
 ---
@@ -1142,7 +1130,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
 | P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; format views render without errors |
 | P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope`, CIDR validation | M | /32, /31, /30, /24, /16 handled; limit enforced; exclusions applied; invalid input message includes an example |
-| P1.9 | `New-MiraSnmpCredential` (public) with format view hiding secrets | S | v3 passwords shorter than 8 characters rejected (USM minimum); MD5/DES not accepted |
+| P1.9 | `New-MiraSnmpCredential` (public) with format view hiding secrets | S | v3 passwords shorter than 8 characters rejected (USM minimum); MD5, DES and 3DES not accepted; help explains the SHA-1 limit with AES-192/256 and recommends SHA-256 or longer (§5.6) |
 
 ### Phase 2: ICMP and local ARP providers
 
@@ -1161,7 +1149,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
 | P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
-| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community) and v3 auth-failure paths covered |
+| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered |
 
 ### Phase 4: Lab generator and first integration test
 
@@ -1310,7 +1298,8 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 
 | Risk | Signal | Fallback |
 |---|---|---|
-| SharpSnmpLib fails to load on a platform or v3 does not work | PoC 1 | Net-SNMP CLI (`snmpbulkwalk -On -Ox`) inside the `SnmpWalk` worker, returning the same varbind shape |
+| SharpSnmpLib fails to load on a platform or v3 does not work | PoC 1: did not occur. SharpSnmpLib 12.5.8 loads on Windows and Linux and walks v2c and v3 (`docs/poc/01-sharpsnmplib.md`) | Net-SNMP CLI (`snmpbulkwalk -On -Ox`) inside the `SnmpWalk` worker, returning the same varbind shape |
+| SharpSnmpLib extends AES-192/256 keys only the Reeder way, so SHA-1 with AES-192 or AES-256 fails against Blumenthal agents (§5.6) | `SNMP_AUTH_FAILED` with `usmStatsDecryptionErrors`, PoC 1 | The device uses SHA-256 or longer, or AES-128. Later: a SharpSnmpLib release with Blumenthal support |
 | vis-network too slow or blocked by CSP | PoC 4 | Cytoscape.js |
 | JSON too slow or large at scale | PoC 5 / P9.5 | SQLite backend behind the storage contract (dev dependency decision needs approval) |
 | snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
@@ -1365,7 +1354,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Scope | `SCOPE_INVALID_CIDR`, `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
 | ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
-| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |
+| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_UNREACHABLE`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |
 | Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |

@@ -40,6 +40,42 @@ Describe 'Built module in out/' {
         ('Lextm.SharpSnmpLib.ObjectIdentifier' -as [type]) | Should-NotBeNull
     }
 
+    It 'makes SharpSnmpLib types usable in ForEach-Object -Parallel runspaces' {
+        # Plan section 5.6 and PoC 1: a worker is rebuilt from its source text in each runspace,
+        # converts the SecureString it gets in its item and builds SharpSnmpLib objects there.
+        $workerText = {
+            param([hashtable] $Item)
+            $phrase = [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Item.Secret).Password)
+            $auth = [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new($phrase)
+            $privacy = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new($phrase, $auth)
+            [pscustomobject]@{
+                Oid      = [Lextm.SharpSnmpLib.ObjectIdentifier]::new($Item.Oid).ToString()
+                Privacy  = $privacy.GetType().FullName
+                Assembly = [Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location
+                Runspace = [runspace]::DefaultRunspace.InstanceId
+            }
+        }.ToString()
+        $secret = [securestring]::new()
+        foreach ($character in 'MIRA-CANARY-parallel-worker'.ToCharArray()) {
+            $secret.AppendChar($character)
+        }
+        $items = foreach ($index in 1..4) {
+            @{ Oid = "1.3.6.1.2.1.1.$index.0"; Secret = $secret }
+        }
+
+        $results = @($items | ForEach-Object -ThrottleLimit 4 -Parallel {
+                $worker = [scriptblock]::Create($using:workerText)
+                & $worker -Item $_
+            })
+
+        $results.Count | Should-Be 4
+        Should-BeCollection -Actual @($results.Oid | Sort-Object) -Expected @('1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.4.0')
+        Should-BeCollection -Actual @($results.Privacy | Sort-Object -Unique) -Expected @('Lextm.SharpSnmpLib.Security.AESPrivacyProvider')
+        Should-BeCollection -Actual @($results.Assembly | Sort-Object -Unique) -Expected @([Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location)
+        @($results.Runspace | Where-Object { $_ -eq [runspace]::DefaultRunspace.InstanceId }).Count | Should-Be 0
+        ($results | ConvertTo-Json -Depth 5).Contains('MIRA-CANARY') | Should-BeFalse
+    }
+
     It 'ships <RelativePath>' -ForEach @(
         @{ RelativePath = 'lib/SharpSnmpLib.dll' }
         @{ RelativePath = 'Data/report/vendor/vis-network.min.js' }

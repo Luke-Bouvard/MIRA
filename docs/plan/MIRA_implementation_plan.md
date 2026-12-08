@@ -549,7 +549,7 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
 
 **SNMP provider details.**
 
-* All reads except the probe are subtree walks (`Messenger.BulkWalk` for v2c and v3, `WalkMode.WithinSubtree`), including scalar groups, so there is one transport code path. The probe is a single GET (sample below).
+* All reads except the probe are subtree walks (`Messenger.BulkWalk` for v2c and v3, `WalkMode.WithinSubtree`), including scalar groups, so there is one transport code path. The probe is a single GET (see the SharpSnmpLib calls below).
 * **Probe first, cheaply.** Most addresses in a network are hosts without SNMP. Each candidate first gets a single `sysObjectID` request per credential with `Snmp.ProbeTimeoutMs` (default 1000) and **no retries**, at `Snmp.ProbeThrottleLimit` (default 64). Only devices that answer get the full walks, with normal timeouts, retries and the lower `Snmp.ThrottleLimit`.
 * Credentials are tried in the order the user gave and the first one that answers is used for that device. Each extra credential multiplies probe time on silent hosts and may trigger authentication-failure alarms, so the docs recommend one credential per scan.
 * A wrong v2c community looks exactly like a timeout (agents drop such requests silently), so it is reported as `SNMP_TIMEOUT` with a remediation that mentions the community. Only v3 can report `SNMP_AUTH_FAILED`.
@@ -563,55 +563,13 @@ ICMP worker (stored in `$script:MiraWorkers.Icmp`):
 * Worker output is a list of varbinds as plain objects: `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled. For `OctetString`, `Text` is `ToString([System.Text.Encoding]::UTF8)`, because `ToString()` decodes ASCII and turns every other character into `?`, and `Hex` is `ToHexString()` (upper case, no separators). For `TimeTicks`, `Text` is `ToUInt32()` in hundredths of a second, because `ToString()` gives a `TimeSpan` text. Other types use `ToString()`.
 * Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged.
 
-The SharpSnmpLib calls below are verified in PoC 1 (`docs/poc/01-sharpsnmplib.md`; `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is a starting point for the worker). `Messenger.BulkWalk` returns an empty list, without an exception, when a v3 agent answers with a REPORT. So the v3 probe is a `GetRequestMessage` sent with `SnmpMessageExtension.GetResponse()`, and the worker checks its answer for a `ReportPdu` before any walk. One discovery per device serves the probe and every walk.
+**SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker:
 
-```powershell
-$sysObjectId = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
-$sysObjectId.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new('1.3.6.1.2.1.1.2.0')))
-
-# v2c: probe, then walk
-$community = [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Item.Community).Password)
-$null = [Lextm.SharpSnmpLib.Messaging.Messenger]::Get([Lextm.SharpSnmpLib.VersionCode]::V2, $endpoint, $community, $sysObjectId, $probeTimeoutMs)
-$result = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
-$null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
-    [Lextm.SharpSnmpLib.VersionCode]::V2,
-    $endpoint,                                             # [System.Net.IPEndPoint]
-    $community,                                            # v3: the user name
-    [Lextm.SharpSnmpLib.OctetString]::Empty,               # context name
-    [Lextm.SharpSnmpLib.ObjectIdentifier]::new($rootOid),
-    $result,
-    $timeoutMs,                                            # per request
-    $maxRepetitions,
-    [Lextm.SharpSnmpLib.Messaging.WalkMode]::WithinSubtree,
-    $null,                                                 # privacy provider (v3 only)
-    $null)                                                 # discovery report (v3 only)
-
-# v3 authPriv: discovery, then the probe as a message
-$authKey = [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Item.AuthKey).Password)
-$auth = [Lextm.SharpSnmpLib.Security.SHA256AuthenticationProvider]::new($authKey)
-$privKey = [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Item.PrivKey).Password)
-$privacy = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new($privKey, $auth)
-$discovery = [Lextm.SharpSnmpLib.Messaging.Messenger]::GetNextDiscovery([Lextm.SharpSnmpLib.SnmpType]::GetBulkRequestPdu)
-$report = $discovery.GetResponse($probeTimeoutMs, $endpoint)
-$request = [Lextm.SharpSnmpLib.Messaging.GetRequestMessage]::new(
-    [Lextm.SharpSnmpLib.VersionCode]::V3,
-    [Lextm.SharpSnmpLib.Messaging.Messenger]::NextMessageId,
-    [Lextm.SharpSnmpLib.Messaging.Messenger]::NextRequestId,
-    [Lextm.SharpSnmpLib.OctetString]::new($Item.User),
-    [Lextm.SharpSnmpLib.OctetString]::Empty,               # context name
-    $sysObjectId,
-    $privacy,
-    [Lextm.SharpSnmpLib.Messaging.Messenger]::MaxMessageSize,
-    $report)
-$response = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($request, $probeTimeoutMs, $endpoint)
-$reportOid = if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($response) -eq [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
-    # The usmStats counter that names the reason: SNMP_AUTH_FAILED, or discover again
-    [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($response)[0].Id.ToString()
-}
-if ($null -eq $reportOid) {
-    # The walks: the BulkWalk call above with VersionCode V3, the user name, $privacy and $report
-}
-```
+* v2c probe: `Messenger.Get` for `sysObjectID.0`.
+* v3: one engine discovery per device (`Messenger.GetNextDiscovery` with `GetBulkRequestPdu`, then `GetResponse`). Its report serves the probe and every walk.
+* v3 probe: `Messenger.BulkWalk` returns an empty list, without an exception, when the agent answers with a REPORT. So the probe is a `GetRequestMessage` for `sysObjectID.0`, sent with `SnmpMessageExtension.GetResponse()`, and the worker checks the answer for a `ReportPdu` before any walk.
+* Walks: the 11-argument `Messenger.BulkWalk` with `WalkMode.WithinSubtree`. For v3 it also takes the privacy provider and the discovery report.
+* Credentials: one `<Algorithm>AuthenticationProvider` and one privacy provider (`AESPrivacyProvider`, `AES192PrivacyProvider`, `AES256PrivacyProvider`, or `DefaultPrivacyProvider` for `AuthNoPriv`), built from `OctetString` keys right after the `SecureString` conversion.
 
 **Minimum v3 support: SHA-1 authentication with AES-128 privacy.** On top of that, MIRA offers what the pinned SharpSnmpLib version supports (PoC 1): SHA-256, SHA-384 and SHA-512 authentication (SharpSnmpLib has no SHA-224), and AES-192 and AES-256 privacy. MD5, DES and 3DES are **not offered**. 3DES works in SharpSnmpLib, but NIST has disallowed it for encryption since 2024 (64-bit blocks), SNMP only ever defined it in an expired draft, and devices that offer it generally offer AES-128 too. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
 

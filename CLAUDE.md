@@ -13,7 +13,7 @@ MIRA is a PowerShell 7.6 module for network discovery, inventory, topology and c
 
 1. `/next-task` picks the task, creates the branch and marks the row In progress in `PROGRESS.md`.
 2. Write the failing Pester test first, then the code. Commit in small steps.
-3. `/verify` until it passes. Claude Code also runs it before code commits. The Stop hook will not let you end a turn while code has changed since the last green run.
+3. `/verify` until it passes. Claude Code also runs it before code commits. The Stop hook blocks your first attempt to end a turn while code has changed since the last green run, or while a task branch has no `PROGRESS.md` or `CHANGELOG.md` change. If you are stopping on purpose (to ask the human, or because the task is blocked), say so in one line and stop again.
 4. `/open-pr` runs the plan and security reviewers, fixes what they find, pushes and opens the PR.
 5. Stop. Report the PR link and your questions, then wait. Never merge. Never start a second task in the same session. After review, the human types the changes they want in the session and runs `/address-review`. You never read PR comments or reviews yourself.
 

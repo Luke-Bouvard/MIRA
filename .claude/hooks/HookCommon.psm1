@@ -145,25 +145,27 @@ function Test-IsCodePath {
 }
 
 function Get-HarnessFingerprint {
-    # Hash of HEAD plus every uncommitted change under the code paths. verify.ps1 stores it on success;
-    # the Stop hook compares it to decide whether verify must run again.
+    # Hash of the file contents under the code paths, tracked and untracked, as git would store them.
+    # verify.ps1 stores it on success; the Stop hook compares it to decide whether verify must run again.
+    # It leaves out the commit id and the platform's line endings, so committing verified code, a commit
+    # that touches only docs, or reading a container stamp on the Windows host keeps the stamp valid.
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)] [string] $ProjectDir)
-    $builder = [System.Text.StringBuilder]::new()
-    $head = Invoke-Git -ProjectDir $ProjectDir -Arguments @('rev-parse', 'HEAD')
-    [void]$builder.AppendLine("HEAD $head")
-    $diffArgs = @('diff', 'HEAD', '--no-color', '--no-ext-diff', '--binary', '--') + $script:CodePaths
-    foreach ($line in @(Invoke-Git -ProjectDir $ProjectDir -Arguments $diffArgs)) {
-        [void]$builder.AppendLine([string]$line)
+    $listArgs = @('ls-files', '--cached', '--others', '--exclude-standard', '--') + $script:CodePaths
+    $listed = [string[]]@(Invoke-Git -ProjectDir $ProjectDir -Arguments $listArgs | Where-Object { $_ })
+    [System.Array]::Sort($listed, [System.StringComparer]::Ordinal)
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in $listed) {
+        if (Test-Path -LiteralPath (Join-Path -Path $ProjectDir -ChildPath $file) -PathType Leaf) { $files.Add($file) }
     }
-    $untrackedArgs = @('ls-files', '--others', '--exclude-standard', '--') + $script:CodePaths
-    foreach ($file in @(Invoke-Git -ProjectDir $ProjectDir -Arguments $untrackedArgs) | Sort-Object) {
-        if (-not $file) { continue }
-        $full = Join-Path -Path $ProjectDir -ChildPath $file
-        if (Test-Path -LiteralPath $full -PathType Leaf) {
-            $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
-            [void]$builder.AppendLine("UNTRACKED $file $hash")
+    $builder = [System.Text.StringBuilder]::new()
+    if ($files.Count -gt 0) {
+        # hash-object applies the .gitattributes line-ending rules, so CRLF and LF checkouts hash alike.
+        $ids = @($files | & git -c core.fsmonitor=false -C $ProjectDir hash-object --stdin-paths 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $ids.Count -ne $files.Count) { throw 'git hash-object failed for the code paths.' }
+        for ($i = 0; $i -lt $files.Count; $i++) {
+            [void]$builder.Append("$($files[$i]) $($ids[$i])").Append("`n")
         }
     }
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($builder.ToString())

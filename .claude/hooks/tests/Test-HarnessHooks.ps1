@@ -240,6 +240,10 @@ try {
     Add-Content -Path CHANGELOG.md -Value '* Added skeleton.'
     $r = Invoke-Hook -Script 'stop-gate.ps1' -InputData @{ hook_event_name = 'Stop'; stop_hook_active = $false; cwd = $repo }
     Write-Result -Ok ($r.Output -notmatch '"decision":"block"') -Name 'stop passes after verify with progress and changelog' -Detail $r.Output
+    & git add -A
+    & git commit --quiet -m 'feat: skeleton'
+    $r = Invoke-Hook -Script 'stop-gate.ps1' -InputData @{ hook_event_name = 'Stop'; stop_hook_active = $false; cwd = $repo }
+    Write-Result -Ok ($r.Output -notmatch '"decision":"block"') -Name 'stop passes after committing verified code' -Detail $r.Output
     Add-Content -Path src/Mira/Private/New.ps1 -Value '# changed'
     $r = Invoke-Hook -Script 'stop-gate.ps1' -InputData @{ hook_event_name = 'Stop'; stop_hook_active = $false; cwd = $repo }
     Write-Result -Ok ($r.Output -match 'verify') -Name 'stop blocks again after a new code change' -Detail $r.Output

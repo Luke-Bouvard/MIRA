@@ -82,17 +82,31 @@ try {
         $out.Add("* Last green verify: $($stamp.Time), $state.")
     }
 
-    if ($source -in @('startup', 'clear', '') -and (Get-Command -Name gh -ErrorAction SilentlyContinue) -and $env:GH_TOKEN) {
-        $job = Start-ThreadJob -ScriptBlock {
-            Set-Location -LiteralPath $using:projectDir
-            & gh pr list --author '@me' --state open --json number, title, headRefName --jq '.[] | "#\(.number) \(.headRefName): \(.title)"' 2>$null
+    if ($source -in @('startup', 'clear', '')) {
+        if (-not (Get-Command -Name gh -ErrorAction SilentlyContinue) -or -not $env:GH_TOKEN) {
+            $out.Add('* Open PRs: not checked here (gh or GH_TOKEN is missing). /next-task checks before a new task starts.')
+        } else {
+            $job = Start-ThreadJob -ScriptBlock {
+                Set-Location -LiteralPath $using:projectDir
+                $lines = @(& gh pr list --author '@me' --state open --json number, title, headRefName --jq '.[] | "#\(.number) \(.headRefName): \(.title)"' 2>$null)
+                [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Lines = $lines }
+            }
+            if (-not (Wait-Job -Job $job -Timeout 8)) {
+                $out.Add('* Open PRs: not checked (gh did not answer within 8 seconds). /next-task checks before a new task starts.')
+            } else {
+                $result = Receive-Job -Job $job
+                $prs = @($result.Lines | Where-Object { $_ })
+                if (-not $result.Ok) {
+                    $out.Add('* Open PRs: not checked (gh pr list failed). /next-task checks before a new task starts.')
+                } elseif ($prs.Count -eq 0) {
+                    $out.Add('* Open PRs: none.')
+                } else {
+                    foreach ($pr in $prs) { $out.Add("* Open PR: $pr") }
+                    $out.Add('* An open PR means the previous task waits for the human. Do not start a new task unless the human says so.')
+                }
+            }
+            Remove-Job -Job $job -Force
         }
-        if (Wait-Job -Job $job -Timeout 8) {
-            $prs = @(Receive-Job -Job $job | Where-Object { $_ })
-            foreach ($pr in $prs) { $out.Add("* Open PR: $pr") }
-            if ($prs.Count -gt 0) { $out.Add('* An open PR means the previous task waits for the human. Do not start a new task unless the human says so.') }
-        }
-        Remove-Job -Job $job -Force
     }
 
     $out.Add('')

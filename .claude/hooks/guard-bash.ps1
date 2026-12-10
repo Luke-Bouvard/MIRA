@@ -223,7 +223,13 @@ try {
         $withoutRedirects = [regex]::Replace($writeView, '>{1,2}\s*[^\s;&|<>]+', ' ')
         $verbWrite = (-not $isPureRead) -and ($withoutRedirects -match $protected) -and ($withoutRedirects -match $writeVerb)
         if ($redirectWrite -or $verbWrite) {
-            $reasons.Add('Shell writes to harness, git configuration, plan or dependency files are not allowed. Use the Edit or Write tool so the human gets the approval prompt, or propose the change in the PR.')
+            # Harness files have no agent route at all; the approval-gated files do.
+            $ownedNames = '(\.claude|\.devcontainer|\.vscode|\.git/hooks|\.git/config|docs/harness\.md|CLAUDE\.md)'
+            if ($writeView -match ('(?i)(^|[\s''"=/:(,>])' + $ownedNames + '(?=$|[/\s''"),;])')) {
+                $reasons.Add("Shell writes to harness files, .git/hooks, .git/config and .vscode/ are not allowed, and the Edit and Write tools are denied for them too. Propose the change in the PR under 'Harness suggestions'.")
+            } else {
+                $reasons.Add('Shell writes to the plan, dependency, analyzer, CI workflow and expected test count files are not allowed. Make the change with the Edit or Write tool, which asks the human for approval on the plan, dependency, analyzer and workflow files, or propose it in the PR.')
+            }
         }
 
         # 9. Destructive deletes.

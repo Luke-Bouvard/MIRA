@@ -122,12 +122,6 @@ The first version of the page clustered with a refresh per cluster. At 5 600 nod
 
 Opening a subnet of 50 endpoints in "Hierarchical, no physics, on demand" took 2 867, 2 887 and 2 928 ms inside the double-click handler. The human saw about 5 s before the endpoints were drawn.
 
-### Screenshots
-
-* `04-report.png`: hierarchical, no physics, all 500 nodes. The 465 endpoints share one level, so the view that fits the whole network is a thin line. Nothing is readable.
-* `04-report-ondemand.png`: hierarchical, no physics, endpoints on demand, every subnet collapsed. Core, distribution, access and subnet levels are clear. The subnet ellipses overlap, because the default `nodeSpacing` of 100 pixels is narrower than a two-line ellipse.
-* `04-report-clustered.png`: hierarchical with physics and vis-network clustering, from the first version of the page. That version refreshed the layout after every cluster (5 629 ms of clustering in its panel), so it matches "Hierarchical, clustered, refresh per cluster". It looks like the collapsed view. Physics spreads the subnet boxes.
-
 ### Observations
 
 * Drawing is cheap. Up to 600 visible nodes it takes 2.6 ms per frame or less. With 5 600 visible nodes it takes about 13 ms. The time goes into the layout.

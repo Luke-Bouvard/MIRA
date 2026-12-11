@@ -639,7 +639,7 @@ ICMP worker for the `Ping` method, per item:
 
 ### 5.9 Report (MVP M5)
 
-**Model.** `ConvertTo-MiraReportModel` (pure function) produces a camelCase model for JavaScript: `meta`, `strings` (UI texts from `Data/report/strings/<culture>.json`), `nodes` (id, label, level, group, tooltip fields), `edges`, `devices` (table rows), `changes`, `errors`. Report code never reads snapshots directly.
+**Model.** `ConvertTo-MiraReportModel` (pure function) produces a camelCase model for JavaScript: `meta`, `strings` (UI texts from `Data/report/strings/<culture>.json`), `nodes` (id, label, level, group, tooltip fields, and for an endpoint the ids of the subnet nodes it belongs to), `edges`, `devices` (table rows), `changes`, `errors`. Report code never reads snapshots directly.
 
 **Template.** `Data/report/template.html` with four literal placeholders, replaced with `.Replace()`:
 
@@ -668,7 +668,7 @@ ICMP worker for the `Ping` method, per item:
 
 * `TopologyMode = 'Hierarchical'`: hierarchical layout `direction: 'UD'` with `level` per node and physics off. With physics, vis-network needed about 10 s to settle 500 nodes. The levels alone give the layout.
 * `TopologyMode = 'Free'`: vis-network's physics layout.
-* Endpoints attached to a subnet node (§5.5) start collapsed in both modes, whatever the network size. They and their edges stay out of the vis-network `DataSet`, and the subnet node shows their count. Every other node is shown from the start. The model marks subnet nodes, and `report.js` finds a subnet's endpoints through its edges. A layout of every endpoint is unreadable at 500 nodes (one flat row) and took 38 s for a generated topology the size of the `large` lab (500 switches and 5 000 endpoints in 100 subnets).
+* Endpoints attached to a subnet node (§5.5) start collapsed in both modes, whatever the network size. They and their edges stay out of the vis-network `DataSet`, and the subnet node shows their count. Every other node is shown from the start, including the router that owns a subnet. `report.js` knows the endpoints from the model, where each endpoint node lists the ids of its subnet nodes, not from the edges: a subnet node is also linked to its owning router, and the free layout has no levels. A layout of every endpoint is unreadable at 500 nodes (one flat row) and took 38 s for a generated topology the size of the `large` lab (500 switches and 5 000 endpoints in 100 subnets).
 * A subnet list next to the topology has an open and close button per subnet, reachable with the keyboard. A double-click on a subnet node does the same. Opening adds the subnet's endpoints and their edges to the `DataSet`, closing removes them. An endpoint linked to several subnet nodes is added once and stays while any of its subnets is open.
 * vis-network's own clustering is not used: its hierarchical layout still counts the nodes hidden in clusters, and a single layout refresh for several clusters needs an argument that vis-network does not document.
 
@@ -876,7 +876,7 @@ Describe 'Merge-MiraDevice' {
   * with every subnet collapsed, no endpoint of a subnet is rendered; after every subnet is opened through the subnet list, the number of rendered topology nodes and edges equals `expected.json`;
   * search for a known device name filters the table to that device;
   * the level and "changed only" filters work after the `small-v2` scan;
-  * the malicious-name device is shown as literal text in the device table and, after its subnet is opened, in its node tooltip, and no script from it runs (a `window` flag set by the payload stays undefined);
+  * the malicious-name device is shown as literal text in the device table and in its node tooltip (after its subnet is opened, if it is an endpoint), and no script from it runs (a `window` flag set by the payload stays undefined);
   * the hierarchical layout is used for the `small` lab and the free layout for `small-nolldp`.
 * A failing browser test fails the integration job. Screenshots of failures are uploaded as CI artifacts.
 

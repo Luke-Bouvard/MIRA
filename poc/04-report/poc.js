@@ -28,14 +28,17 @@
     showChecks();
   });
 
+  // cluster: 'deferred' refreshes vis-network once after the last cluster, 'each' after every
+  // cluster (the vis-network default). onDemand leaves endpoints out until their subnet opens.
   var MODES = {
-    'hier': { label: 'Hierarchical, physics', hierarchical: true, physics: true, cluster: false },
-    'hier-static': { label: 'Hierarchical, no physics', hierarchical: true, physics: false, cluster: false },
-    'hier-cluster': { label: 'Hierarchical, physics, clustered per subnet', hierarchical: true, physics: true, cluster: true },
-    'free': { label: 'Free layout (physics)', hierarchical: false, physics: true, cluster: false },
-    'free-cluster': { label: 'Free layout, clustered per subnet', hierarchical: false, physics: true, cluster: true }
+    'hier': { label: 'Hierarchical, physics', hierarchical: true, physics: true, cluster: false, onDemand: false },
+    'hier-static': { label: 'Hierarchical, no physics', hierarchical: true, physics: false, cluster: false, onDemand: false },
+    'hier-cluster': { label: 'Hierarchical, physics, clustered per subnet', hierarchical: true, physics: true, cluster: 'deferred', onDemand: false },
+    'hier-cluster-each': { label: 'Hierarchical, physics, clustered, refresh per cluster', hierarchical: true, physics: true, cluster: 'each', onDemand: false },
+    'hier-ondemand': { label: 'Hierarchical, physics, endpoints on demand', hierarchical: true, physics: true, cluster: false, onDemand: true },
+    'free': { label: 'Free layout (physics)', hierarchical: false, physics: true, cluster: false, onDemand: false },
+    'free-cluster': { label: 'Free layout, clustered per subnet', hierarchical: false, physics: true, cluster: 'deferred', onDemand: false }
   };
-  var RUNS_PER_MODE = 3;
   var RUN_TIMEOUT_MS = 180000;
   var PAN_MS = 2000;
 
@@ -51,6 +54,10 @@
   var network = null;
   var busy = false;
   var runs = [];
+  var expansions = [];
+  var queue = [];
+  var endpointIds = new Set();
+  var membersBySubnet = {};
   var container = document.getElementById('network');
   var panel = document.getElementById('panel');
   var ui = {};
@@ -87,14 +94,52 @@
     return box;
   }
 
-  function visNodes() {
-    return model.nodes.map(function (n) {
-      return { id: n.id, label: n.label, level: n.level, group: n.group, title: tooltip(n) };
+  function visNode(n, onDemand) {
+    var label = (onDemand && n.group === 'subnet') ? n.label + '\n' + n.memberCount + ' hosts' : n.label;
+    return { id: n.id, label: label, level: n.level, group: n.group, title: tooltip(n) };
+  }
+
+  function visNodes(mode) {
+    return model.nodes
+      .filter(function (n) { return !(mode.onDemand && endpointIds.has(n.id)); })
+      .map(function (n) { return visNode(n, mode.onDemand); });
+  }
+
+  function visEdges(mode) {
+    return model.edges
+      .filter(function (e) { return !(mode.onDemand && endpointIds.has(e.to)); })
+      .map(function (e) { return { from: e.from, to: e.to }; });
+  }
+
+  function indexModel() {
+    model.nodes.forEach(function (n) { if (n.group === 'endpoint') { endpointIds.add(n.id); } });
+    var byId = {};
+    model.nodes.forEach(function (n) { byId[n.id] = n; });
+    model.edges.forEach(function (e) {
+      if (!endpointIds.has(e.to)) { return; }
+      if (!membersBySubnet[e.from]) { membersBySubnet[e.from] = []; }
+      membersBySubnet[e.from].push(byId[e.to]);
     });
   }
 
-  function visEdges() {
-    return model.edges.map(function (e) { return { from: e.from, to: e.to }; });
+  // Endpoints on demand: double-click a subnet node to add or remove its endpoints.
+  function toggleSubnet(subnetId, nodes, edges) {
+    var members = membersBySubnet[subnetId] || [];
+    if (members.length === 0) { return; }
+    var open = nodes.get(members[0].id) !== null;
+    var edgeId = function (m) { return 'ondemand:' + subnetId + '>' + m.id; };
+    var t = performance.now();
+    if (open) {
+      edges.remove(members.map(edgeId));
+      nodes.remove(members.map(function (m) { return m.id; }));
+    } else {
+      edges.add(members.map(function (m) { return { id: edgeId(m), from: subnetId, to: m.id }; }));
+      nodes.add(members.map(function (m) { return visNode(m, true); }));
+    }
+    var ms = performance.now() - t;
+    expansions.push({ subnet: subnetId, hosts: members.length, action: open ? 'close' : 'open', ms: Math.round(ms * 10) / 10 });
+    ui.status.textContent = (open ? 'Closed ' : 'Opened ') + subnetId + ': ' + members.length + ' hosts in ' + Math.round(ms) + ' ms.';
+    showOutput();
   }
 
   function options(mode) {
@@ -110,9 +155,13 @@
   }
 
   // One cluster per subnet node: the subnet node and its endpoints (plan 5.9).
-  function clusterSubnets(net) {
-    model.nodes.forEach(function (n) {
-      if (n.group !== 'subnet') { return; }
+  // clusterByConnection has a third argument, refreshData, that the vis-network documentation
+  // does not list. It defaults to true, and every refresh lays out a hierarchical network again.
+  // 'deferred' passes false for every cluster but the last.
+  function clusterSubnets(net, how) {
+    var subnets = model.nodes.filter(function (n) { return n.group === 'subnet'; });
+    subnets.forEach(function (n, i) {
+      var refresh = how === 'each' || i === subnets.length - 1;
       var box = document.createElement('div');
       box.appendChild(el('div', 'Subnet: ' + n.label));
       box.appendChild(el('div', 'Hosts: ' + n.memberCount));
@@ -127,7 +176,7 @@
           level: n.level,
           title: box
         }
-      });
+      }, refresh);
     });
   }
 
@@ -172,8 +221,8 @@
         iterations: null, visibleNodes: null, panFps: null, drawMs: null, heapMB: null, timedOut: false
       };
       var tPrep = performance.now();
-      var nodes = new vis.DataSet(visNodes());
-      var edges = new vis.DataSet(visEdges());
+      var nodes = new vis.DataSet(visNodes(mode));
+      var edges = new vis.DataSet(visEdges(mode));
       result.prepMs = performance.now() - tPrep;
 
       var finished = false;
@@ -186,12 +235,14 @@
       result.ctorMs = performance.now() - t0;
       if (mode.cluster) {
         var tc = performance.now();
-        clusterSubnets(network);
+        clusterSubnets(network, mode.cluster);
         result.clusterMs = performance.now() - tc;
       }
       var net = network;
       net.on('doubleClick', function (p) {
-        if (p.nodes.length === 1 && net.isCluster(p.nodes[0])) { net.openCluster(p.nodes[0]); }
+        if (p.nodes.length !== 1) { return; }
+        if (net.isCluster(p.nodes[0])) { net.openCluster(p.nodes[0]); return; }
+        if (mode.onDemand) { toggleSubnet(p.nodes[0], nodes, edges); }
       });
 
       function finish() {
@@ -252,23 +303,70 @@
     ui.status.textContent = text;
   }
 
-  function runAll() {
+  // Results survive a frozen tab: they are stored after every run. A run that was still going
+  // when the page closed comes back as abandoned, with the time it had been running.
+  function storeKey() {
+    return 'mira-poc04-' + model.meta.name;
+  }
+
+  function saveState(running) {
+    try {
+      localStorage.setItem(storeKey(), JSON.stringify({ runs: runs, expansions: expansions, queue: queue, running: running || null }));
+    } catch (e) {
+      ui.status.textContent = 'Results cannot be stored in this browser: ' + e.message;
+    }
+  }
+
+  function loadState() {
+    var raw = null;
+    try { raw = localStorage.getItem(storeKey()); } catch (e) { return; }
+    if (!raw) { return; }
+    var s = JSON.parse(raw);
+    runs = s.runs || [];
+    expansions = s.expansions || [];
+    queue = s.queue || [];
+    if (s.running) {
+      runs.push({ mode: s.running.mode, abandoned: true, abandonedAfterMs: Date.now() - s.running.startedAt });
+      queue = queue.filter(function (k) { return k !== s.running.mode; });
+      saveState(null);
+    }
+  }
+
+  function clearResults() {
     if (busy) { return; }
     runs = [];
+    expansions = [];
+    queue = [];
+    saveState(null);
     showResults();
-    var keys = model.meta.runModes;
-    var i = 0;
-    var total = keys.length * RUNS_PER_MODE;
+    ui.status.textContent = 'Results cleared.';
+  }
+
+  function runAll() {
+    if (busy) { return; }
+    if (queue.length === 0) {
+      runs = [];
+      expansions = [];
+      model.meta.runModes.forEach(function (k) {
+        for (var r = 0; r < model.meta.runsPerMode; r++) { queue.push(k); }
+      });
+    }
+    var total = queue.length;
+    var done = 0;
+    showResults();
     function next() {
-      if (i >= total) {
-        setBusy(false, 'Done: ' + total + ' runs. Copy the results below.');
+      if (queue.length === 0) {
+        saveState(null);
+        setBusy(false, 'Done. Copy the results below.');
         return;
       }
-      var key = keys[Math.floor(i / RUNS_PER_MODE)];
-      setBusy(true, 'Run ' + (i + 1) + ' of ' + total + ': ' + MODES[key].label);
-      i++;
+      var key = queue.shift();
+      done++;
+      setBusy(true, 'Run ' + done + ' of ' + total + ': ' + MODES[key].label);
+      saveState({ mode: key, startedAt: Date.now() });
       pause(300).then(function () { return safeRun(key); }).then(function (r) {
         runs.push(r);
+        saveState(null);
         showResults();
         next();
       });
@@ -279,10 +377,13 @@
   function runSingle(key) {
     if (busy) { return; }
     setBusy(true, 'Running ' + MODES[key].label);
-    pause(50).then(function () { return safeRun(key); }).then(function (r) {
+    saveState({ mode: key, startedAt: Date.now() });
+    pause(300).then(function () { return safeRun(key); }).then(function (r) {
       runs.push(r);
+      saveState(null);
       showResults();
-      setBusy(false, 'Shown: ' + MODES[key].label + '. Double-click a cluster to open it.');
+      var hint = MODES[key].onDemand ? ' Double-click a subnet to add or remove its hosts.' : (MODES[key].cluster ? ' Double-click a cluster to open it.' : '');
+      setBusy(false, 'Shown: ' + MODES[key].label + '.' + hint);
     });
   }
 
@@ -361,9 +462,11 @@
       var pick = function (name) { return median(rs.map(function (r) { return r[name]; })); };
       var timedOut = rs.some(function (r) { return r.timedOut; });
       var failed = rs.some(function (r) { return r.error; });
+      var abandoned = rs.filter(function (r) { return r.abandoned; });
+      var abandonedText = abandoned.length ? ' (abandoned after ' + fmt(abandoned[0].abandonedAfterMs / 1000) + ' s)' : '';
       var tr = el('tr');
       [
-        MODES[key].label + (timedOut ? ' (timed out)' : '') + (failed ? ' (error)' : ''), rs.length, fmt(pick('visibleNodes')), fmt(pick('ctorMs')),
+        MODES[key].label + (timedOut ? ' (timed out)' : '') + (failed ? ' (error)' : '') + abandonedText, rs.length, fmt(pick('visibleNodes')), fmt(pick('ctorMs')),
         fmt(pick('clusterMs')), fmt(pick('firstDrawMs')), fmt(pick('stableMs')), fmt(pick('iterations')),
         fmt(pick('drawMs'), 1), fmt(pick('panFps')), fmt(pick('heapMB'))
       ].forEach(function (v) { tr.appendChild(el('td', v)); });
@@ -387,7 +490,8 @@
         var out = {};
         Object.keys(r).forEach(function (k) { out[k] = typeof r[k] === 'number' ? Math.round(r[k] * 10) / 10 : r[k]; });
         return out;
-      })
+      }),
+      expansions: expansions
     });
   }
 
@@ -411,12 +515,13 @@
       controls.appendChild(b);
       ui.buttons.push(b);
     }
-    button('Run all (' + RUNS_PER_MODE + ' runs per mode)', runAll);
-    Object.keys(MODES).forEach(function (key) {
+    button('Run all (' + m.runsPerMode + (m.runsPerMode === 1 ? ' run' : ' runs') + ' per mode)', runAll);
+    m.runModes.forEach(function (key) {
       button(MODES[key].label, function () { runSingle(key); });
     });
     button('Fit', function () { if (network) { network.fit(); } });
     button('Copy results', copyOutput);
+    button('Clear results', clearResults);
     panel.appendChild(controls);
     ui.status = el('p', 'Run all measures: ' + m.runModes.map(function (k) { return MODES[k].label; }).join('; ') + '.');
     ui.status.id = 'status';
@@ -437,9 +542,17 @@
     document.getElementById('blocked').hidden = true;
     model = JSON.parse(document.getElementById('mira-data').textContent);
     buildPanel();
+    loadState();
+    indexModel();
     showChecks();
     showResults();
-    runSingle(model.meta.initialMode);
+    if (queue.length > 0) {
+      ui.status.textContent = 'Run all was interrupted: ' + queue.length + ' runs left. Click Run all to continue.';
+    } else if (model.meta.initialMode) {
+      runSingle(model.meta.initialMode);
+    } else {
+      ui.status.textContent = 'Nothing rendered yet. Choose a mode, or Run all.';
+    }
   }
 
   if (document.readyState === 'loading') {

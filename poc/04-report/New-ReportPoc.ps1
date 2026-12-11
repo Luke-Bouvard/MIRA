@@ -19,8 +19,10 @@
 
     Pages written to -OutputPath:
 
-    * report-500.html: 25 switches, 465 endpoints, 10 subnets (the PoC 4 scale).
+    * report-500.html: 25 switches, 465 endpoints, 10 subnets (the PoC 4 scale). Seven modes,
+      three runs each.
     * report-5600.html: 500 switches, 5 000 endpoints, 100 subnets (the large lab, plan 7.2).
+      Five modes, one run each, cheapest first, and nothing rendered when the page opens.
     * control-crlf-raw-hash.html: the 500 page with the PoC script in CRLF and its hash taken
       over the CRLF text. The browser should block the PoC script.
     * control-crlf-lf-hash.html: the same CRLF script with the hash taken over the LF text. The
@@ -97,7 +99,8 @@ function Get-PocTopology {
         [Parameter(Mandatory)] [ValidateRange(1, 250)] [int] $Subnets,
         [Parameter(Mandatory)] [string] $VisVersion,
         [Parameter(Mandatory)] [string[]] $RunModes,
-        [Parameter(Mandatory)] [string] $InitialMode
+        [Parameter(Mandatory)] [ValidateRange(1, 10)] [int] $RunsPerMode,
+        [string] $InitialMode
     )
 
     $nodes = [System.Collections.Generic.List[object]]::new()
@@ -150,6 +153,7 @@ function Get-PocTopology {
             edgeCount     = $edges.Count
             subnetCount   = $Subnets
             runModes      = $RunModes
+            runsPerMode   = $RunsPerMode
             initialMode   = $InitialMode
             payload       = $payload
             payloadNodeId = 'host-00001'
@@ -250,10 +254,11 @@ $outputFolder = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $null = New-Item -ItemType Directory -Path $outputFolder -Force
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
-$allModes = @('hier', 'hier-static', 'hier-cluster', 'free', 'free-cluster')
-$largeModes = @('hier-static', 'hier-cluster', 'free', 'free-cluster')
-$small = Get-PocTopology -Name 'report-500' -Switches 25 -Hosts 465 -Subnets 10 -VisVersion $visVersion -RunModes $allModes -InitialMode 'hier'
-$large = Get-PocTopology -Name 'report-5600' -Switches 500 -Hosts 5000 -Subnets 100 -VisVersion $visVersion -RunModes $largeModes -InitialMode 'hier-cluster'
+$allModes = @('hier', 'hier-static', 'hier-cluster', 'hier-cluster-each', 'hier-ondemand', 'free', 'free-cluster')
+# Cheapest first, one run each: a mode that lays out all 5 600 nodes may freeze the page.
+$largeModes = @('hier-ondemand', 'free-cluster', 'hier-cluster', 'free', 'hier-static')
+$small = Get-PocTopology -Name 'report-500' -Switches 25 -Hosts 465 -Subnets 10 -VisVersion $visVersion -RunModes $allModes -RunsPerMode 3 -InitialMode 'hier'
+$large = Get-PocTopology -Name 'report-5600' -Switches 500 -Hosts 5000 -Subnets 100 -VisVersion $visVersion -RunModes $largeModes -RunsPerMode 1
 
 $pages = @(
     @{ File = 'report-500.html'; Model = $small; Variant = 'Lf'; Heading = 'MIRA PoC 4: 500 nodes' }

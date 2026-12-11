@@ -36,6 +36,7 @@
     'hier-cluster': { label: 'Hierarchical, physics, clustered per subnet', hierarchical: true, physics: true, cluster: 'deferred', onDemand: false },
     'hier-cluster-each': { label: 'Hierarchical, physics, clustered, refresh per cluster', hierarchical: true, physics: true, cluster: 'each', onDemand: false },
     'hier-ondemand': { label: 'Hierarchical, physics, endpoints on demand', hierarchical: true, physics: true, cluster: false, onDemand: true },
+    'hier-static-ondemand': { label: 'Hierarchical, no physics, endpoints on demand', hierarchical: true, physics: false, cluster: false, onDemand: true },
     'free': { label: 'Free layout (physics)', hierarchical: false, physics: true, cluster: false, onDemand: false },
     'free-cluster': { label: 'Free layout, clustered per subnet', hierarchical: false, physics: true, cluster: 'deferred', onDemand: false }
   };

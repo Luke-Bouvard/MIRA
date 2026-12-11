@@ -20,9 +20,9 @@
     Pages written to -OutputPath:
 
     * report-500.html: 25 switches, 465 endpoints, 10 subnets (the PoC 4 scale). Eight modes,
-      three runs each.
+      three runs each, nothing rendered when the page opens.
     * report-5600.html: 500 switches, 5 000 endpoints, 100 subnets (the large lab, plan 7.2).
-      Six modes, one run each, cheapest first, and nothing rendered when the page opens.
+      Six modes, one run each, cheapest first, nothing rendered when the page opens.
     * control-crlf-raw-hash.html: the 500 page with the PoC script in CRLF and its hash taken
       over the CRLF text. The browser should block the PoC script.
     * control-crlf-lf-hash.html: the same CRLF script with the hash taken over the LF text. The
@@ -257,7 +257,7 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $allModes = @('hier', 'hier-static', 'hier-cluster', 'hier-cluster-each', 'hier-ondemand', 'hier-static-ondemand', 'free', 'free-cluster')
 # Cheapest first, one run each: a mode that lays out all 5 600 nodes may freeze the page.
 $largeModes = @('hier-static-ondemand', 'hier-ondemand', 'free-cluster', 'hier-cluster', 'free', 'hier-static')
-$small = Get-PocTopology -Name 'report-500' -Switches 25 -Hosts 465 -Subnets 10 -VisVersion $visVersion -RunModes $allModes -RunsPerMode 3 -InitialMode 'hier'
+$small = Get-PocTopology -Name 'report-500' -Switches 25 -Hosts 465 -Subnets 10 -VisVersion $visVersion -RunModes $allModes -RunsPerMode 3
 $large = Get-PocTopology -Name 'report-5600' -Switches 500 -Hosts 5000 -Subnets 100 -VisVersion $visVersion -RunModes $largeModes -RunsPerMode 1
 
 $pages = @(

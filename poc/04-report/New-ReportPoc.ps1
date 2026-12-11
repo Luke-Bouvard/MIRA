@@ -14,8 +14,8 @@
     and the PoC script inline, and a CSP meta element with the SHA-256 hash of each script.
     Placeholders that insert trusted text are replaced first and the model JSON last, so text in
     the data can never be taken for a placeholder. Script text is normalized to LF before it
-    is hashed and embedded, because the HTML parser turns CRLF into LF before the browser
-    hashes the script.
+    is hashed and embedded, because the HTML parser turns CRLF and a lone CR into LF before the
+    browser hashes the script.
 
     Pages written to -OutputPath:
 
@@ -29,7 +29,7 @@
       browser should run it.
 
     After writing, every page is checked: each inline script is hashed the way the browser does
-    (CRLF as LF) and compared with the CSP, and the raw device name must not appear in the page.
+    (CRLF and CR as LF) and compared with the CSP, and the raw device name must not appear in the page.
 
 .PARAMETER OutputPath
     Folder for the pages. Created when missing.
@@ -188,8 +188,8 @@ function ConvertTo-PocPage {
         $count = ([regex]::Matches($Template, [regex]::Escape($placeholder))).Count
         if ($count -ne 1) { throw "template.html must contain $placeholder exactly once, found $count." }
     }
-    $vis = $VisText.Replace("`r`n", "`n")
-    $app = $AppText.Replace("`r`n", "`n")
+    $vis = $VisText.Replace("`r`n", "`n").Replace("`r", "`n")
+    $app = $AppText.Replace("`r`n", "`n").Replace("`r", "`n")
     foreach ($script in @($vis, $app)) {
         foreach ($forbidden in @($placeholders + '</script' + '<!--')) {
             if ($script.IndexOf($forbidden, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
@@ -229,7 +229,7 @@ function Test-PocPage {
     $index = 0
     foreach ($match in [regex]::Matches($Html, '(?s)<script>(.*?)</script>')) {
         $index++
-        $text = $match.Groups[1].Value.Replace("`r`n", "`n")
+        $text = $match.Groups[1].Value.Replace("`r`n", "`n").Replace("`r", "`n")
         $label = 'script {0} ({1} chars)' -f $index, $text.Length
         if ($csp.Contains("'sha256-$(Get-PocCspHash -Text $text)'")) { $allowed.Add($label) } else { $blocked.Add($label) }
     }

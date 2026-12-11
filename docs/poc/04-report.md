@@ -85,7 +85,7 @@ A search of the bundle agrees with this:
 | `control-crlf-raw-hash.html` | `poc.js` blocked: the page showed "The PoC script did not run" |
 | `control-crlf-lf-hash.html` | `poc.js` ran |
 
-The HTML parser turns CRLF and a lone CR into LF before the browser hashes an inline script. A hash over a `report.js` checked out with CRLF on Windows would therefore not match, and the report's own script would be blocked. `New-ReportPoc.ps1` converts both scripts to LF before it hashes and embeds them. The browser runs used a version that converted only CRLF. Neither script contains a lone CR, so the result is the same.
+The HTML parser turns CRLF and a lone CR into LF before the browser hashes an inline script. A hash over a `report.js` checked out with CRLF on Windows would therefore not match, and the report's own script would be blocked. `New-ReportPoc.ps1` converts both scripts to LF before it hashes and embeds them. The browser runs used a version that converted only CRLF. Neither script contains a lone CR, so the result is the same. The control pages tested CRLF only. The lone CR follows from the HTML standard's newline handling and was not measured.
 
 ### 500 nodes
 
@@ -144,7 +144,7 @@ vis-network is confirmed. No fallback is needed. It runs under the exact §5.9 p
 
 Plan changes, applied in this PR (Decisions table, 2026-12-11):
 
-* §5.9 topology. The hierarchical layout runs without physics, and the free layout uses physics. Endpoints attached to a subnet node start collapsed, whatever the network size, and every other node is shown from the start. A subnet list with an open and close button per subnet works from the keyboard, and a double-click on a subnet node does the same. Opening adds the subnet's endpoints and their edges to the `DataSet`, closing removes them. vis-network clustering is not used.
+* §5.9 topology. The hierarchical layout runs without physics, and the free layout uses physics. Endpoints attached to a subnet node start collapsed, whatever the network size, and every other node is shown from the start. Each endpoint node in the model lists the ids of its subnet nodes, because the edges cannot tell an endpoint from the router that owns the subnet. A subnet list with an open and close button per subnet works from the keyboard, and a double-click on a subnet node does the same. Opening adds the subnet's endpoints and their edges to the `DataSet`, closing removes them. vis-network clustering is not used.
 * §5.9 hashes. Script text is converted to LF (CRLF and a lone CR) before it is hashed and embedded, and a unit test checks it with a CRLF and a lone-CR `report.js`. The text on PoC 4 now states the result.
 * §7.4. The node and edge count is checked with every subnet collapsed and after every subnet is opened through the subnet list. The malicious-name check also opens that device's subnet and shows its tooltip.
 * §12. The vis-network row records that the signal did not occur, and what stays slow.

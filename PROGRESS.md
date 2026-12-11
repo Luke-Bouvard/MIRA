@@ -32,7 +32,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.4 | PoC 1 SharpSnmpLib | M | Done | `task/p0-4-sharpsnmplib` | SharpSnmpLib 12.5.8 confirmed, no fallback. Walks run against the PoC 2 lab (see Decisions) |
 | P0.5 | PoC 2 snmpsim lab | M | Done | `task/p0-5-snmpsim-lab` | Creates `lab/requirements.txt`, hashed with pip and the PyPI JSON API (see Decisions). One snmpsim responder confirmed |
 | P0.6 | PoC 3 ICMP sweep | S | Done | `task/p0-6-icmp-sweep` | Default `Icmp.Method` `PingAsync` as a sliding window, `Icmp.ThrottleLimit` 128 (see Decisions). The human added the timeout route as root |
-| P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Done | `task/p0-7-report-vis-network` | vis-network 10.1.5 confirmed, no fallback. Hierarchical layout without physics, every subnet collapsed with hosts on demand (see Decisions). The human ran the pages in Firefox 161 and Chrome 161 on the host |
+| P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Done | `task/p0-7-report-vis-network` | vis-network 10.1.5 confirmed, no fallback. Hierarchical layout without physics, every subnet collapsed with endpoints on demand and a subnet list (see Decisions). The human ran the pages in Firefox 161 and Chrome 161 on the host |
 | P0.8 | PoC 5 JSON scale | S | Todo | | |
 | P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | Todo | | Coverage on both OS needs CI |
 
@@ -204,3 +204,5 @@ Answers from the human, newest last.
 | 2026-12-11 | P0.7 | Apply the PoC 4 plan changes (§5.9 topology and LF before hashing, §7.4, §12, P8.2) in this PR or a separate docs PR? | In this PR, as for P0.4 and P0.6 |
 | 2026-12-11 | P0.7 | The P0.7 row says "compare with Cytoscape.js if problems". The slow paths (hierarchical physics, vis-network clustering) were fixed with vis-network settings, so Cytoscape.js was not tested. Waive the comparison? | Yes, waived. vis-network stays |
 | 2026-12-11 | P0.7 | P8.2 requires keyboard-accessible controls, but §5.9 only opens a subnet by double-click on the canvas. Which control? | A subnet list next to the topology with an open and close button per subnet, reachable by keyboard. Double-click stays as a shortcut. The §7.4 browser test opens subnets through the list |
+| 2026-12-11 | P0.7 | Only endpoints attached to a subnet node start collapsed. Are all other nodes (switches, routers, LLDP-only devices without a subnet) shown from the start? | Yes. Only subnet endpoints collapse. Everything else is visible from the start, including the router that owns a subnet |
+| 2026-12-11 | P0.7 | Subnet links connect a subnet node to its endpoints and to its owning router, and Free mode has no levels. How does the report model mark a subnet's endpoints? | Each endpoint node lists the ids of the subnet nodes it belongs to. A node without that list is always visible. P8.1 fixes the field in its golden file |

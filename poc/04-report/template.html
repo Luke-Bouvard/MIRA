@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--MIRA:CSP-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIRA PoC 4: vis-network under a strict CSP</title>
+<style>
+html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, sans-serif; color: #1a1a1a; }
+body { display: flex; flex-direction: column; }
+header { padding: 6px 12px; border-bottom: 1px solid #ccc; }
+header h1 { margin: 0; font-size: 15px; }
+header p { margin: 2px 0 0; }
+main { flex: 1; display: flex; min-height: 0; }
+#network { flex: 1; min-width: 0; border-right: 1px solid #ccc; }
+aside { width: 520px; overflow: auto; padding: 8px 12px; }
+aside h2 { font-size: 13px; margin: 12px 0 4px; }
+#controls button { margin: 0 4px 4px 0; }
+#status { margin: 4px 0; font-weight: bold; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ddd; padding: 2px 4px; text-align: right; vertical-align: top; }
+th:first-child, td:first-child { text-align: left; }
+.pass { color: #2e7d32; }
+.fail { color: #c62828; font-weight: bold; }
+#blocked { color: #c62828; font-weight: bold; padding: 12px; }
+textarea { width: 100%; height: 140px; font: 11px monospace; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<header>
+<h1>{{POC_HEADING}}</h1>
+<p id="blocked">The PoC script did not run. The CSP blocked it or the page is broken: open the developer tools console.</p>
+</header>
+<main>
+<div id="network"></div>
+<aside id="panel"></aside>
+</main>
+<script type="application/json" id="mira-data">{{MIRA_DATA}}</script>
+<script>/*MIRA:VIS*/</script>
+<script>/*MIRA:APP*/</script>
+<script>window.pocCanaryRan = true;</script>
+</body>
+</html>

@@ -599,10 +599,10 @@ ICMP worker for the `Ping` method, per item:
 
 * Data root: `$env:MIRA_HOME` if set (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`.
 * Layout: `scans/<ScanId>.json`, `reports/<ScanId>.html` and `.csv`, `logs/<yyyyMMdd>/<ScanId>.jsonl`, `mira.lock`, optional `mira.config.psd1`.
-* On Linux and macOS the data root is created with mode `700` and files with `600` (`[System.IO.File]::SetUnixFileMode`). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
-* **Atomic writes**: create a temp file in the same directory, on Unix already with mode 600 (`FileStreamOptions.UnixCreateMode`, `FileMode.CreateNew`), write it, then `[System.IO.File]::Move($tmp, $path, $true)`. Setting the mode after the write is not enough: `File.WriteAllText` creates the file as 0666 minus the umask (0644 with umask 0022), and another user can open it during the write (PoC 5). A failed write or move deletes the temp file. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
+* On Linux and macOS every folder MIRA creates gets mode `700` and every file `600`: snapshots, reports, logs and `mira.lock`. The mode is set when the folder or file is created (`[System.IO.Directory]::CreateDirectory` with a `UnixFileMode`, `FileStreamOptions.UnixCreateMode`) and never changed afterwards. A mode set after creation leaves a window in which a new file is 0644 under umask 0022 (PoC 5). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
+* **Atomic writes**: create a temp file in the same directory, on Unix with mode 600 (`FileMode.CreateNew`), write it, then `[System.IO.File]::Move($tmp, $path, $true)`. `File.WriteAllText` would create the temp file as 0644 and leave it open to other users during the write. A failed write or move deletes the temp file. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
 * When `MIRA_HOME` points to a custom location, MIRA does not change permissions on existing folders; on Unix it warns if the folder is readable by other users.
-* **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`. A second scan fails fast with `SCAN_LOCKED`.
+* **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
 * **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
 
 **Storage contract** (`Storage/Json.ps1` registers with `Register-MiraStorage -Name 'Json'`): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
@@ -754,7 +754,7 @@ ICMP worker for the `Ping` method, per item:
 | Malicious device names (CSV formulas) | `Protect-MiraCsvValue` | Unit tests (P8) |
 | Scanning outside permission | Explicit subnets, size limit, allow-list check in every provider, `-WhatIf` | Contract tests, scope tests |
 | Overloading weak devices | Low SNMP throttle, per-device time budget, bulk size limit | Config tests, integration test with slow device |
-| Network layout exposed via files | Data root restricted to the user (700/600 on Unix) | Unit test on Linux |
+| Network layout exposed via files | Data root restricted to the user: on Unix folders 700 and files 600, set when they are created | Unit tests on Linux |
 | Tampered dependencies | Shipped components (§2.2): pinned version and SHA-256 check in `Fetch`; `Build` re-checks every fetched file against the hash-checked package in the cache and rejects files in their folders that `dependencies.psd1` does not name. Dev modules (Pester, PSScriptAnalyzer): pinned exact version from the PowerShell Gallery, no hash check, never shipped. Python lab packages: `pip --require-hashes`. Actions pinned by commit SHA | `Fetch`, `Build` and `pip` fail on a hash mismatch |
 | `SecureString` not encrypted on Linux/macOS | Documented in `about_Mira`; emphasis on least privilege (read-only SNMP accounts) | Docs |
 
@@ -1136,11 +1136,11 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with restricted permissions | S | Unit tests on both OS; Linux mode 700 asserted |
+| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with mode 700 set at creation (§5.7) | S | Unit tests on both OS; Linux mode 700 asserted on every folder it creates |
 | P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
 | P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2) | S | Test: every event code used in `src/` exists in both files; the source and the built module both import and run `Initialize-MiraModule` |
-| P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved |
-| P1.5 | `Write-MiraFileAtomic` (temp file created with mode 600, §5.7), `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact and no temp file; on Linux the temp file is created with mode 600 |
+| P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention; log files created with mode 600 (§5.7) | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved; on Linux a new log file is created with mode 600 |
+| P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore`; temp file and `mira.lock` created with mode 600 (§5.7) | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact and no temp file; on Linux the temp file and `mira.lock` are created with mode 600 |
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
 | P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; array properties stay arrays with one item or none (wrap computed values in `@()`, PoC 5); format views render without errors |
 | P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope`, CIDR validation | M | /32, /31, /30, /24, /16 handled; limit enforced; exclusions applied; invalid input message includes an example |

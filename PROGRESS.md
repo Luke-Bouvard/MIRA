@@ -34,7 +34,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.6 | PoC 3 ICMP sweep | S | Done | `task/p0-6-icmp-sweep` | Default `Icmp.Method` `PingAsync` as a sliding window, `Icmp.ThrottleLimit` 128 (see Decisions). The human added the timeout route as root |
 | P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Done | `task/p0-7-report-vis-network` | vis-network 10.1.5 confirmed, no fallback. Hierarchical layout without physics, every subnet collapsed with endpoints on demand and a subnet list (see Decisions). The human ran the pages in Firefox 161 and Chrome 161 on the host |
 | P0.8 | PoC 5 JSON scale | S | Done | `task/p0-8-json-scale` | JSON confirmed, no fallback. 5 000 devices: 16.3 MB and 0.8 s per save, 8.5 s to compare two scans. Schema without `anyOf` or `oneOf`, string dates on read, header-only List with scan id checks, every file created with mode 600 (see Decisions) |
-| P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | In progress | `task/p0-9-pester6` | Coverage on both OS needs CI |
+| P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | Done | `task/p0-9-pester6` | Pester 6.2.0 confirmed, no fallback. `UnitTest` writes Cobertura coverage of `src/Mira` and fails below 80 % on the core folders. Workers go to `Private/Workers`, outside the gate, because the tracer does not see runspaces. `Run.Parallel` stays off: files share `MIRA_HOME` (see Decisions). Windows coverage from the PR's CI run |
 
 ## Phase 1: Core infrastructure
 

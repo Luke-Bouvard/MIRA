@@ -538,7 +538,8 @@ function Write-PocFileAtomic {
         }
         [System.IO.File]::Move($temp, $Path, $true)
     } catch {
-        [System.IO.File]::Delete($temp)
+        # File.Exists does not throw for a missing folder, so the original error is kept.
+        if ([System.IO.File]::Exists($temp)) { [System.IO.File]::Delete($temp) }
         throw
     }
 }

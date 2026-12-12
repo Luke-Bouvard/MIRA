@@ -83,6 +83,7 @@ $outputRoot = [System.IO.Path]::GetFullPath($OutputPath)
 if ($DataPath) {
     # A new folder of this run's own, so the cleanup at the end never touches existing data.
     $dataRoot = Join-Path -Path ([System.IO.Path]::GetFullPath($DataPath)) -ChildPath ('mira-poc05-{0}' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if (Test-Path -LiteralPath $dataRoot) { throw "Folder $dataRoot exists already. Run again for a new name." }
     if ($IsWindows) {
         $null = [System.IO.Directory]::CreateDirectory($dataRoot)
     } else {

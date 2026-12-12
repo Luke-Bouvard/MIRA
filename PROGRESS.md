@@ -33,7 +33,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | P0.5 | PoC 2 snmpsim lab | M | Done | `task/p0-5-snmpsim-lab` | Creates `lab/requirements.txt`, hashed with pip and the PyPI JSON API (see Decisions). One snmpsim responder confirmed |
 | P0.6 | PoC 3 ICMP sweep | S | Done | `task/p0-6-icmp-sweep` | Default `Icmp.Method` `PingAsync` as a sliding window, `Icmp.ThrottleLimit` 128 (see Decisions). The human added the timeout route as root |
 | P0.7 | PoC 4 report (vis-network, 500 nodes, strict CSP) | M | Done | `task/p0-7-report-vis-network` | vis-network 10.1.5 confirmed, no fallback. Hierarchical layout without physics, every subnet collapsed with endpoints on demand and a subnet list (see Decisions). The human ran the pages in Firefox 161 and Chrome 161 on the host |
-| P0.8 | PoC 5 JSON scale | S | In progress | `task/p0-8-json-scale` | |
+| P0.8 | PoC 5 JSON scale | S | Done | `task/p0-8-json-scale` | JSON confirmed, no fallback. 5 000 devices: 16.3 MB and 0.8 s per save, 8.5 s to compare two scans. Schema with type arrays, string dates on read, header-only List (see Decisions) |
 | P0.9 | PoC 6 Pester 6 (coverage, mocks with parallel code) | S | Todo | | Coverage on both OS needs CI |
 
 ## Phase 1: Core infrastructure

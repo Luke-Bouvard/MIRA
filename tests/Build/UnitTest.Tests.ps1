@@ -230,6 +230,22 @@ Describe 'build.ps1 -Task UnitTest coverage gate' {
         $message | Should-BeLikeString '*out/test-results/coverage.xml is not a readable Cobertura report*'
     }
 
+    It 'never resolves an entity that the coverage file declares' {
+        $secretFile = Join-Path -Path $TestDrive -ChildPath 'entity-target.txt'
+        Set-Content -LiteralPath $secretFile -Value 'entity-content-marker' -Encoding utf8NoBOM
+        $fileUri = [System.Uri]::new($secretFile).AbsoluteUri
+        $state.Coverage = @(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<!DOCTYPE coverage [<!ENTITY x SYSTEM `"$fileUri`">]>"
+            '<coverage><packages><package name="p"><classes><class name="c" filename="&x;"><lines><line number="1" hits="1" /></lines></class></classes></package></packages></coverage>'
+        ) -join "`n"
+
+        $message = Get-MiraTestErrorMessage { & $buildScript -Task UnitTest -InformationAction Ignore }
+
+        $message | Should-BeLikeString '*out/test-results/coverage.xml is not a readable Cobertura report*'
+        $message | Should-NotBeLikeString '*entity-content-marker*'
+    }
+
     It 'reports a coverage problem together with a failed test' {
         $state.Result.Result = 'Failed'
         $state.Result.FailedCount = 1

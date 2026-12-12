@@ -16,9 +16,10 @@
     Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab, poc
                and tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
                to avoid a race in PSScriptAnalyzer.
-    UnitTest   Runs Pester on tests/Unit, tests/Contract and tests/Build and writes NUnit XML to
-               out/test-results. Fails on a failed test, a failed container, or fewer tests than
-               tests/expected-test-count.txt.
+    UnitTest   Runs Pester on tests/Unit, tests/Contract and tests/Build and writes NUnit XML and
+               Cobertura line coverage of src/<module> to out/test-results. Fails on a failed test,
+               a failed container, fewer tests than tests/expected-test-count.txt, or line coverage
+               below 80 % on the core folders of plan section 7.5. Prints the whole-module coverage.
 
     Fetch and Bootstrap are the only tasks that use the network.
 .PARAMETER Task
@@ -36,7 +37,8 @@
 .EXAMPLE
     ./build/build.ps1 -Task Build, Analyze, UnitTest
 
-    Builds out/Mira, runs the analyzer and the unit, contract and build tests.
+    Builds out/Mira, runs the analyzer and the unit, contract and build tests. The coverage report
+    is out/test-results/coverage.xml.
 #>
 [CmdletBinding()]
 param(
@@ -63,6 +65,11 @@ $script:RepositoryRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $PSScrip
 $script:DependencyPath = [System.IO.Path]::GetFullPath($DependencyFile)
 $script:CacheFolder = [System.IO.Path]::GetFullPath($CachePath)
 $script:ComponentKeys = @('Package', 'Version', 'Url', 'Sha256', 'Extract', 'License', 'TargetPath')
+# Plan section 7.5: the line coverage target and the core folders it applies to, under src/<module>.
+# Worker script blocks live in Private/Workers, outside the gate: they run in other runspaces,
+# which the coverage tracer does not see (PoC 6).
+$script:CoverageTarget = 80
+$script:CoverageFolders = @('Private/Scope', 'Private/Identity', 'Private/Diff', 'Private/Topology', 'Private/Snmp', 'Providers')
 
 function Get-MiraBuildDependency {
     # Reads the dependency file once.
@@ -502,6 +509,100 @@ function Invoke-MiraBuildAnalyze {
     Write-Information -MessageData "Analyze: no Error or Warning ($($results.Count) Information findings)."
 }
 
+function Format-MiraBuildPercent {
+    # Covered lines as a percentage with one decimal, rounded down, so a value below the target
+    # never shows as the target.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([int] $Covered, [int] $Valid)
+
+    ([math]::Floor($Covered * 1000.0 / $Valid) / 10).ToString('0.0', [cultureinfo]::InvariantCulture)
+}
+
+function Measure-MiraBuildCoverage {
+    # Plan section 7.5: reads the Cobertura report and checks the line coverage of the core folders
+    # against the target. Returns the problems for UnitTest and one line of information.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $CoverageFile,
+        [Parameter(Mandatory)] [string] $ModuleName
+    )
+
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $reportName = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $CoverageFile
+    if (-not (Test-Path -LiteralPath $CoverageFile -PathType Leaf)) {
+        $problems.Add("$reportName was not written")
+        return [pscustomobject]@{ Problems = $problems.ToArray(); Message = $null }
+    }
+
+    # Pester writes only a byte order mark when no script was analyzed (PoC 6). ReadAllText drops it.
+    $classes = @()
+    if ([System.IO.File]::ReadAllText($CoverageFile).Trim().Length -gt 0) {
+        # The report names a DTD file. Never resolve or load it.
+        $settings = [System.Xml.XmlReaderSettings]::new()
+        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+        $settings.XmlResolver = $null
+        $reader = [System.Xml.XmlReader]::Create($CoverageFile, $settings)
+        try {
+            $document = [System.Xml.XmlDocument]::new()
+            $document.Load($reader)
+            $classes = @($document.SelectNodes('/coverage/packages/package/classes/class'))
+        } catch [System.Xml.XmlException] {
+            $problems.Add("$reportName is not a readable Cobertura report ($($_.Exception.Message))")
+            return [pscustomobject]@{ Problems = $problems.ToArray(); Message = $null }
+        } finally {
+            $reader.Dispose()
+        }
+    }
+
+    $corePrefixes = @($script:CoverageFolders | ForEach-Object { "src/$ModuleName/$_/" })
+    $core = @{ Covered = 0; Valid = 0 }
+    $module = @{ Covered = 0; Valid = 0 }
+    foreach ($class in $classes) {
+        $fileName = $class.GetAttribute('filename')
+        $lines = @($class.SelectNodes('lines/line'))
+        $covered = @($lines | Where-Object { [int]$_.GetAttribute('hits') -gt 0 }).Count
+        $module.Covered += $covered
+        $module.Valid += $lines.Count
+        if (@($corePrefixes | Where-Object { $fileName.StartsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0) {
+            $core.Covered += $covered
+            $core.Valid += $lines.Count
+        }
+    }
+
+    $moduleSource = [System.IO.Path]::Combine($script:RepositoryRoot, 'src', $ModuleName)
+    $coreScripts = @(foreach ($folder in $script:CoverageFolders) {
+            $path = [System.IO.Path]::Combine($moduleSource, $folder)
+            if (Test-Path -LiteralPath $path -PathType Container) {
+                Get-ChildItem -LiteralPath $path -Filter '*.ps1' -File -Recurse
+            }
+        })
+
+    $target = $script:CoverageTarget
+    if ($core.Valid -gt 0) {
+        $corePercent = Format-MiraBuildPercent -Covered $core.Covered -Valid $core.Valid
+        $coreText = "core paths $corePercent % ($($core.Covered) of $($core.Valid) lines, target $target %)"
+        if ($core.Covered * 100 -lt $target * $core.Valid) {
+            $problems.Add("line coverage of the core paths is $corePercent % ($($core.Covered) of $($core.Valid) lines), below the target of $target % (plan section 7.5)")
+        }
+    } elseif ($coreScripts.Count -gt 0) {
+        $coreText = 'core paths without lines'
+        $problems.Add("$reportName has no lines for the $($coreScripts.Count) scripts under the core paths; check CodeCoverage.Path")
+    } else {
+        $coreText = "core paths hold no script yet, so the $target % gate has nothing to check"
+    }
+    $moduleText = if ($module.Valid -gt 0) {
+        "whole module $(Format-MiraBuildPercent -Covered $module.Covered -Valid $module.Valid) % ($($module.Covered) of $($module.Valid) lines)"
+    } else {
+        'whole module without lines'
+    }
+    [pscustomobject]@{
+        Problems = $problems.ToArray()
+        Message  = "UnitTest line coverage: $coreText; $moduleText. Report: $reportName."
+    }
+}
+
 function Invoke-MiraBuildUnitTest {
     [CmdletBinding()]
     param()
@@ -511,8 +612,14 @@ function Invoke-MiraBuildUnitTest {
             $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder
             if (Test-Path -LiteralPath $path -PathType Container) { $path }
         })
-    $resultsFolder = Join-Path -Path $script:RepositoryRoot -ChildPath 'out/test-results'
+    $resultsFolder = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results')
     $null = New-Item -ItemType Directory -Path $resultsFolder -Force
+    # A report left by an earlier run must never pass the gate.
+    $coverageFile = [System.IO.Path]::Combine($resultsFolder, 'coverage.xml')
+    if (Test-Path -LiteralPath $coverageFile) {
+        Remove-Item -LiteralPath $coverageFile -Force
+    }
+    $moduleName = Get-MiraBuildModuleName
 
     $countFile = Join-Path -Path $script:RepositoryRoot -ChildPath 'tests/expected-test-count.txt'
     $countText = if (Test-Path -LiteralPath $countFile -PathType Leaf) { [System.IO.File]::ReadAllText($countFile) } else { '' }
@@ -527,6 +634,14 @@ function Invoke-MiraBuildUnitTest {
     $configuration.TestResult.Enabled = $true
     $configuration.TestResult.OutputFormat = 'NUnitXml'
     $configuration.TestResult.OutputPath = Join-Path -Path $resultsFolder -ChildPath 'unit-tests.xml'
+    # Plan section 7.5: line coverage of the whole source module with the Profiler tracer, so the
+    # report maps to the files under src/. Unit and contract tests import the source module.
+    $configuration.CodeCoverage.Enabled = $true
+    $configuration.CodeCoverage.UseBreakpoints = $false
+    $configuration.CodeCoverage.Path = @([System.IO.Path]::Combine($script:RepositoryRoot, 'src', $moduleName))
+    $configuration.CodeCoverage.OutputFormat = 'Cobertura'
+    $configuration.CodeCoverage.OutputPath = $coverageFile
+    $configuration.CodeCoverage.ReportRoot = $script:RepositoryRoot
     $configuration.Output.Verbosity = 'Normal'
     $result = Invoke-Pester -Configuration $configuration
 
@@ -536,6 +651,13 @@ function Invoke-MiraBuildUnitTest {
     if ($result.Result -ne 'Passed') { $problems.Add("result is $($result.Result) ($($result.FailedCount) failed tests)") }
     if ($result.FailedContainersCount -gt 0) { $problems.Add("$($result.FailedContainersCount) test files or blocks failed to run") }
     if ($executedCount -lt $expectedCount) { $problems.Add("$executedCount tests ran, tests/expected-test-count.txt expects at least $expectedCount") }
+    $coverage = Measure-MiraBuildCoverage -CoverageFile $coverageFile -ModuleName $moduleName
+    foreach ($problem in $coverage.Problems) {
+        $problems.Add($problem)
+    }
+    if ($null -ne $coverage.Message) {
+        Write-Information -MessageData $coverage.Message
+    }
     if ($problems.Count -gt 0) {
         throw "UnitTest: $($problems -join '; ')."
     }

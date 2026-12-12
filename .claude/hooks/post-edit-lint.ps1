@@ -68,7 +68,7 @@ try {
                 if ($v) { Add-LineIssue -Pattern ('\$' + [regex]::Escape($v) + '\s*\+=') -Message "`$$v += grows an array by copying. Use a List[T] or collect the loop output (plan 0.3)." }
             }
             $plainSecret = '(?i)(ConvertFrom-SecureString\b.*-AsPlainText|SecureStringToBSTR|PtrToStringBSTR|PtrToStringAuto|NetworkCredential\b.*\.Password|GetNetworkCredential\(\)\.Password)'
-            if ($rel -notmatch '^src/Mira/Providers/Snmp\.ps1$' -and $rel -notmatch '(?i)Notification') {
+            if ($rel -notmatch '^src/Mira/Private/Workers/SnmpWalk\.ps1$' -and $rel -notmatch '(?i)Notification') {
                 Add-LineIssue -Pattern $plainSecret -Message 'SecureString is converted to plain text only inside the SNMP worker (plan 6, 7.6). Move this into the worker or explain in the PR.'
             }
         }

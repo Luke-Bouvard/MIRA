@@ -121,10 +121,11 @@ MIRA/
 │       ├── Private/
 │       │   ├── Core/                  # config, paths, logging, errors, retry, file IO, locking
 │       │   ├── Scope/                 # CIDR parsing, allow-list, exclusions
-│       │   ├── Snmp/                  # SNMP transport wrapper and MIB parsers
+│       │   ├── Snmp/                  # MIB parsers and SNMP helpers (the SnmpWalk worker is in Workers/)
 │       │   ├── Identity/              # alias normalization, merge (union-find)
 │       │   ├── Topology/              # links, levels
 │       │   ├── Diff/                  # snapshot comparison
+│       │   ├── Workers/               # one worker script block per file (§5.6), outside the coverage gate (§7.5)
 │       │   └── Report/                # report model, HTML and CSV writers
 │       ├── Providers/                 # Icmp.ps1, Arp.ps1, Snmp.ps1 (+ later providers)
 │       ├── Storage/                   # Json.ps1 (+ later Sqlite.ps1)
@@ -451,13 +452,13 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 **Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Four facts shape the design:
 
 * Module functions are **not available** in those runspaces, so a worker cannot call `Write-MiraLog` or any other private function.
-* Pester **mocks do not reach** those runspaces, so code inside a worker cannot be mocked.
-* A `ScriptBlock` **cannot be passed** with `$using:` into `-Parallel` (PowerShell refuses it, because script blocks are bound to the runspace that created them).
+* Pester **mocks do not reach** those runspaces, so code inside a worker cannot be mocked, and the coverage tracer does not count it (PoC 6, `docs/poc/06-pester6.md`).
+* A `ScriptBlock` **cannot be passed** with `$using:` into `-Parallel` (PowerShell refuses it, because script blocks are bound to the runspace that created them). `Start-ThreadJob` accepts one without a warning, but the block keeps the caller's session state on another thread: in PoC 6 such a job hung for good when it called a mocked command.
 * Every item **pays a dispatch cost** that depends on the working directory, whatever the throttle limit: PoC 3 measured 0.7 ms per item from a local folder and 3.9 ms from a slow mount. PowerShell sets each task's location to the caller's, and the process working directory counts as well. That suits the SNMP probe and walks (hundreds of devices), not tens of thousands of ICMP targets.
 
 Therefore:
 
-* Each worker is a self-contained script block stored in `$script:MiraWorkers` (one ICMP worker per `Icmp.Method`, `SnmpWalk`, later `TcpProbe`). Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
+* Each worker is a self-contained script block in its own file `Private/Workers/<Name>.ps1`, stored in `$script:MiraWorkers` (one ICMP worker per `Icmp.Method`, `SnmpWalk`, later `TcpProbe`). Unit tests mock `Invoke-MiraWorker`, so worker files sit outside the coverage gate (§7.5) and integration tests cover them. Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
 * Every work item is a hashtable that carries everything the worker needs (address, timeouts, port, credential, log queue), so workers need no `$using:` except for the worker source text.
 * One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n>`. In parallel mode it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. With config `Parallel = $false` it calls the stored script block in a plain loop, which helps debugging.
 * A worker is registered as **per-item** (the default) or **all-items**. `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `Parallel = $false` changes nothing for it. An all-items worker receives the item array and the throttle limit as parameters. P2.1 decides where the mode is stored and adds the all-items path; the sample below shows the per-item path. P2.2 names the three ICMP workers.
@@ -820,8 +821,9 @@ ICMP worker for the `Ping` method, per item:
   * **Mocks no longer fall through.** A call to a mocked command that matches no `-ParameterFilter` fails. Every filtered mock therefore gets a default mock without filter next to it.
   * An empty or `$null` `-ForEach` throws unless `-AllowNullOrEmptyForEach` is set.
   * Only one `BeforeAll`, `BeforeEach`, `AfterAll` and `AfterEach` per block.
-  * Mocks only apply in the runspace that defines them, which is why `Invoke-MiraWorker` is the mock boundary (§5.6).
-* **Do not use Pester's own parallel runner** (`Run.Parallel`): it is experimental and can drop test files from the results without reporting a failure.
+  * Mocks only apply in the runspace that defines them, which is why `Invoke-MiraWorker` is the mock boundary (§5.6). PoC 6 confirmed it for `ForEach-Object -Parallel` and `Start-ThreadJob`.
+* **Never hand a script block to another runspace in a test**, for example `Start-ThreadJob -ScriptBlock { & $using:block }`. The block keeps the test's session state. In PoC 6, when it called a mocked command, the job never finished, `Stop-Job` blocked, and the pwsh process did not exit after the run. Mock `Invoke-MiraWorker` instead, or rebuild the code from its text as §5.6 does.
+* **Do not use Pester's own parallel runner** (`Run.Parallel`, experimental in Pester 6.2.0). It runs every test file in a runspace of the same process, so `$env:MIRA_HOME` and other process-wide state leak between files: in PoC 6, of two files that set `MIRA_HOME` as this section asks, at least one failed in each of 20 parallel runs. It dropped no test file in those runs.
 * **Guard against silently missing tests**, whatever the runner: the `UnitTest` and `IntegrationTest` tasks fail when the Pester result has a failed or not-run container (`FailedContainersCount`), or when the number of executed tests drops below the count recorded in `tests/expected-test-count.txt` (updated deliberately in the same PR that adds or removes tests).
 * Private functions are tested with `InModuleScope Mira { ... }`.
 * Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls.
@@ -885,8 +887,9 @@ Describe 'Merge-MiraDevice' {
 
 ### 7.5 Coverage
 
-* Target: **80 % line coverage** on core logic: `Private/Scope`, `Private/Identity`, `Private/Diff`, `Private/Topology`, the SNMP parsers in `Private/Snmp`, and `Providers/*` parsing paths.
-* Pester 6 code coverage (Profiler tracer, the v6 default) in Cobertura format, uploaded as a CI artifact. `CodeCoverage.Path` lists the source folders above explicitly; coverage is only measured on the files that tests actually load, which is why unit tests import `src/Mira`. The build fails below 80 % on those paths. Whole-module coverage is reported for information.
+* Target: **80 % line coverage** on core logic: the folders `Private/Scope`, `Private/Identity`, `Private/Diff`, `Private/Topology`, `Private/Snmp` and `Providers` under `src/Mira`, with their subfolders. Worker script blocks live in `Private/Workers` (§3, §5.6), outside the target: they run in other runspaces, which the coverage tracer does not see, and unit tests mock `Invoke-MiraWorker` (PoC 6). Integration tests cover them.
+* Pester 6 code coverage with the Profiler tracer (the v6 default) on the whole `src/Mira` (`CodeCoverage.Path`), in Cobertura format at `out/test-results/coverage.xml`, uploaded as a CI artifact. Coverage is only measured on the files that tests actually load, which is why unit tests import `src/Mira`. `UnitTest` sums the line hits of the files under the core folders from that report and fails below 80 %. A line counts as covered when any command on it ran, as in Cobertura. The whole-module figure is printed for information.
+* While the core folders hold no script, the gate has nothing to check and passes. `UnitTest` fails when they hold scripts but the report has no lines for them: in PoC 6 an empty or wrong `CodeCoverage.Path` gave a coverage file with only a byte order mark and a passing Pester run. It also fails when the report is missing or unreadable, and deletes an old report before each run.
 
 ### 7.6 Security tests
 
@@ -909,7 +912,7 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 | `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
 | `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` from P1.3 on, see §8.2), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
 | `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts. Runs in two passes as a temporary workaround (see below) |
-| `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura output and the coverage gate (§7.5) |
+| `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura line coverage of `src/Mira` in `out/test-results/coverage.xml`; fails below 80 % on the core folders and prints the whole-module figure (§7.5) |
 | `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
 | `Package` | `out/Mira-<version>.zip` containing the `Mira` folder, plus `SHA256SUMS.txt` |
 

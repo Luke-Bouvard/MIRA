@@ -100,6 +100,8 @@ Confirmed: **one responder process** for the lab, with one endpoint per device a
 
 ## Consequences
 
+Plan §7.2 (2026-12-12) replaces two of these points: the lab community is the §7.6 canary community instead of `public`, and the slow device drops the answer to one record inside a walk instead of every answer.
+
 * `lab/Start-MiraLab.ps1` (P4.3) starts one `snmpsim-command-responder`:
   * one engine with the `public` layout above and one `--agent-udpv4-endpoint` per v2c device, in a fixed order that the generator also uses for the file names;
   * one extra engine (`--v3-engine-id=auto --data-dir=... --agent-udpv4-endpoint=...`) per device with its own credentials: each v3 device, and the device that accepts only another community;

@@ -43,8 +43,10 @@ Describe 'build.ps1 -Task UnitTest' {
         # The running Pester must not be imported again, and its run is replaced by a result object.
         Mock Import-Module { }
         Mock Invoke-Pester {
-            if ($null -ne $state.Coverage) {
-                Set-Content -LiteralPath $Configuration.CodeCoverage.OutputPath.Value -Value $state.Coverage -Encoding utf8BOM -NoNewline
+            # Pester's default OutputPath is relative to the current folder: never write there.
+            $target = $Configuration.CodeCoverage.OutputPath.Value
+            if ($null -ne $state.Coverage -and [System.IO.Path]::IsPathRooted($target)) {
+                Set-Content -LiteralPath $target -Value $state.Coverage -Encoding utf8BOM -NoNewline
             }
             $state.Result
         }
@@ -111,8 +113,10 @@ Describe 'build.ps1 -Task UnitTest coverage gate' {
         }
         Mock Import-Module { }
         Mock Invoke-Pester {
-            if ($null -ne $state.Coverage) {
-                Set-Content -LiteralPath $Configuration.CodeCoverage.OutputPath.Value -Value $state.Coverage -Encoding utf8BOM -NoNewline
+            # Pester's default OutputPath is relative to the current folder: never write there.
+            $target = $Configuration.CodeCoverage.OutputPath.Value
+            if ($null -ne $state.Coverage -and [System.IO.Path]::IsPathRooted($target)) {
+                Set-Content -LiteralPath $target -Value $state.Coverage -Encoding utf8BOM -NoNewline
             }
             $state.Result
         }

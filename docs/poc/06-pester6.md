@@ -118,7 +118,7 @@ From the unit job of CI run 48980460463 (this PR), image `windows-2025-vs2026`, 
 | Core folders | No script yet, the gate passes | No script yet, the gate passes |
 | `coverage.xml` in the uploaded artifact | Yes (`unit-results-ubuntu-latest`, 2 files) | Yes (`unit-results-windows-latest`, 2 files) |
 
-The tracer maps hits to the source files on Windows as on Linux: the same 6 lines of the dev loader count as covered. The log does not show the `filename` attributes in the Windows report, and the harness does not allow downloading the artifact. Pester 6.2.0 builds them with `Substring(ReportRoot.Length).Replace('\', '/')`, so they should read `src/Mira/...` as on Linux. The gate's folder match on Windows is first exercised by a real core script in P1.8.
+The tracer maps hits to the source files on Windows as on Linux: the same 6 lines of the dev loader count as covered. The log does not show the `filename` attributes in the Windows report, and the harness does not allow downloading the artifact. The human opened `unit-results-windows-latest` of run 48980649282 (the next CI run of this PR) on 2026-12-12: the report names the package `src/Mira` and the file `src/Mira/Mira.psm1`, with forward slashes, as on Linux. Pester 6.2.0 builds these names with `Substring(ReportRoot.Length).Replace('\', '/')`. So the gate matches the core folders the same way on Windows.
 
 ## Decision
 

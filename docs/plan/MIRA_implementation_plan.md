@@ -625,6 +625,9 @@ ICMP worker for the `Ping` method, per item:
 
 * Serialized with `ConvertTo-Json -Depth 12`. A test asserts no depth-truncation warning on the largest fixture.
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
+* In the schema, a nullable value with a pattern is a type array (`"type": ["string", "null"]` plus `pattern`), never `anyOf` with `null`. For an invalid file Test-Json writes an error record for every failed `anyOf` branch, even where the other branch passed: 36 549 records for one bad value in 5 000 devices. With type arrays it writes only the real error, with a JSON pointer to the value (PoC 5).
+* Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
+* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5).
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
@@ -1184,8 +1187,8 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P6.1 | Snapshot JSON schema v1, `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined |
-| P6.2 | JSON backend: save (atomic, sorted), read (schema check, type names restored), list, remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path |
+| P6.1 | Snapshot JSON schema v1 (nullable patterned values as type arrays, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored), list (header and summary only, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
 | P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`) |
@@ -1312,7 +1315,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | SharpSnmpLib fails to load on a platform or v3 does not work | PoC 1: did not occur. SharpSnmpLib 12.5.8 loads on Windows and Linux and walks v2c and v3 (`docs/poc/01-sharpsnmplib.md`) | Net-SNMP CLI (`snmpbulkwalk -On -Ox`) inside the `SnmpWalk` worker, returning the same varbind shape |
 | SharpSnmpLib extends AES-192/256 keys only the Reeder way, so SHA-1 with AES-192 or AES-256 fails against Blumenthal agents (§5.6) | `SNMP_AUTH_FAILED` with `usmStatsDecryptionErrors`, PoC 1 | The device uses SHA-256 or longer, or AES-128. Later: a SharpSnmpLib release with Blumenthal support |
 | vis-network too slow or blocked by CSP | PoC 4: did not occur. vis-network 10.1.5 runs under the §5.9 policy in Firefox 161 and Chrome 161 and draws 600 visible nodes in under 3 ms per frame. The layout was the slow part: hierarchical physics took 10 s for 500 nodes, and a hierarchical layout of every node of a topology the size of the `large` lab (5 600 nodes) took 38 s. With physics off and endpoints collapsed per subnet (§5.9), the first draw takes 7 ms for 500 nodes and 1.5 s for 5 600. Still slow at that size: opening a subnet of 50 endpoints took 2.9 s, because vis-network lays out every node again for the added edges and again for the added nodes (`docs/poc/04-report.md`) | Cytoscape.js |
-| JSON too slow or large at scale | PoC 5 / P9.5 | SQLite backend behind the storage contract (dev dependency decision needs approval) |
+| JSON too slow or large at scale | PoC 5: did not occur. At 5 000 devices a snapshot is 16.3 MB and saves in 0.8 s. One load takes 4.2 s, 2.3 s of it Test-Json, and two loads plus the diff take 8.5 s (`docs/poc/05-json-scale.md`). Remaining signal: P9.5 with the `large` snapshot | SQLite backend behind the storage contract (dev dependency decision needs approval) |
 | snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |

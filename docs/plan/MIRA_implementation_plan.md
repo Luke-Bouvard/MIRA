@@ -600,7 +600,7 @@ ICMP worker for the `Ping` method, per item:
 * Data root: `$env:MIRA_HOME` if set (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`.
 * Layout: `scans/<ScanId>.json`, `reports/<ScanId>.html` and `.csv`, `logs/<yyyyMMdd>/<ScanId>.jsonl`, `mira.lock`, optional `mira.config.psd1`.
 * On Linux and macOS the data root is created with mode `700` and files with `600` (`[System.IO.File]::SetUnixFileMode`). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
-* **Atomic writes**: write to a temp file in the same directory, set its Unix mode (600) **before** the move, then `[System.IO.File]::Move($tmp, $path, $true)`. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
+* **Atomic writes**: create a temp file in the same directory, on Unix already with mode 600 (`FileStreamOptions.UnixCreateMode`, `FileMode.CreateNew`), write it, then `[System.IO.File]::Move($tmp, $path, $true)`. Setting the mode after the write is not enough: `File.WriteAllText` creates the file as 0666 minus the umask (0644 with umask 0022), and another user can open it during the write (PoC 5). A failed write or move deletes the temp file. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
 * When `MIRA_HOME` points to a custom location, MIRA does not change permissions on existing folders; on Unix it warns if the folder is readable by other users.
 * **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`. A second scan fails fast with `SCAN_LOCKED`.
 * **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
@@ -625,9 +625,9 @@ ICMP worker for the `Ping` method, per item:
 
 * Serialized with `ConvertTo-Json -Depth 12`. A test asserts no depth-truncation warning on the largest fixture.
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
-* In the schema, a nullable value with a pattern is a type array (`"type": ["string", "null"]` plus `pattern`), never `anyOf` with `null`. For an invalid file Test-Json writes an error record for every failed `anyOf` branch, even where the other branch passed: 36 549 records for one bad value in 5 000 devices. With type arrays it writes only the real error, with a JSON pointer to the value (PoC 5).
+* The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches it writes only the real error, with a JSON pointer to the value (PoC 5).
 * Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
-* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5).
+* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names that match the scan id pattern count. A file that does not parse, lacks the header fields, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. `Remove` checks the id against the pattern again and that the full path stays under `scans/`, so retention can never delete outside it.
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
@@ -1140,9 +1140,9 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
 | P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2) | S | Test: every event code used in `src/` exists in both files; the source and the built module both import and run `Initialize-MiraModule` |
 | P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved |
-| P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact |
+| P1.5 | `Write-MiraFileAtomic` (temp file created with mode 600, §5.7), `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact and no temp file; on Linux the temp file is 600 while it is written |
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
-| P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; format views render without errors |
+| P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; array properties stay arrays with one item or none (wrap computed values in `@()`, PoC 5); format views render without errors |
 | P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope`, CIDR validation | M | /32, /31, /30, /24, /16 handled; limit enforced; exclusions applied; invalid input message includes an example |
 | P1.9 | `New-MiraSnmpCredential` (public) with format view hiding secrets | S | v3 passwords shorter than 8 characters rejected (USM minimum); MD5, DES and 3DES not accepted; help explains the SHA-1 limit with AES-192/256 and recommends SHA-256 or longer (§5.6) |
 
@@ -1187,8 +1187,8 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P6.1 | Snapshot JSON schema v1 (nullable patterned values as type arrays, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
-| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored), list (header and summary only, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical |
+| P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; a file with a bad name or header `ScanId` is skipped by `List` and never removed by retention |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
 | P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`) |
@@ -1228,7 +1228,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P10.1 | `README.md`: what MIRA is, requirements, install (download the zip from the GitHub release, verify `SHA256SUMS.txt`, copy the module folder into a `$env:PSModulePath` folder; also works offline), quick start with one command, SNMPv3 example, where files go, troubleshooting, security notes | M | A person who has never seen MIRA can run a lab scan with only the README (MVP gate condition) |
-| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md`, `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
+| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
 | P10.3 | Release workflow (§8.4), tag `v1.0.0` after the gate passes | S | Release with zip and checksums exists |
 
 ---

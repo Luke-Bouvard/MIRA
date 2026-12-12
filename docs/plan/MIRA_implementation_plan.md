@@ -97,7 +97,7 @@ The agent must not change these without human approval.
 | Pester 6 | Tests | No (dev) | Apache-2.0 | none |
 | PSScriptAnalyzer | Lint | No (dev) | MIT | none |
 | PSResourceGet | Install pinned dev modules | No (in-box in 7.6) | MIT | none |
-| snmpsim (lextudio) | SNMP lab simulator | No (dev, Python) | BSD-2-Clause | One `snmpsim` process per device |
+| snmpsim (lextudio) | SNMP lab simulator. It exits without `cryptography`, which neither snmpsim nor pysnmp declares, so `lab/requirements.txt` pins it with every other lab package and its hashes (PoC 2) | No (dev, Python) | BSD-2-Clause | One `snmpsim` process per device |
 | GitHub Actions | CI/CD | No | n/a | none |
 | Playwright for Python + pytest | Headless browser test of the HTML report, Linux integration job only | No (dev, Python, in `lab/requirements.txt`) | Apache-2.0 (Playwright), MIT (pytest) | Manual report check per release |
 | ActiveDirectory module | Nice-to-have 1 only, optional at runtime | No (RSAT) | Windows component | n/a |
@@ -171,7 +171,7 @@ MIRA/
 │   ├── configuration.md
 │   ├── troubleshooting.md
 │   └── poc/                           # one record per proof of concept
-├── poc/                               # PoC scripts referenced by docs/poc (not shipped, not in coverage)
+├── poc/                               # PoC scripts referenced by docs/poc (not shipped, not in coverage; removed in P10.2)
 ├── .github/workflows/ci.yml
 ├── .github/workflows/release.yml
 ├── README.md
@@ -787,7 +787,12 @@ ICMP worker for the `Ping` method, per item:
   ```
 
   Assigned addresses answer ping, unassigned ones are unreachable. This simulates alive and dead hosts realistically.
-* **SNMP devices**: snmpsim binds to `<deviceIp>:1161` (unprivileged port; MIRA's `Snmp.Port` is set to 1161 in integration tests). PoC 2 decides between one `snmpsim-command-responder` with one `--agent-udpv4-endpoint` per device and transport-based data selection, or one responder process per SNMP device (fallback; fine for up to 20 devices).
+* **SNMP devices**: snmpsim binds to `<deviceIp>:1161` (unprivileged port; MIRA's `Snmp.Port` is set to 1161 in integration tests). One `snmpsim-command-responder` process serves the whole lab (PoC 2, `docs/poc/02-snmpsim-lab.md`). The fallback, one process per device, is not used.
+  * One engine serves every v2c device, with one `--agent-udpv4-endpoint` per device. Data is selected by transport: `public.snmprec` registers the community and holds a single `sysName = unmapped-endpoint` record, so a mapping error shows. Each endpoint gets its own file under `<md5("public")>/`, named by its transport ID. Endpoints are numbered in command line order, so the generator and `Start-MiraLab.ps1` use the same order. A router that answers on two addresses gets two endpoints with the same data.
+  * Each device with its own credentials runs as an extra engine with its own data folder: every SNMPv3 device, and the device that accepts only another community.
+  * snmpsim runs with `--log-level=error`. At info level it logs SNMPv3 keys in clear text.
+  * The lab is ready when every endpoint answers, polled with a timeout. Bound ports are not enough: the first answer can take more than 1 s.
+  * The process answers one request at a time, and a delayed answer blocks every device in it. The slow device therefore drops its answer (`wait` above 99999 ms in its records), which blocks nothing and ends as `SNMP_TIMEOUT`. No record answers late, and `deviation` is not used: it fails on Python 3.12. A device that must answer slowly but still answer needs its own process, and that needs the human's approval.
 * **Generator** `lab/New-MiraLabData.ps1 -Topology lab/topologies/small.json -OutputPath lab/out` produces:
   * one `.snmprec` file per SNMP device (system group, ifTable, ifXTable, ipAddrTable, ipForwarding, LLDP local and remote tables, bridge base address, ENTITY-MIB chassis entries, router ARP tables);
   * `lab.manifest.json` (addresses to assign, endpoints, credentials **names** only);
@@ -806,7 +811,7 @@ ICMP worker for the `Ping` method, per item:
   | Hosts only in router ARP (ping blocked) | 20 | |
   | **Total** | **55** | 4 user/server subnets plus management |
 
-  Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device (snmpsim delay variation) that must hit the timeout path, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3 authPriv device plus one v3 device with a wrong password configured in the test credential (`SNMP_AUTH_FAILED`), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
+  Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device (dropped answer, see above) that must hit the timeout path, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3 authPriv device plus one v3 device with a wrong password configured in the test credential (`SNMP_AUTH_FAILED`), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
 * **`small-v2` topology** for history tests: one host removed, one host added, one host with a new IP but the same MAC, a printer with a new `sysDescr` (firmware), a server with a lower uptime (reboot), one access switch moved to the other distribution switch.
 * **`small-nolldp` topology**: `small` with all LLDP data removed, to prove the free-layout fallback.
 * **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report.
@@ -911,7 +916,7 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 | `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -Repository PSGallery -TrustRepository -Scope CurrentUser` if missing |
 | `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
 | `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` from P1.3 on, see §8.2), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
-| `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts. Runs in two passes as a temporary workaround (see below) |
+| `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab`, `tests` and `poc` (until P10.2 removes it); fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts; `poc` scripts get the rules of module and test code. Runs in two passes as a temporary workaround (see below) |
 | `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura line coverage of `src/Mira` in `out/test-results/coverage.xml`; fails below 80 % on the core folders and prints the whole-module figure (§7.5) |
 | `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
 | `Package` | `out/Mira-<version>.zip` containing the `Mira` folder, plus `SHA256SUMS.txt` |
@@ -1127,7 +1132,7 @@ Goal: repository, build and CI work end to end, and every provisional technology
 | P0.4 | **PoC 1 SharpSnmpLib**: load via `RequiredAssemblies` on Windows and Linux; v2c walk; v3 authPriv walk against snmpsim; types usable inside `ForEach-Object -Parallel`; list which auth/priv algorithms the pinned version supports | M | Record written; fallback (Net-SNMP CLI) only if loading or v3 fails |
 | P0.5 | **PoC 2 snmpsim lab**: dummy interface + blackhole route; hand-written `.snmprec` with LLDP data; several devices on separate IPs; one responder with multiple endpoints vs one process per device; v3 user on one device; delay variation | M | Record written; chosen launch mode documented |
 | P0.6 | **PoC 3 ICMP sweep**: `Test-Connection`, `Ping.Send` in parallel, `Ping.SendPingAsync` in batches; /24 and /20 in the lab; throttle 16/32/64/128; note how .NET ping behaves on Linux without raw-socket privilege | S | Record with a timing table; default `Icmp.Method` and `ThrottleLimit` chosen from data |
-| P0.7 | **PoC 4 report**: vis-network with 500 generated nodes, hierarchical layout, clustering, offline, under the strict CSP; compare with Cytoscape.js if problems | M | Record; library choice confirmed; screenshot in `docs/poc/` |
+| P0.7 | **PoC 4 report**: vis-network with 500 generated nodes, hierarchical layout, clustering, offline, under the strict CSP; compare with Cytoscape.js if problems | M | Record; library choice confirmed |
 | P0.8 | **PoC 5 JSON scale**: write, read, schema-validate and diff snapshots of 1 000 and 5 000 devices | S | Record with times and file sizes; JSON confirmed or SQLite backend scheduled (it stays behind the storage contract) |
 | P0.9 | **PoC 6 Pester 6**: coverage in CI on both OS with Cobertura output; mocks with parallel code (`ForEach-Object -Parallel`, `Start-ThreadJob`) and the `Invoke-MiraWorker` mock boundary; `Run.Parallel` reliability. Adds Cobertura output and the coverage gate (§7.5) to the `UnitTest` task | S | Record written; coverage file produced; `UnitTest` fails below the coverage target |
 
@@ -1231,7 +1236,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P10.1 | `README.md`: what MIRA is, requirements, install (download the zip from the GitHub release, verify `SHA256SUMS.txt`, copy the module folder into a `$env:PSModulePath` folder; also works offline), quick start with one command, SNMPv3 example, where files go, troubleshooting, security notes | M | A person who has never seen MIRA can run a lab scan with only the README (MVP gate condition) |
-| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
+| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md`. Remove `poc/`: each record in `docs/poc/` links to its scripts at the last commit that has them, and `Analyze` drops `poc` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples; no `poc/` folder, and every PoC record links to its scripts at a fixed commit |
 | P10.3 | Release workflow (§8.4), tag `v1.0.0` after the gate passes | S | Release with zip and checksums exists |
 
 ---
@@ -1319,7 +1324,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | SharpSnmpLib extends AES-192/256 keys only the Reeder way, so SHA-1 with AES-192 or AES-256 fails against Blumenthal agents (§5.6) | `SNMP_AUTH_FAILED` with `usmStatsDecryptionErrors`, PoC 1 | The device uses SHA-256 or longer, or AES-128. Later: a SharpSnmpLib release with Blumenthal support |
 | vis-network too slow or blocked by CSP | PoC 4: did not occur. vis-network 10.1.5 runs under the §5.9 policy in Firefox 161 and Chrome 161 and draws 600 visible nodes in under 3 ms per frame. The layout was the slow part: hierarchical physics took 10 s for 500 nodes, and a hierarchical layout of every node of a topology the size of the `large` lab (5 600 nodes) took 38 s. With physics off and endpoints collapsed per subnet (§5.9), the first draw takes 7 ms for 500 nodes and 1.5 s for 5 600. Still slow at that size: opening a subnet of 50 endpoints took 2.9 s, because vis-network lays out every node again for the added edges and again for the added nodes (`docs/poc/04-report.md`) | Cytoscape.js |
 | JSON too slow or large at scale | PoC 5: did not occur. At 5 000 devices a snapshot is 16.3 MB and saves in 0.8 s. One load takes 4.2 s, 2.3 s of it Test-Json, and two loads plus the diff take 8.5 s (`docs/poc/05-json-scale.md`). Remaining signal: P9.5 with the `large` snapshot | SQLite backend behind the storage contract (dev dependency decision needs approval) |
-| snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
+| snmpsim cannot serve many devices from one process | PoC 2: did not occur. One process served 66 devices with 46 MB and started them in 10.6 s, against 2.6 GB and 21.3 s for one process per device. It answers one request at a time, so 25 parallel walks take 0.42 s instead of 0.21 s, and a delayed answer blocks every device (§7.2, `docs/poc/02-snmpsim-lab.md`) | One process per SNMP device |
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |
 | LLDP data too hard to generate correctly | P4.2 | Record real `.snmprec` from a single lldpd/net-snmp VM and parametrize it |

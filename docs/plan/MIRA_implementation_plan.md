@@ -273,7 +273,7 @@ function Get-MiraDevice {
     [OutputType('Mira.Device')]
     param(
         [Parameter(ValueFromPipelineByPropertyName)]
-        [ValidatePattern('^\d{8}T\d{6}Z-[0-9a-f]{8}$', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
+        [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z', Options = 'None', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
         [string] $ScanId,
 
         [Parameter()]
@@ -384,7 +384,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`. Pr
 
 **`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
 
-**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random hex characters). It sorts chronologically, so "latest" needs no extra index.
+**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper. `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
 
 ### 5.4 Identity resolution (MVP M3)
 
@@ -599,10 +599,10 @@ ICMP worker for the `Ping` method, per item:
 
 * Data root: `$env:MIRA_HOME` if set (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`.
 * Layout: `scans/<ScanId>.json`, `reports/<ScanId>.html` and `.csv`, `logs/<yyyyMMdd>/<ScanId>.jsonl`, `mira.lock`, optional `mira.config.psd1`.
-* On Linux and macOS the data root is created with mode `700` and files with `600` (`[System.IO.File]::SetUnixFileMode`). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
-* **Atomic writes**: write to a temp file in the same directory, set its Unix mode (600) **before** the move, then `[System.IO.File]::Move($tmp, $path, $true)`. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
+* On Linux and macOS every folder MIRA creates gets mode `700` and every file `600`: snapshots, reports, logs and `mira.lock`. The mode is set when the folder or file is created (`[System.IO.Directory]::CreateDirectory` with a `UnixFileMode`, `FileStreamOptions.UnixCreateMode`) and never changed afterwards. A mode set after creation leaves a window in which a new file is 0644 under umask 0022 (PoC 5). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
+* **Atomic writes**: create a temp file in the same directory, on Unix with mode 600 (`FileMode.CreateNew`), write it, then `[System.IO.File]::Move($tmp, $path, $true)`. `File.WriteAllText` would create the temp file as 0644 and leave it open to other users during the write. A failed write or move deletes the temp file. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
 * When `MIRA_HOME` points to a custom location, MIRA does not change permissions on existing folders; on Unix it warns if the folder is readable by other users.
-* **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`. A second scan fails fast with `SCAN_LOCKED`.
+* **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
 * **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
 
 **Storage contract** (`Storage/Json.ps1` registers with `Register-MiraStorage -Name 'Json'`): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
@@ -625,6 +625,9 @@ ICMP worker for the `Ping` method, per item:
 
 * Serialized with `ConvertTo-Json -Depth 12`. A test asserts no depth-truncation warning on the largest fixture.
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
+* The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches it writes only the real error, with a JSON pointer to the value (PoC 5).
+* Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
+* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it.
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
@@ -751,7 +754,7 @@ ICMP worker for the `Ping` method, per item:
 | Malicious device names (CSV formulas) | `Protect-MiraCsvValue` | Unit tests (P8) |
 | Scanning outside permission | Explicit subnets, size limit, allow-list check in every provider, `-WhatIf` | Contract tests, scope tests |
 | Overloading weak devices | Low SNMP throttle, per-device time budget, bulk size limit | Config tests, integration test with slow device |
-| Network layout exposed via files | Data root restricted to the user (700/600 on Unix) | Unit test on Linux |
+| Network layout exposed via files | Data root restricted to the user: on Unix folders 700 and files 600, set when they are created | Unit tests on Linux |
 | Tampered dependencies | Shipped components (§2.2): pinned version and SHA-256 check in `Fetch`; `Build` re-checks every fetched file against the hash-checked package in the cache and rejects files in their folders that `dependencies.psd1` does not name. Dev modules (Pester, PSScriptAnalyzer): pinned exact version from the PowerShell Gallery, no hash check, never shipped. Python lab packages: `pip --require-hashes`. Actions pinned by commit SHA | `Fetch`, `Build` and `pip` fail on a hash mismatch |
 | `SecureString` not encrypted on Linux/macOS | Documented in `about_Mira`; emphasis on least privilege (read-only SNMP accounts) | Docs |
 
@@ -1133,13 +1136,13 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with restricted permissions | S | Unit tests on both OS; Linux mode 700 asserted |
+| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with mode 700 set at creation (§5.7) | S | Unit tests on both OS; Linux mode 700 asserted on every folder it creates |
 | P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
 | P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2) | S | Test: every event code used in `src/` exists in both files; the source and the built module both import and run `Initialize-MiraModule` |
-| P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved |
-| P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore` | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact |
+| P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention; log files created with mode 600 (§5.7) | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved; on Linux a new log file is created with mode 600 |
+| P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore`; temp file and `mira.lock` created with mode 600 (§5.7) | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact and no temp file; on Linux the temp file and `mira.lock` are created with mode 600 |
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
-| P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; format views render without errors |
+| P1.7 | Factories `New-MiraDevice`, `New-MiraInterface`, `New-MiraLink`, `New-MiraScanContext`; `Mira.format.ps1xml` with table views | M | Every property present under strict mode; array properties stay arrays with one item or none (wrap computed values in `@()`, PoC 5); format views render without errors |
 | P1.8 | Scope: `Resolve-MiraScope`, `Test-MiraTargetInScope`, CIDR validation | M | /32, /31, /30, /24, /16 handled; limit enforced; exclusions applied; invalid input message includes an example |
 | P1.9 | `New-MiraSnmpCredential` (public) with format view hiding secrets | S | v3 passwords shorter than 8 characters rejected (USM minimum); MD5, DES and 3DES not accepted; help explains the SHA-1 limit with AES-192/256 and recommends SHA-256 or longer (§5.6) |
 
@@ -1184,11 +1187,11 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P6.1 | Snapshot JSON schema v1, `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined |
-| P6.2 | JSON backend: save (atomic, sorted), read (schema check, type names restored), list, remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path |
+| P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; `List` skips, and retention never removes, a file with a bad name (trailing newline, uppercase hex), a header `ScanId` that differs from its name, or a header field of the wrong type (`"StartedAt": {}`); `Remove` rejects an id that fails the §5.3 check |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
-| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`) |
+| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`); a test checks that every public `-ScanId` parameter uses the §5.3 pattern and options, so later commands are covered too |
 | P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the expected changes | M | Green |
 
 ### Phase 7: Topology
@@ -1225,7 +1228,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P10.1 | `README.md`: what MIRA is, requirements, install (download the zip from the GitHub release, verify `SHA256SUMS.txt`, copy the module folder into a `$env:PSModulePath` folder; also works offline), quick start with one command, SNMPv3 example, where files go, troubleshooting, security notes | M | A person who has never seen MIRA can run a lab scan with only the README (MVP gate condition) |
-| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md`, `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
+| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
 | P10.3 | Release workflow (§8.4), tag `v1.0.0` after the gate passes | S | Release with zip and checksums exists |
 
 ---
@@ -1312,7 +1315,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | SharpSnmpLib fails to load on a platform or v3 does not work | PoC 1: did not occur. SharpSnmpLib 12.5.8 loads on Windows and Linux and walks v2c and v3 (`docs/poc/01-sharpsnmplib.md`) | Net-SNMP CLI (`snmpbulkwalk -On -Ox`) inside the `SnmpWalk` worker, returning the same varbind shape |
 | SharpSnmpLib extends AES-192/256 keys only the Reeder way, so SHA-1 with AES-192 or AES-256 fails against Blumenthal agents (§5.6) | `SNMP_AUTH_FAILED` with `usmStatsDecryptionErrors`, PoC 1 | The device uses SHA-256 or longer, or AES-128. Later: a SharpSnmpLib release with Blumenthal support |
 | vis-network too slow or blocked by CSP | PoC 4: did not occur. vis-network 10.1.5 runs under the §5.9 policy in Firefox 161 and Chrome 161 and draws 600 visible nodes in under 3 ms per frame. The layout was the slow part: hierarchical physics took 10 s for 500 nodes, and a hierarchical layout of every node of a topology the size of the `large` lab (5 600 nodes) took 38 s. With physics off and endpoints collapsed per subnet (§5.9), the first draw takes 7 ms for 500 nodes and 1.5 s for 5 600. Still slow at that size: opening a subnet of 50 endpoints took 2.9 s, because vis-network lays out every node again for the added edges and again for the added nodes (`docs/poc/04-report.md`) | Cytoscape.js |
-| JSON too slow or large at scale | PoC 5 / P9.5 | SQLite backend behind the storage contract (dev dependency decision needs approval) |
+| JSON too slow or large at scale | PoC 5: did not occur. At 5 000 devices a snapshot is 16.3 MB and saves in 0.8 s. One load takes 4.2 s, 2.3 s of it Test-Json, and two loads plus the diff take 8.5 s (`docs/poc/05-json-scale.md`). Remaining signal: P9.5 with the `large` snapshot | SQLite backend behind the storage contract (dev dependency decision needs approval) |
 | snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |

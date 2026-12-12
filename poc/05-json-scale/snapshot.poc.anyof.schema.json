@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mira.invalid/poc/05-json-scale/snapshot.poc.anyof.schema.json",
+  "title": "MIRA snapshot, PoC 5 variant of snapshot.poc.schema.json with anyOf for nullable patterned values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["SchemaVersion", "ScanId", "MiraVersion", "StartedAt", "FinishedAt", "Parameters", "Summary", "Devices", "Links"],
+  "properties": {
+    "SchemaVersion": { "const": 1 },
+    "ScanId": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$" },
+    "MiraVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "StartedAt": { "$ref": "#/$defs/timestamp" },
+    "FinishedAt": { "$ref": "#/$defs/timestamp" },
+    "Parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Subnets", "Exclude", "SnmpEnabled", "CredentialNames"],
+      "properties": {
+        "Subnets": { "type": "array", "items": { "$ref": "#/$defs/cidr" } },
+        "Exclude": { "type": "array", "items": { "$ref": "#/$defs/cidr" } },
+        "SnmpEnabled": { "type": "boolean" },
+        "CredentialNames": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "Summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["DevicesFound", "UnmanagedNeighbors", "SnmpDevices", "TopologyMode"],
+      "properties": {
+        "DevicesFound": { "type": "integer", "minimum": 0 },
+        "UnmanagedNeighbors": { "type": "integer", "minimum": 0 },
+        "SnmpDevices": { "type": "integer", "minimum": 0 },
+        "TopologyMode": { "enum": ["Hierarchical", "Free"] }
+      }
+    },
+    "Devices": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "Links": { "type": "array", "items": { "$ref": "#/$defs/link" } }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?Z$" },
+    "ipv4": { "type": "string", "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" },
+    "cidr": { "type": "string", "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$" },
+    "mac": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+    "nullableString": { "type": ["string", "null"] },
+    "eventCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$" },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Id", "Aliases", "DisplayName", "Name", "PrimaryIp", "IpAddresses", "MacAddresses", "ChassisId", "ChassisIdSubtype",
+        "SysObjectId", "Description", "Model", "SerialNumber", "Location", "Contact", "UptimeSeconds", "Role", "Capabilities",
+        "Interfaces", "LldpNeighbors", "Level", "LevelName", "Reachability", "VendorProfile", "Sources", "Errors", "LastSeen"
+      ],
+      "properties": {
+        "Id": { "type": "string", "pattern": "^(chassis:[0-9]+|basemac|mac|ip):[^\\s]+$" },
+        "Aliases": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^(chassis:[0-9]+|basemac|mac|ip):[^\\s]+$" }
+        },
+        "DisplayName": { "type": "string", "minLength": 1 },
+        "Name": { "$ref": "#/$defs/nullableString" },
+        "PrimaryIp": { "anyOf": [{ "$ref": "#/$defs/ipv4" }, { "type": "null" }] },
+        "IpAddresses": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ipv4" } },
+        "MacAddresses": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/mac" } },
+        "ChassisId": { "$ref": "#/$defs/nullableString" },
+        "ChassisIdSubtype": { "type": ["integer", "null"], "minimum": 1, "maximum": 7 },
+        "SysObjectId": { "anyOf": [{ "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+$" }, { "type": "null" }] },
+        "Description": { "$ref": "#/$defs/nullableString" },
+        "Model": { "$ref": "#/$defs/nullableString" },
+        "SerialNumber": { "$ref": "#/$defs/nullableString" },
+        "Location": { "$ref": "#/$defs/nullableString" },
+        "Contact": { "$ref": "#/$defs/nullableString" },
+        "UptimeSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "Role": { "enum": ["Router", "Switch", "Host", "Unmanaged", "Unknown"] },
+        "Capabilities": { "type": "array", "uniqueItems": true, "items": { "enum": ["Repeater", "Bridge", "WlanAccessPoint", "Router", "Telephone", "DocsisCableDevice", "Station", "Other"] } },
+        "Interfaces": { "type": "array", "items": { "$ref": "#/$defs/interface" } },
+        "LldpNeighbors": { "type": "array", "items": { "$ref": "#/$defs/lldpNeighbor" } },
+        "Level": { "type": ["integer", "null"], "minimum": 0 },
+        "LevelName": { "enum": ["Core", "Distribution", "Access", "Endpoint", null] },
+        "Reachability": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Icmp", "Snmp", "SnmpVersion", "RoundTripMs"],
+          "properties": {
+            "Icmp": { "type": "boolean" },
+            "Snmp": { "type": "boolean" },
+            "SnmpVersion": { "enum": ["V1", "V2c", "V3", null] },
+            "RoundTripMs": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        "VendorProfile": { "$ref": "#/$defs/nullableString" },
+        "Sources": { "type": "array", "uniqueItems": true, "minItems": 1, "items": { "enum": ["Icmp", "Arp", "Snmp", "RouterArp", "Lldp"] } },
+        "Errors": { "type": "array", "items": { "$ref": "#/$defs/eventCode" } },
+        "LastSeen": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["IfIndex", "Name", "Description", "Alias", "Type", "MacAddress", "SpeedMbps", "AdminStatus", "OperStatus"],
+      "properties": {
+        "IfIndex": { "type": "integer", "minimum": 1 },
+        "Name": { "$ref": "#/$defs/nullableString" },
+        "Description": { "$ref": "#/$defs/nullableString" },
+        "Alias": { "$ref": "#/$defs/nullableString" },
+        "Type": { "type": ["integer", "null"], "minimum": 1 },
+        "MacAddress": { "anyOf": [{ "$ref": "#/$defs/mac" }, { "type": "null" }] },
+        "SpeedMbps": { "type": ["integer", "null"], "minimum": 0 },
+        "AdminStatus": { "enum": ["Up", "Down", "Testing", null] },
+        "OperStatus": { "enum": ["Up", "Down", "Testing", "Unknown", "Dormant", "NotPresent", "LowerLayerDown", null] }
+      }
+    },
+    "lldpNeighbor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["LocalPortNum", "ChassisIdSubtype", "ChassisId", "PortIdSubtype", "PortId", "PortDescription", "SysName", "SysCapEnabled"],
+      "properties": {
+        "LocalPortNum": { "type": "integer", "minimum": 1 },
+        "ChassisIdSubtype": { "type": "integer", "minimum": 1, "maximum": 7 },
+        "ChassisId": { "type": "string", "minLength": 1 },
+        "PortIdSubtype": { "type": "integer", "minimum": 1, "maximum": 7 },
+        "PortId": { "type": "string", "minLength": 1 },
+        "PortDescription": { "$ref": "#/$defs/nullableString" },
+        "SysName": { "$ref": "#/$defs/nullableString" },
+        "SysCapEnabled": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Id", "SourceId", "SourcePort", "TargetId", "TargetPort", "Kind", "Discovered"],
+      "properties": {
+        "Id": { "type": "string", "minLength": 1 },
+        "SourceId": { "type": "string", "minLength": 1 },
+        "SourcePort": { "$ref": "#/$defs/nullableString" },
+        "TargetId": { "type": "string", "minLength": 1 },
+        "TargetPort": { "$ref": "#/$defs/nullableString" },
+        "Kind": { "enum": ["Lldp", "Subnet"] },
+        "Discovered": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

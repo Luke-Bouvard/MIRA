@@ -39,12 +39,12 @@
     JSON schema used by Test-Json.
 
 .EXAMPLE
-    pwsh -NoProfile -File ./poc/05-json-scale/Measure-JsonScale.ps1 -Step Write -DeviceCount 1000 -DataPath /tmp/mira-poc05
+    pwsh -NoProfile -File ./poc/05-json-scale/Measure-JsonScale.ps1 -Step Write -DeviceCount 1000 -DataPath ~/.cache/mira-poc05
 
     Writes two snapshots of 1 000 devices and prints the write timings.
 
 .EXAMPLE
-    pwsh -NoProfile -File ./poc/05-json-scale/Measure-JsonScale.ps1 -Step Read -DeviceCount 1000 -DataPath /tmp/mira-poc05
+    pwsh -NoProfile -File ./poc/05-json-scale/Measure-JsonScale.ps1 -Step Read -DeviceCount 1000 -DataPath ~/.cache/mira-poc05
 
     Reads, validates and compares the two snapshots written by the Write step.
 #>

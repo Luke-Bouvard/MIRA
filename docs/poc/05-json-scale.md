@@ -65,9 +65,9 @@ Is the JSON snapshot storage of §5.7 fast and small enough to write, read, sche
 
 ### Temp file mode
 
-The table was measured with the steps of §5.7 in their order: `File.WriteAllText` to the temp file, then `File.SetUnixFileMode` to 600, then the move. The security review found that `File.WriteAllText` creates the file with 0666 minus the umask. With the container's umask 0022 the temp file is 0644 while all 16 MB are written. In a folder that others can enter (a custom `MIRA_HOME`, §5.7), another user can open it in that window and keep reading through the handle after the chmod.
+The table was measured with the steps §5.7 named before this PR: `File.WriteAllText` to the temp file, then `File.SetUnixFileMode` to 600, then the move. The security review found that `File.WriteAllText` creates the file with 0666 minus the umask. With the container's umask 0022 the temp file is 0644 while all 16 MB are written. In a folder that others can enter (a custom `MIRA_HOME`, §5.7), another user can open it in that window and keep reading through the handle after the chmod.
 
-The script now creates the temp file through `FileStreamOptions` with `UnixCreateMode` set to 600 and `FileMode.CreateNew`, and deletes it when the write or the move fails. Checked: the file is 600 while still open, and a move onto a folder leaves no temp file. After the change, `Measure-JsonScale.ps1 -Step Write` ran three more times per size on its own, in fresh processes. The atomic write took 17 ms at 1 000 and 38 ms at 5 000 devices (median), against 12 and 26 ms in the table. Encoding the text to bytes first costs that difference. The save total was 203 ms against 202 to 234 ms in the three table runs, and 832 ms against 787 to 824 ms.
+The script now creates the temp file through `FileStreamOptions` with `UnixCreateMode` set to 600 and `FileMode.CreateNew`, and deletes it when the write or the move fails. A one-off check script, not kept, showed that the file is 600 while still open and that a move onto a folder leaves no temp file. After the change, `Measure-JsonScale.ps1 -Step Write` ran three more times per size on its own, in fresh processes. The atomic write took 17 ms at 1 000 and 38 ms at 5 000 devices (median), against 12 and 26 ms in the table. Encoding the text to bytes first probably costs that difference. The save total was 203 ms against 202 to 234 ms in the three table runs, and 832 ms against 787 to 824 ms.
 
 ### Read and diff
 
@@ -114,7 +114,7 @@ The first schema draft wrote nullable values with a pattern (`PrimaryIp`, `SysOb
 | Test-Json on the invalid file | 470 ms | 619 ms | 2 380 ms | 3 039 ms |
 | Test-Json on a valid file: first, second | 494, 593 ms | 487, 633 ms | 2 347, 2 040 ms | 2 519, 2 394 ms |
 
-On a valid file, type arrays validate 7 % and 15 % faster at 5 000 devices and about as fast at 1 000. On the invalid file they are 22 % and 24 % faster.
+On a valid file, type arrays validate 7 % and 15 % faster at 5 000 devices and about as fast at 1 000. On the invalid file they are 22 % faster at 5 000 devices and 24 % at 1 000.
 
 For an invalid `Role` the real error came first with both schemas. A bad pattern is different. `Measure-SchemaErrorRecord.ps1` makes one value invalid at a time:
 

@@ -109,11 +109,20 @@ The repository suite passed all five `Run.Parallel` runs with 91 tests, in a med
 
 ### Windows (CI)
 
-Pending: the CI unit job of this PR. This section is filled in from its log and its `unit-results-windows-latest` artifact.
+From the unit job of CI run 48980460463 (this PR), image `windows-2025-vs2026`, PowerShell 7.6.10, next to the Ubuntu job (image `ubuntu-26.04`, PowerShell 7.6.10):
+
+| Check | Ubuntu (CI) | Windows (CI) |
+|---|---|---|
+| `UnitTest` with coverage | 92 tests passed | 92 tests passed |
+| Line coverage of `src/Mira` | 6 of 7 lines (85.7 %) | 6 of 7 lines (85.7 %) |
+| Core folders | No script yet, the gate passes | No script yet, the gate passes |
+| `coverage.xml` in the uploaded artifact | Yes (`unit-results-ubuntu-latest`, 2 files) | Yes (`unit-results-windows-latest`, 2 files) |
+
+The tracer maps hits to the source files on Windows as on Linux: the same 6 lines of the dev loader count as covered. The log does not show the `filename` attributes in the Windows report, and the harness does not allow downloading the artifact. Pester 6.2.0 builds them with `Substring(ReportRoot.Length).Replace('\', '/')`, so they should read `src/Mira/...` as on Linux. The gate's folder match on Windows is first exercised by a real core script in P1.8.
 
 ## Decision
 
-Confirmed: **Pester 6.2.0 with Profiler tracer coverage in Cobertura format.** Coverage maps to the source files on Linux, and `UnitTest` now gates it as §7.5 asks (Windows: see above).
+Confirmed: **Pester 6.2.0 with Profiler tracer coverage in Cobertura format.** Coverage maps to the source files on Linux and Windows, and `UnitTest` now gates it as §7.5 asks.
 
 `Invoke-MiraWorker` stays the mock boundary. No Pester mock reaches code in `ForEach-Object -Parallel` or `Start-ThreadJob` runspaces, and the tracer does not count that code either. A mock on the boundary works with parameter filters. The one way a mock did reach another thread, a script block handed to `Start-ThreadJob`, hung the process.
 

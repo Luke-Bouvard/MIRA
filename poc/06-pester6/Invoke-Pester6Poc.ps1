@@ -92,12 +92,13 @@ if (Test-Path -LiteralPath $resultsFile -PathType Leaf) {
 }
 
 function ConvertTo-PocLiteral {
-    # Single-quoted PowerShell literal for a -Command line.
+    # Single-quoted PowerShell literal for a -Command line. PowerShell also ends such a string at the
+    # typographic quotes U+2018 to U+201B, so use its own escaping, not a plain ' replace.
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)] [string] $Text)
 
-    "'" + $Text.Replace("'", "''") + "'"
+    "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
 }
 
 function Invoke-PocChild {
@@ -301,7 +302,8 @@ if ('Coverage' -in $Step) {
 
 if ('Hang' -in $Step) {
     $hangTests = Join-Path -Path $pocTests -ChildPath 'ThreadJobHang.Tests.ps1'
-    $pesterVersion = (Import-PowerShellDataFile -LiteralPath (Join-Path -Path $repositoryRoot -ChildPath 'build/dependencies.psd1')).DevModules.Pester
+    # A [version] cannot carry code into the -Command text.
+    $pesterVersion = [version](Import-PowerShellDataFile -LiteralPath (Join-Path -Path $repositoryRoot -ChildPath 'build/dependencies.psd1')).DevModules.Pester
     $command = "Import-Module -Name Pester -RequiredVersion $pesterVersion; `$r = Invoke-Pester -Path $(ConvertTo-PocLiteral $hangTests) -Output None -PassThru; [Console]::Out.WriteLine('PESTER-DONE ' + `$r.Result + ' ' + `$r.PassedCount)"
     $child = Invoke-PocChild -Command $command -TimeoutSeconds $HangTimeoutSeconds
     $done = [regex]::Match($child.StdOut, 'PESTER-DONE (\w+) (\d+)')

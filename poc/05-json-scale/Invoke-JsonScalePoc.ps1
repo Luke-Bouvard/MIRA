@@ -11,9 +11,10 @@
     sizes. Reports the median of every number per step, schema and size. Results go to
     <OutputPath>/results.json after every run, so an aborted run keeps what it measured.
 
-    The processes start in -WorkingDirectory, the home folder by default. The snapshots go to
-    -DataPath, a local temporary folder by default, like the default data root of plan 5.7. The
-    PoC sends no network traffic.
+    The processes start in -WorkingDirectory, the home folder by default. The snapshots go to a
+    new folder that only the current user can open (mode 700 on Unix): by default under the system
+    temporary folder, else under -DataPath. At the end the script removes that folder and nothing
+    else. The PoC sends no network traffic.
 
 .PARAMETER DeviceCount
     Snapshot sizes to measure.
@@ -22,7 +23,8 @@
     How often each step runs per size. The summary uses the median.
 
 .PARAMETER DataPath
-    Folder for the snapshots. Removed at the end unless -KeepData is set.
+    Parent folder for the run's snapshot folder. Without it the folder goes under the system
+    temporary folder. Only the run's own folder is removed at the end, unless -KeepData is set.
 
 .PARAMETER OutputPath
     Folder for results.json.
@@ -34,7 +36,7 @@
     Seed of the snapshot generator.
 
 .PARAMETER KeepData
-    Keep the snapshots in -DataPath after the run.
+    Keep the run's snapshot folder after the run.
 
 .EXAMPLE
     pwsh -NoProfile -File ./poc/05-json-scale/Invoke-JsonScalePoc.ps1
@@ -55,7 +57,7 @@ param(
     [int] $Repeat = 3,
 
     [ValidateNotNullOrEmpty()]
-    [string] $DataPath = (Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'mira-poc05'),
+    [string] $DataPath,
 
     [ValidateNotNullOrEmpty()]
     [string] $OutputPath = (Join-Path -Path $PSScriptRoot -ChildPath '../../out/poc05'),
@@ -78,7 +80,17 @@ $schemas = [ordered]@{
     AnyOf     = Join-Path -Path $PSScriptRoot -ChildPath 'snapshot.poc.anyof.schema.json'
 }
 $outputRoot = [System.IO.Path]::GetFullPath($OutputPath)
-$dataRoot = [System.IO.Path]::GetFullPath($DataPath)
+if ($DataPath) {
+    # A new folder of this run's own, so the cleanup at the end never touches existing data.
+    $dataRoot = Join-Path -Path ([System.IO.Path]::GetFullPath($DataPath)) -ChildPath ('mira-poc05-{0}' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if ($IsWindows) {
+        $null = [System.IO.Directory]::CreateDirectory($dataRoot)
+    } else {
+        $null = [System.IO.Directory]::CreateDirectory($dataRoot, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+    }
+} else {
+    $dataRoot = [System.IO.Directory]::CreateTempSubdirectory('mira-poc05-').FullName
+}
 $workingRoot = (Resolve-Path -LiteralPath $WorkingDirectory).ProviderPath
 $pwshPath = [System.Environment]::ProcessPath
 
@@ -141,7 +153,6 @@ function Get-PocSummary {
 }
 
 $null = New-Item -ItemType Directory -Path $outputRoot -Force
-$null = New-Item -ItemType Directory -Path $dataRoot -Force
 $results = [ordered]@{
     Date     = (Get-Date).ToString('yyyy-MM-dd')
     Platform = Get-PocPlatform

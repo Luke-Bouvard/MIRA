@@ -35,7 +35,7 @@ Is the JSON snapshot storage of §5.7 fast and small enough for 1 000 and 5 000 
   | Links | 1 004 | 5 022 |
 
 * The second scan is the next day: every uptime one day higher, new round-trip times and interface status (noise the diff must ignore), and known changes. 1 % of the hosts are removed, 1 % added, and 1 % change IP but keep their MAC. 5 % of the SNMP hosts get new firmware (`Description`), and 5 % of the SNMP hosts and 2 % of the switches reboot. 1 % of the access switches move to another distribution switch. The generator counts the changes a correct diff must find.
-* Step `Write` (one process): build both scans, sort devices and links by `Id` with `Sort-Object`, serialize with `ConvertTo-Json -Depth 12`, write atomically as §5.7 says (temp file in the same folder, mode 600, `File.Move` with overwrite). The first snapshot pays JIT compilation, as a scan does. Also measured: the size without indentation, the gzip size (`GZipStream`, for information), and the lowest `-Depth` without a truncation warning.
+* Step `Write` (one process): build both scans, sort devices and links by `Id` with `Sort-Object`, serialize with `ConvertTo-Json -Depth 12`, write atomically as §5.7 says (temp file in the same folder, `File.Move` with overwrite, see "Temp file mode" for the mode). The first snapshot pays JIT compilation, as a scan does. Also measured: the size without indentation, the gzip size (`GZipStream`, for information), and the lowest `-Depth` without a truncation warning.
 * Step `Read` (a new process, as `Compare-MiraScan` in a new session): per file `File.ReadAllText`, `Test-Json -Json -SchemaFile`, `ConvertFrom-Json -DateKind String` and type names inserted on every device, interface and link. Then the diff, which follows §5.8: match by `Id`, else by most shared strong aliases, else by IP between devices without strong aliases. It compares the §5.8 keys, adds `Rebooted` for a lower uptime and compares links by key. The step also checks that `ConvertTo-Json` gives the file back byte for byte. It times Test-Json on a copy with an invalid `Role` in the last device and `ConvertFrom-Json` without `-DateKind`. It reads only the header and `Summary` of each file through `System.Text.Json.JsonDocument`, as `List` could.
 * Each step ran three times per size. The repeats form the outer loop. The tables show the median of each value on its own, so a total is not always the sum of its parts. Memory is the process working set peak (`PeakWorkingSet64`, which counts garbage not yet collected), and the live managed heap after a full collection.
 
@@ -59,6 +59,12 @@ Is the JSON snapshot storage of §5.7 fast and small enough for 1 000 and 5 000 
 * One device serialized alone: a switch 24.6 KB, an SNMP host 1.9 KB, any other host 0.8 KB. The 500 switches make up three quarters of the 5 000-device file.
 * The deepest value sits five levels below the root (`Devices`, device, `LldpNeighbors`, entry, `SysCapEnabled`). `-Depth 5` is the lowest value without a warning, so 12 leaves room.
 * Files are mode 600 after the move.
+
+### Temp file mode
+
+The table was measured with the write that §5.7 describes: `File.WriteAllText` to the temp file, then `File.SetUnixFileMode` to 600, then the move. The security review found that `File.WriteAllText` creates the file with 0666 minus the umask. With the container's umask 0022 the temp file is 0644 while all 16 MB are written. In a folder that others can enter (a custom `MIRA_HOME`, §5.7), another user can open it in that window and keep reading through the handle after the chmod.
+
+The script now creates the temp file through `FileStreamOptions` with `UnixCreateMode` set to 600 and `FileMode.CreateNew`, and deletes it when the write or the move fails. Checked: the file is 600 while still open, and a move onto a folder leaves no temp file. Three more write runs with this code: atomic write 17 ms at 1 000 and 38 ms at 5 000 devices (median), save total 203 and 832 ms. Encoding the text to bytes first costs 5 to 12 ms more. The save totals stay within the spread of the table.
 
 ### Read and diff
 
@@ -135,6 +141,7 @@ A SQLite backend would skip Test-Json, about half of a load. Its rows would stil
   * §5.7 and P6.2: `Read` parses with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and the round trip is lossless.
   * §5.7 and P6.2: `List` reads only the header and `Summary` of each file (for example through `System.Text.Json.JsonDocument`), without the schema check and without building device objects.
   * §12: the JSON row records the PoC 5 result.
+* P1.5 and §5.7 (requested in the PR, not applied): `Write-MiraFileAtomic` creates the temp file with mode 600 through `UnixCreateMode`, instead of setting the mode after the write, and removes the temp file when the write or move fails.
 * P1.7: the factories wrap computed array properties in `@()`. One-item arrays are otherwise written as a plain value, which the schema rejects.
 * P6.2: restoring type names costs a quarter of a load at 5 000 devices. Measure it again with the real reader. Restoring them only on devices and links is an option if interfaces need no format view.
 * P10 (`docs/configuration.md`): state the disk use per scan (about 25 KB per switch and under 2 KB per host, 3.3 KB per device on average with one switch in ten), so users can choose `Storage.SnapshotRetention`. The default stays 0.

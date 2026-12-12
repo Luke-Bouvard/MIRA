@@ -517,13 +517,30 @@ function ConvertTo-PocSnapshot {
 }
 
 function Write-PocFileAtomic {
-    # Plan 5.7: temp file in the same folder, mode 600 before the move, then move over the target.
+    # Plan 5.7: temp file in the same folder, then move over the target. On Unix the temp file is
+    # created with mode 600 (UnixCreateMode), so no other user can open it, not even during the
+    # write. File.WriteAllText would create it with 0666 minus the umask (0644 here) until a later
+    # chmod. A failed write or move removes the temp file.
     param([string] $Path, [string] $Text)
     $folder = [System.IO.Path]::GetDirectoryName($Path)
     $temp = [System.IO.Path]::Combine($folder, ('.{0}.{1}.tmp' -f [System.IO.Path]::GetFileName($Path), [guid]::NewGuid().ToString('N')))
-    [System.IO.File]::WriteAllText($temp, $Text, [System.Text.UTF8Encoding]::new($false))
-    if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode($temp, [System.IO.UnixFileMode]'UserRead, UserWrite') }
-    [System.IO.File]::Move($temp, $Path, $true)
+    $options = [System.IO.FileStreamOptions]::new()
+    $options.Mode = [System.IO.FileMode]::CreateNew
+    $options.Access = [System.IO.FileAccess]::Write
+    if (-not $IsWindows) { $options.UnixCreateMode = [System.IO.UnixFileMode]'UserRead, UserWrite' }
+    try {
+        $stream = [System.IO.FileStream]::new($temp, $options)
+        try {
+            $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Text)
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
+        [System.IO.File]::Move($temp, $Path, $true)
+    } catch {
+        [System.IO.File]::Delete($temp)
+        throw
+    }
 }
 
 function Restore-PocTypeName {

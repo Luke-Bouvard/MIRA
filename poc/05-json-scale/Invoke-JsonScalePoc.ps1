@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     PoC 5 (task P0.8): measures writing, reading, schema validation and diff of JSON snapshots of 1 000 and 5 000 devices.

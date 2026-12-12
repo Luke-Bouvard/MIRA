@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     PoC 5 (task P0.8): one measurement run for one snapshot size. Writes two snapshots, or reads, validates and compares them.

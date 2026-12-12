@@ -273,7 +273,7 @@ function Get-MiraDevice {
     [OutputType('Mira.Device')]
     param(
         [Parameter(ValueFromPipelineByPropertyName)]
-        [ValidatePattern('^\d{8}T\d{6}Z-[0-9a-f]{8}$', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
+        [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z', Options = 'None', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
         [string] $ScanId,
 
         [Parameter()]
@@ -384,7 +384,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`. Pr
 
 **`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
 
-**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random hex characters). It sorts chronologically, so "latest" needs no extra index.
+**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper. `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
 
 ### 5.4 Identity resolution (MVP M3)
 
@@ -627,7 +627,7 @@ ICMP worker for the `Ping` method, per item:
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
 * The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches it writes only the real error, with a JSON pointer to the value (PoC 5).
 * Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
-* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names that match the scan id pattern count. A file that does not parse, lacks the header fields, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. `Remove` checks the id against the pattern again and that the full path stays under `scans/`, so retention can never delete outside it.
+* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it.
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
@@ -1188,10 +1188,10 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
-| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; a file with a bad name or header `ScanId` is skipped by `List` and never removed by retention; `Remove` rejects an id that does not match the scan id pattern |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; `List` skips, and retention never removes, a file with a bad name (trailing newline, uppercase hex), a header `ScanId` that differs from its name, or a header field of the wrong type (`"StartedAt": {}`); `Remove` rejects an id that fails the §5.3 check |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
-| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`) |
+| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`); a test checks that every public `-ScanId` parameter uses the §5.3 pattern and options, so later commands are covered too |
 | P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the expected changes | M | Green |
 
 ### Phase 7: Topology

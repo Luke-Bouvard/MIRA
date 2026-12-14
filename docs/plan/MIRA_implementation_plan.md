@@ -97,7 +97,7 @@ The agent must not change these without human approval.
 | Pester 6 | Tests | No (dev) | Apache-2.0 | none |
 | PSScriptAnalyzer | Lint | No (dev) | MIT | none |
 | PSResourceGet | Install pinned dev modules | No (in-box in 7.6) | MIT | none |
-| snmpsim (lextudio) | SNMP lab simulator | No (dev, Python) | BSD-2-Clause | One `snmpsim` process per device |
+| snmpsim (lextudio) | SNMP lab simulator; its pysnmp is also the lab's SNMP client (§7.2). It exits without `cryptography`, which neither snmpsim nor pysnmp declares, so `lab/requirements.txt` pins `cryptography` with its hashes, like every other lab package (PoC 2) | No (dev, Python) | BSD-2-Clause | One `snmpsim` process per device |
 | GitHub Actions | CI/CD | No | n/a | none |
 | Playwright for Python + pytest | Headless browser test of the HTML report, Linux integration job only | No (dev, Python, in `lab/requirements.txt`) | Apache-2.0 (Playwright), MIT (pytest) | Manual report check per release |
 | ActiveDirectory module | Nice-to-have 1 only, optional at runtime | No (RSAT) | Windows component | n/a |
@@ -149,14 +149,16 @@ MIRA/
 │       └── lib/                       # SharpSnmpLib.dll (filled by Fetch, git-ignored, nothing else)
 ├── tests/
 │   ├── Unit/                          # mirrors src/Mira structure
+│   ├── Lab/                           # tests of the lab scripts, no running lab (§7.1)
 │   ├── Integration/                   # runs against the snmpsim lab
 │   ├── Browser/                       # pytest + Playwright tests of the generated report, conftest.py (Linux CI only)
 │   ├── Contract/                      # shared contract suites for providers and storage
 │   ├── Build/                         # checks on the built module in out/Mira
 │   ├── Fixtures/                      # recorded SNMP walks, ARP outputs, snapshots
-│   └── Helpers/                       # TestHelpers.psm1 (module import, builders, canary, lab guard)
+│   └── Helpers/                       # TestHelpers.psm1 (module import, builders, canary search, lab guard)
 ├── lab/
 │   ├── topologies/                    # small.json, small-v2.json, small-nolldp.json, large.json
+│   ├── credentials.psd1               # lab credentials: §7.6 canary values only (§7.2)
 │   ├── New-MiraLabData.ps1            # topology JSON → .snmprec + expected.json
 │   ├── Start-MiraLab.ps1              # Linux only, uses sudo for the dummy interface
 │   ├── Stop-MiraLab.ps1
@@ -171,7 +173,7 @@ MIRA/
 │   ├── configuration.md
 │   ├── troubleshooting.md
 │   └── poc/                           # one record per proof of concept
-├── poc/                               # PoC scripts referenced by docs/poc (not shipped, not in coverage)
+├── poc/                               # PoC scripts referenced by docs/poc (not shipped, not in coverage; PoC 1 to 6 removed in P10.2)
 ├── .github/workflows/ci.yml
 ├── .github/workflows/release.yml
 ├── README.md
@@ -558,16 +560,16 @@ ICMP worker for the `Ping` method, per item:
 * Credentials are tried in the order the user gave and the first one that answers is used for that device. Each extra credential multiplies probe time on silent hosts and may trigger authentication-failure alarms, so the docs recommend one credential per scan.
 * A wrong v2c community looks exactly like a timeout (agents drop such requests silently), so it is reported as `SNMP_TIMEOUT` with a remediation that mentions the community. Only v3 can report `SNMP_AUTH_FAILED`.
 * **v3 report reasons.** A v3 agent that rejects a request answers with a REPORT whose first varbind is a `usmStats` counter (RFC 3414) that names the reason. Four reasons mean the credential does not match the device. Each ends as `SNMP_AUTH_FAILED` with the reason in the message: `usmStatsUnknownUserNames` (user name), `usmStatsWrongDigests` (authentication key or protocol), `usmStatsDecryptionErrors` (privacy key or protocol) and `usmStatsUnsupportedSecLevels` (security level). They are not retried, because a retry fails the same way and only raises the device's failure counters. `usmStatsUnknownEngineIDs` and `usmStatsNotInTimeWindows` belong to engine discovery: the worker discovers once more and retries, and only a second such report ends as `SNMP_AUTH_FAILED`. snmpsim drops a request with privacy for a user without privacy, so in the lab that case ends as `SNMP_TIMEOUT` (PoC 1).
-* Each walk is independent with retries and backoff (§5.11). A failed walk logs `SNMP_WALK_PARTIAL` and the scan continues.
+* Each walk is independent with retries and backoff (§5.11). A failed walk logs `SNMP_WALK_PARTIAL` and the scan continues. Every failure inside a walk (a timeout after its retries, a socket error, an error status) ends as `SNMP_WALK_PARTIAL` only, with the cause in the message. One problem gets one code: `SNMP_TIMEOUT` means that the probe got no answer, and `SNMP_UNREACHABLE` that the probe failed at once.
 * `Snmp.TimeoutMs` applies to each request, not to a whole walk, and `Messenger.BulkWalk` does not retry. The worker therefore runs the retries, the backoff and the device time budget itself.
-* Per-device time budget (`Snmp.DeviceTimeBudgetSeconds`, default 60). Exceeded: `SNMP_DEVICE_BUDGET_EXCEEDED`.
+* Per-device time budget (`Snmp.DeviceTimeBudgetSeconds`, default 60). Exceeded: `SNMP_DEVICE_BUDGET_EXCEEDED` only. The worker checks the budget before each walk and each retry, because `Messenger.BulkWalk` has no overall limit (PoC 1). Once the budget is spent it starts no further walk or retry, the device keeps the data of the walks that finished, and the message names the walks it skipped. The walk that was cut off does not also log `SNMP_WALK_PARTIAL`.
 * Router ARP tables are walked on every device with `ipForwarding = 1`. Entries outside scope are dropped and counted (`TARGET_OUT_OF_SCOPE`, one summary entry per router, not one per address).
 * Pass 2 probes in-scope addresses learned from router ARP that were not probed in pass 1. `Snmp.DiscoveryPasses` (default 2) caps this.
-* **Exceptions.** The worker catches `Lextm.SharpSnmpLib.Messaging.TimeoutException` (`SNMP_TIMEOUT`), `System.Net.Sockets.SocketException` (`SNMP_UNREACHABLE`) and `Lextm.SharpSnmpLib.Messaging.ErrorException` (the agent answered with an error status), and keeps only the exception type and `Exception.Message`. It never reads `ErrorException.Body`: the body is the whole response, including the v1/v2c community. A `SocketException` comes at once, without waiting for the timeout, when this machine cannot send to the address (for example no route). It is not retried, and the message names its `SocketErrorCode`.
+* **Exceptions.** The worker catches `Lextm.SharpSnmpLib.Messaging.TimeoutException` (`SNMP_TIMEOUT`), `System.Net.Sockets.SocketException` (`SNMP_UNREACHABLE`) and `Lextm.SharpSnmpLib.Messaging.ErrorException` (the agent answered with an error status). Inside a walk each of them ends as `SNMP_WALK_PARTIAL` instead (see above). The worker keeps only the exception type and `Exception.Message`. It never reads `ErrorException.Body`: the body is the whole response, including the v1/v2c community. A `SocketException` comes at once, without waiting for the timeout, when this machine cannot send to the address (for example no route). It is not retried, and the message names its `SocketErrorCode`.
 * Worker output is a list of varbinds as plain objects: `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled. For `OctetString`, `Text` is `ToString([System.Text.Encoding]::UTF8)`, because `ToString()` decodes ASCII and turns every other character into `?`, and `Hex` is `ToHexString()` (upper case, no separators). For `TimeTicks`, `Text` is `ToUInt32()` in hundredths of a second, because `ToString()` gives a `TimeSpan` text. Other types use `ToString()`.
 * Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged.
 
-**SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker:
+**SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker until P3.1 builds it:
 
 * v2c probe: `Messenger.Get` for `sysObjectID.0`.
 * v3: one engine discovery per device (`Messenger.GetNextDiscovery` with `GetBulkRequestPdu`, then `GetResponse`). Its report serves the probe and every walk.
@@ -731,7 +733,7 @@ ICMP worker for the `Ping` method, per item:
 ```
 
 * User overrides: `mira.config.psd1` in the data root, or `-ConfigPath`. Loaded with `Import-PowerShellDataFile` (no code execution), deep-merged over defaults.
-* `Test-MiraConfiguration` validates types and ranges and reports the full key path in errors (`Snmp.TimeoutMs must be between 100 and 60000, got 0`). Invalid config is fatal: `CONFIG_INVALID`.
+* `Test-MiraConfiguration` validates types and ranges and reports the full key path in errors (`Snmp.TimeoutMs must be between 100 and 60000, got 0`). Invalid config is fatal: `CONFIG_INVALID`. `Snmp.DeviceTimeBudgetSeconds` accepts 1 to 3600; 0 is invalid, so a typo cannot turn the budget off.
 * SNMP throttle is deliberately lower than ICMP throttle to avoid overloading weak devices.
 * `Invoke-MiraWithRetry`: attempts = 1 + `Retries`, delay `BackoffBaseMs * 2^n` plus random jitter of up to 100 ms. Inside parallel workers the same logic is inlined (module functions are not available there).
 
@@ -770,12 +772,14 @@ ICMP worker for the `Ping` method, per item:
 | Unit | `tests/Unit` | Windows + Linux CI | none, all transport mocked | Parsing, identity, diff, topology, report model, config, scope, logging |
 | Contract | `tests/Contract` | Windows + Linux CI | none | Every provider and storage backend meets its contract |
 | Build | `tests/Build` | Windows + Linux CI | none | The built module loads, exports exactly the public commands, and runs a mocked smoke scan |
+| Lab | `tests/Lab` | Windows + Linux CI | none, `sudo` and `ip` mocked | The lab scripts: topology schema, generator output, `lab/requirements.txt` hashes, the guards of `Start-MiraLab.ps1` |
 | Integration | `tests/Integration` | Linux CI | lab range only | End-to-end scans against snmpsim |
 | Browser | `tests/Browser` | Linux CI (integration job) | none (opens a local report file) | Generated report works in a real browser |
 | Performance (informational) | `tests/Performance` | Manual / nightly | none (generated data) or lab | Timings recorded, not gating |
 
 ### 7.2 The lab (snmpsim)
 
+* **A separate test environment**: the lab imports nothing from `src/` or `tests/`, and neither the module nor its unit and contract tests read `lab/`. Only lab-based tests and tools read the lab's data and credentials (`lab/credentials.psd1`, `lab/topologies/`, `lab/out/` with `lab.manifest.json` and `expected.json`): the tests of the lab scripts in `tests/Lab`, the integration, browser and performance tests, `build.ps1 -Task IntegrationTest` and the fixture exporter (P4.5). `Analyze` and its check in `tests/Build` only lint the lab scripts as code. Because the lab never uses MIRA code, `expected.json` stays an independent oracle. The lab owns its credentials. They are §7.6 canary values, defined in `lab/credentials.psd1`, and `lab.manifest.json` holds their names only. That includes the wrong v3 password of the `SNMP_AUTH_FAILED` case. Before the first scan, the lab-based tests fail if a credential they read does not start with `MIRA-CANARY-`: otherwise the canary search would pass without checking anything. The lab is still required: the MVP gate (§10) and the integration tests depend on it.
 * **Address range**: `198.18.0.0/15` (RFC 2544 benchmarking range), so lab traffic can never collide with real networks. Subnets: `198.18.1.0/24` management, `198.18.10.0/24` to `198.18.12.0/24` users, `198.18.20.0/24` servers.
 * **Linux network setup** (`lab/Start-MiraLab.ps1`, needs `sudo`):
 
@@ -787,9 +791,14 @@ ICMP worker for the `Ping` method, per item:
   ```
 
   Assigned addresses answer ping, unassigned ones are unreachable. This simulates alive and dead hosts realistically.
-* **SNMP devices**: snmpsim binds to `<deviceIp>:1161` (unprivileged port; MIRA's `Snmp.Port` is set to 1161 in integration tests). PoC 2 decides between one `snmpsim-command-responder` with one `--agent-udpv4-endpoint` per device and transport-based data selection, or one responder process per SNMP device (fallback; fine for up to 20 devices).
+* **SNMP devices**: snmpsim binds to `<deviceIp>:1161` (unprivileged port; MIRA's `Snmp.Port` is set to 1161 in integration tests). One `snmpsim-command-responder` process serves the whole lab (PoC 2, `docs/poc/02-snmpsim-lab.md`). The fallback, one process per device, is not used.
+  * One engine serves every v2c device that uses the lab community, with one `--agent-udpv4-endpoint` per device. Its community is the §7.6 canary community; PoC 2 used `public` only as an example. Data is selected by transport: `<community>.snmprec` registers the community and holds a single `sysName = unmapped-endpoint` record, so a mapping error shows. Each endpoint gets its own file under `<md5(community)>/`, named by its transport ID. PoC 2 tested only plain communities, so P4.2 confirms that a `MIRA-CANARY-` community works as a file name. If it does not, stop and ask: the lab community never falls back to `public`. Endpoints are numbered in command line order and counted on across engines, so the generator and `Start-MiraLab.ps1` use the same order. A router that answers on two addresses gets two endpoints with the same data.
+  * Each device with its own credentials runs as an extra engine with its own data folder: every SNMPv3 device, and the device that accepts only another community. v3 keys reach snmpsim as command line arguments and communities as data file names, and other local users can see both. Lab credentials are therefore only §7.6 canary values, never real ones. `Start-MiraLab.ps1` passes them as an argument array and never writes its command line to output.
+  * snmpsim runs with `--log-level=error`, because at info level it logs SNMPv3 keys in clear text. Its log (`--logging-method=file:`) and its index cache (`--cache-dir`) go under `lab/out/`, as in PoC 2: cache file names and error messages contain the data file path, and so the lab community. `Stop-MiraLab.ps1` removes both.
+  * The lab is ready when every endpoint answers a GET of `sysName` with its own credential, polled with a timeout, as in PoC 2. The lab's SNMP client is pysnmp, already pinned in `lab/requirements.txt`, through a small Python helper in `lab/`; the lab never uses MIRA's SharpSnmpLib. The P4.2 checks below use the same helper. Bound ports are not enough: the first answer can take more than 1 s.
+  * The process answers one request at a time, and a delayed answer blocks every device in it. The slow device therefore never answers one record inside a walk (`wait` above 99999 ms), which blocks nothing. Its probe and `sysName` answer at once, so the readiness poll passes. The walk over that record times out after its retries and logs `SNMP_WALK_PARTIAL` (§5.6), and the device keeps the data of its other walks. That is a different path from the other-community device, which never answers and ends as `SNMP_TIMEOUT`. PoC 2 dropped only a GET answer, so P4.2 confirms that a bulk walk over the dropped record gets no answer either, and that every other device keeps answering. If not, stop and ask. A separate integration case runs the SNMP provider on only the slow device, with `Snmp.DeviceTimeBudgetSeconds` set to 3: below the start of the failed walk's last retry (about 4.75 s with the §5.11 defaults), so the budget runs out before the walk ends. It expects `SNMP_DEVICE_BUDGET_EXCEEDED` only (§5.6), and the provider must return within the budget plus one `Snmp.TimeoutMs` and a small margin, so the budget really stops the requests. This is the only test of the budget, because it runs inside the worker, out of reach of unit tests. No record answers late, and `deviation` is not used: it fails on Python 3.12. A device that must answer slowly but still answer needs its own process, and that needs the human's approval.
 * **Generator** `lab/New-MiraLabData.ps1 -Topology lab/topologies/small.json -OutputPath lab/out` produces:
-  * one `.snmprec` file per SNMP device (system group, ifTable, ifXTable, ipAddrTable, ipForwarding, LLDP local and remote tables, bridge base address, ENTITY-MIB chassis entries, router ARP tables);
+  * the snmpsim data in the layout above, with one `.snmprec` file per endpoint (system group, ifTable, ifXTable, ipAddrTable, ipForwarding, LLDP local and remote tables, bridge base address, ENTITY-MIB chassis entries, router ARP tables);
   * `lab.manifest.json` (addresses to assign, endpoints, credentials **names** only);
   * `expected.json`: the oracle for integration tests (expected devices, merged identities, links, levels, counts).
 * **`small` topology** (MVP gate: at least 50 simulated devices over several subnets):
@@ -806,10 +815,10 @@ ICMP worker for the `Ping` method, per item:
   | Hosts only in router ARP (ping blocked) | 20 | |
   | **Total** | **55** | 4 user/server subnets plus management |
 
-  Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device (snmpsim delay variation) that must hit the timeout path, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3 authPriv device plus one v3 device with a wrong password configured in the test credential (`SNMP_AUTH_FAILED`), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
+  Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device that never completes one walk (see above) and must end with `SNMP_WALK_PARTIAL` only, or with `SNMP_DEVICE_BUDGET_EXCEEDED` only in the run with a low budget, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3 authPriv device plus one v3 device with a wrong password configured in the test credential (also from `lab/credentials.psd1`, `SNMP_AUTH_FAILED`), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
 * **`small-v2` topology** for history tests: one host removed, one host added, one host with a new IP but the same MAC, a printer with a new `sysDescr` (firmware), a server with a lower uptime (reboot), one access switch moved to the other distribution switch.
 * **`small-nolldp` topology**: `small` with all LLDP data removed, to prove the free-layout fallback.
-* **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report.
+* **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report. The generator writes it as plain JSON without MIRA code. The performance test loads it through MIRA's storage, which checks it against the snapshot schema.
 
 ### 7.3 Unit test conventions (Pester 6)
 
@@ -827,7 +836,7 @@ ICMP worker for the `Ping` method, per item:
 * **Guard against silently missing tests**, whatever the runner: the `UnitTest` and `IntegrationTest` tasks fail when the Pester result has a failed or not-run container (`FailedContainersCount`), or when the number of executed tests drops below the count recorded in `tests/expected-test-count.txt` (updated deliberately in the same PR that adds or removes tests).
 * Private functions are tested with `InModuleScope Mira { ... }`.
 * Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls.
-* Module tests mock only those two boundaries. Tests of `build/build.ps1` in `tests/Build` may also mock external tools that would use the network, install software or nest Pester: `Invoke-WebRequest`, `Install-PSResource`, `Invoke-ScriptAnalyzer`, `Invoke-Pester`, and `Import-Module` for Pester.
+* Module tests mock only those two boundaries. Tests of `build/build.ps1` in `tests/Build` may also mock external tools that would use the network, install software or nest Pester: `Invoke-WebRequest`, `Install-PSResource`, `Invoke-ScriptAnalyzer`, `Invoke-Pester`, and `Import-Module` for Pester. Tests of the lab scripts in `tests/Lab` may also mock `sudo`, `ip` and the start of the snmpsim process.
 * Fixtures in `tests/Fixtures/snmp/*.json` use the same varbind shape the worker returns, so fixtures and live data are interchangeable. `tests/Helpers/Export-MiraSnmpFixture.ps1` records them from the lab.
 * For commands that do not exist on the test platform (`Get-NetNeighbor` on Linux, later `Get-ADComputer`), define an empty stub function in `BeforeAll` and mock it.
 * Data-driven tests use `-ForEach`.
@@ -911,8 +920,8 @@ Plain PowerShell (no InvokeBuild, native first). Tasks, run in the order given:
 | `Bootstrap` | Installs pinned Pester and PSScriptAnalyzer with `Install-PSResource -Name <n> -Version '[<exact>]' -Repository PSGallery -TrustRepository -Scope CurrentUser` if missing |
 | `Fetch` | Downloads SharpSnmpLib (NuGet flat container) and vis-network (npm tarball) into `.cache/`, verifies SHA-256 against `dependencies.psd1`, extracts the needed files and their license texts |
 | `Build` | Creates `out/Mira/` (the version lives in the manifest and in the zip name, not in the folder): merges `Private`, `Providers`, `Storage`, `Public` into one `Mira.psm1` (starting with `Set-StrictMode -Version 3.0`, files sorted, each preceded by a comment with its source path, ending with `Initialize-MiraModule` from P1.3 on, see §8.2), copies manifest, formats, data, help, `lib/`, `Data/report/vendor/`, `LICENSE` and `THIRD-PARTY-NOTICES.md`; asserts `FunctionsToExport` equals the file names in `Public/`; before writing anything, checks that every fetched file matches its entry in the hash-checked package in `.cache/` and that the folders of the fetched files hold no file `dependencies.psd1` does not name |
-| `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab` and `tests`; fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts. Runs in two passes as a temporary workaround (see below) |
-| `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract` and `tests/Build`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura line coverage of `src/Mira` in `out/test-results/coverage.xml`; fails below 80 % on the core folders and prints the whole-module figure (§7.5) |
+| `Analyze` | `Invoke-ScriptAnalyzer -Recurse -Settings build/PSScriptAnalyzerSettings.psd1` on `src`, `build`, `lab`, `tests` and `poc` (skipped while the folder does not exist, so a later PoC is checked again); fails on Error or Warning. `PSAvoidUsingWriteHost` is excluded only for `build` and `lab` scripts; `poc` scripts get the rules of module and test code. Runs in two passes as a temporary workaround (see below) |
+| `UnitTest` | Pester 6 on `tests/Unit`, `tests/Contract`, `tests/Build` and (from P4.1 on) `tests/Lab`, NUnit XML output in `out/test-results`, fails on a failed test, a failed container or fewer tests than `tests/expected-test-count.txt` (§7.3). From P0.9 on also Cobertura line coverage of `src/Mira` in `out/test-results/coverage.xml`; fails below 80 % on the core folders and prints the whole-module figure (§7.5) |
 | `IntegrationTest` | Pester on `tests/Integration` (expects a running lab, refuses to run if the lab manifest is missing); keeps the generated reports in `out/test-results/reports` for the browser tests |
 | `Package` | `out/Mira-<version>.zip` containing the `Mira` folder, plus `SHA256SUMS.txt` |
 
@@ -1127,7 +1136,7 @@ Goal: repository, build and CI work end to end, and every provisional technology
 | P0.4 | **PoC 1 SharpSnmpLib**: load via `RequiredAssemblies` on Windows and Linux; v2c walk; v3 authPriv walk against snmpsim; types usable inside `ForEach-Object -Parallel`; list which auth/priv algorithms the pinned version supports | M | Record written; fallback (Net-SNMP CLI) only if loading or v3 fails |
 | P0.5 | **PoC 2 snmpsim lab**: dummy interface + blackhole route; hand-written `.snmprec` with LLDP data; several devices on separate IPs; one responder with multiple endpoints vs one process per device; v3 user on one device; delay variation | M | Record written; chosen launch mode documented |
 | P0.6 | **PoC 3 ICMP sweep**: `Test-Connection`, `Ping.Send` in parallel, `Ping.SendPingAsync` in batches; /24 and /20 in the lab; throttle 16/32/64/128; note how .NET ping behaves on Linux without raw-socket privilege | S | Record with a timing table; default `Icmp.Method` and `ThrottleLimit` chosen from data |
-| P0.7 | **PoC 4 report**: vis-network with 500 generated nodes, hierarchical layout, clustering, offline, under the strict CSP; compare with Cytoscape.js if problems | M | Record; library choice confirmed; screenshot in `docs/poc/` |
+| P0.7 | **PoC 4 report**: vis-network with 500 generated nodes, hierarchical layout, clustering, offline, under the strict CSP; compare with Cytoscape.js if problems | M | Record; library choice confirmed |
 | P0.8 | **PoC 5 JSON scale**: write, read, schema-validate and diff snapshots of 1 000 and 5 000 devices | S | Record with times and file sizes; JSON confirmed or SQLite backend scheduled (it stays behind the storage contract) |
 | P0.9 | **PoC 6 Pester 6**: coverage in CI on both OS with Cobertura output; mocks with parallel code (`ForEach-Object -Parallel`, `Start-ThreadJob`) and the `Invoke-MiraWorker` mock boundary; `Run.Parallel` reliability. Adds Cobertura output and the coverage gate (§7.5) to the `UnitTest` task | S | Record written; coverage file produced; `UnitTest` fails below the coverage target |
 
@@ -1172,11 +1181,11 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P4.1 | Topology JSON schema, `small.json`, `small-v2.json`, `small-nolldp.json`, `large.json` | S | Schema-validated |
-| P4.2 | `New-MiraLabData.ps1`: `.snmprec`, `lab.manifest.json`, `expected.json` | L | Generated data loads in snmpsim; `expected.json` lists 55 devices for `small` |
+| P4.1 | Topology JSON schema, `small.json`, `small-v2.json`, `small-nolldp.json`, `large.json`. Creates `tests/Lab` (§7.1), adds it to `UnitTest` and moves `tests/Build/LabRequirements.Tests.ps1` there | S | Schema-validated; `UnitTest` runs `tests/Lab` with the same test count |
+| P4.2 | `New-MiraLabData.ps1`: `.snmprec`, `lab.manifest.json`, `expected.json` | L | Generated data loads in snmpsim; `expected.json` lists 55 devices for `small`; the two §7.2 checks hold: a `MIRA-CANARY-` community works as a file name, and a bulk walk over the slow device's dropped record gets no answer while every other device keeps answering |
 | P4.3 | `Start-MiraLab.ps1` and `Stop-MiraLab.ps1` (idempotent, refuse to run outside Linux or outside `198.18.0.0/15`) | M | Start, stop, start again works; a second start does not duplicate addresses |
-| P4.4 | Integration job in CI; first test: the SNMP provider returns full data for every SNMP device in the lab except the deliberate failure cases, which carry the expected event codes | S | Green in CI |
-| P4.5 | `tests/Helpers/Export-MiraSnmpFixture.ps1` to refresh unit fixtures from the lab | S | Fixtures regenerated and identical in shape to worker output |
+| P4.4 | Integration job in CI; first test: the SNMP provider returns full data for every SNMP device in the lab except the deliberate failure cases, which carry exactly the expected event codes. Second test: the SNMP provider run on only the slow device with a low `Snmp.DeviceTimeBudgetSeconds` ends with `SNMP_DEVICE_BUDGET_EXCEEDED` within the budget plus one request timeout (§7.2) | S | Green in CI |
+| P4.5 | `tests/Helpers/Export-MiraSnmpFixture.ps1` to refresh unit fixtures from the lab. It refuses to write a fixture that contains `MIRA-CANARY`, because canary values never go into `tests/Fixtures/` | S | Fixtures regenerated and identical in shape to worker output; a fixture with a canary value is refused |
 
 ### Phase 5: Identity and merge
 
@@ -1231,7 +1240,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P10.1 | `README.md`: what MIRA is, requirements, install (download the zip from the GitHub release, verify `SHA256SUMS.txt`, copy the module folder into a `$env:PSModulePath` folder; also works offline), quick start with one command, SNMPv3 example, where files go, troubleshooting, security notes | M | A person who has never seen MIRA can run a lab scan with only the README (MVP gate condition) |
-| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md` | M | `Get-Help <each public command> -Full` shows all sections and two or more examples |
+| P10.2 | `about_Mira`, complete comment-based help, `docs/architecture.md`, `docs/configuration.md` (with disk use per scan for `Storage.SnapshotRetention`, from `docs/poc/05-json-scale.md`), `docs/extending.md` (with a worked example: adding a provider and a vendor profile), `docs/troubleshooting.md`. Remove `poc/`: each record in `docs/poc/` and each `CHANGELOG.md` line that names a PoC script folder links to the scripts at the last commit that has them. `Analyze` keeps `poc` as a target for later PoCs. The `tests/Build/Analyze.Tests.ps1` case for `poc` creates the folder in its test root, so it still proves that `poc` is analyzed, and a new case proves that a missing `poc` is skipped | M | `Get-Help <each public command> -Full` shows all sections and two or more examples; no `poc/` folder; every PoC record and changelog line links to its scripts at a fixed commit; both `Analyze` cases pass |
 | P10.3 | Release workflow (§8.4), tag `v1.0.0` after the gate passes | S | Release with zip and checksums exists |
 
 ---
@@ -1319,7 +1328,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | SharpSnmpLib extends AES-192/256 keys only the Reeder way, so SHA-1 with AES-192 or AES-256 fails against Blumenthal agents (§5.6) | `SNMP_AUTH_FAILED` with `usmStatsDecryptionErrors`, PoC 1 | The device uses SHA-256 or longer, or AES-128. Later: a SharpSnmpLib release with Blumenthal support |
 | vis-network too slow or blocked by CSP | PoC 4: did not occur. vis-network 10.1.5 runs under the §5.9 policy in Firefox 161 and Chrome 161 and draws 600 visible nodes in under 3 ms per frame. The layout was the slow part: hierarchical physics took 10 s for 500 nodes, and a hierarchical layout of every node of a topology the size of the `large` lab (5 600 nodes) took 38 s. With physics off and endpoints collapsed per subnet (§5.9), the first draw takes 7 ms for 500 nodes and 1.5 s for 5 600. Still slow at that size: opening a subnet of 50 endpoints took 2.9 s, because vis-network lays out every node again for the added edges and again for the added nodes (`docs/poc/04-report.md`) | Cytoscape.js |
 | JSON too slow or large at scale | PoC 5: did not occur. At 5 000 devices a snapshot is 16.3 MB and saves in 0.8 s. One load takes 4.2 s, 2.3 s of it Test-Json, and two loads plus the diff take 8.5 s (`docs/poc/05-json-scale.md`). Remaining signal: P9.5 with the `large` snapshot | SQLite backend behind the storage contract (dev dependency decision needs approval) |
-| snmpsim cannot serve many devices from one process | PoC 2 | One process per SNMP device |
+| snmpsim cannot serve many devices from one process | PoC 2: did not occur. One process served 66 devices with 46 MB and started them in 10.6 s, against 2.6 GB and 21.3 s for one process per device. It answers one request at a time, so 25 parallel walks take 0.42 s instead of 0.21 s, and a delayed answer blocks every device (§7.2, `docs/poc/02-snmpsim-lab.md`) | One process per SNMP device |
 | PSScriptAnalyzer crashes or hangs at random: rules that run in parallel share command metadata, which is not thread-safe (seen in 1.24.0 and 1.25.0) | `Analyze` fails with `NullReferenceException` or hangs, P0.2 | Temporary workaround in §8.1 (two passes, no `Export-ModuleMember` in analyzed scripts) until a release contains PSScriptAnalyzer pull requests 2206 and 2304 |
 | Devices that expose LLDP only through the newer LLDP-V2-MIB (IEEE 802.1AB-2009, `1.3.111.2.802.1.1.13`) instead of the classic LLDP-MIB (`1.0.8802.1.1.2`) | Real-world use after the MVP | Add the V2 tables through a vendor profile. Column numbers come from the profile, but the V2 remote table has a different index (it adds a destination MAC address index), so the index decoder needs a V2 variant |
 | LLDP data too hard to generate correctly | P4.2 | Record real `.snmprec` from a single lldpd/net-snmp VM and parametrize it |

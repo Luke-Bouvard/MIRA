@@ -42,8 +42,6 @@ Confirmed, or fallback taken. One paragraph on why, based on the results.
 Defaults chosen (for example Icmp.Method, ThrottleLimit), plan sections to update, follow-up tasks.
 ```
 
-Screenshots (PoC 4) go next to the record as `docs/poc/04-report.png`.
-
 ## Finish
 
 Commit the scripts and the record, mention the decision in the PR title or summary, and use `/open-pr`.

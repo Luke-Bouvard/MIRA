@@ -53,7 +53,7 @@ Does vis-network render a 500-node topology offline, with a hierarchical layout 
 
   All modes use `edges: { smooth: false }` and stop the simulation once stabilization ends. A free layout with endpoints on demand was not built. "Free, clustered, one refresh" stands in for it, because both start with the same 35 or 600 visible nodes.
 * Measurements per run: time of the `vis.Network` constructor, time of the clustering calls, time from the start of the constructor to the first `afterDrawing` event (first draw) and to `stabilizationIterationsDone`, stabilization iterations, visible nodes, and the average time between `beforeDrawing` and `afterDrawing` during a 2-second animated pan (draw time per frame). The pan frame rate is also recorded, but the 120 Hz display caps it.
-* Runs: on the 500 page, **Run all** ran every mode three times, and the tables show the median of those three. Runs started by a single button, for the screenshots, are not counted. On the 5 600 page the two fastest modes ran three times. The four slow modes ran once, because a run took up to 86 s and they differ from the fast modes by a factor of 7 to 60. The 5 600 results come from three versions of the page with the same measurement code.
+* Runs: on the 500 page, **Run all** ran every mode three times, and the tables show the median of those three. Runs started by a single button are not counted. On the 5 600 page the two fastest modes ran three times. The four slow modes ran once, because a run took up to 86 s and they differ from the fast modes by a factor of 7 to 60. The 5 600 results come from three versions of the page with the same measurement code.
 
 ## Results
 

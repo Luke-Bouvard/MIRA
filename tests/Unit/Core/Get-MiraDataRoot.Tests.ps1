@@ -58,12 +58,23 @@ Describe 'Get-MiraDataRoot' {
         Test-Path -LiteralPath (Join-Path -Path $TestDrive -ChildPath 'not-created') | Should-BeFalse
     }
 
-    It 'rejects a MIRA_HOME outside the file system' {
-        $env:MIRA_HOME = 'Env:\MIRA_TEST_NOT_A_FOLDER'
+    It 'rejects a MIRA_HOME <Case> with CONFIG_INVALID' -ForEach @(
+        @{ Case = 'outside the file system'; Value = 'Env:\MIRA_TEST_NOT_A_FOLDER'; HasInner = $false }
+        @{ Case = 'on a drive that does not exist'; Value = 'MiraNoSuchDrive:\mira'; HasInner = $true }
+    ) {
+        $env:MIRA_HOME = $Value
+        $record = $null
 
-        $message = Get-MiraTestErrorMessage -ScriptBlock { InModuleScope $MiraModuleName { Get-MiraDataRoot } }
+        try {
+            $null = InModuleScope $MiraModuleName { Get-MiraDataRoot }
+        } catch {
+            $record = $_
+        }
 
-        $message | Should-BeLikeString '*MIRA_HOME*file system*'
+        $record | Should-NotBeNull
+        $record.FullyQualifiedErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $record.Exception.Message | Should-BeLikeString "*MIRA_HOME*$Value*file system*"
+        ($null -ne $record.Exception.InnerException) | Should-Be $HasInner
     }
 }
 
@@ -80,6 +91,8 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
     It 'warns once when the folder is readable by other users and leaves its mode unchanged' {
         $folder = Join-Path -Path $TestDrive -ChildPath 'shared-home'
         $null = [System.IO.Directory]::CreateDirectory($folder, $openMode)
+        # The umask may strip bits at creation, so set the mode explicitly for this setup.
+        [System.IO.File]::SetUnixFileMode($folder, $openMode)
         $env:MIRA_HOME = $folder
 
         $firstWarning = @(InModuleScope $MiraModuleName { Get-MiraDataRoot } 3>&1 | Where-Object -FilterScript { $_ -is [System.Management.Automation.WarningRecord] })

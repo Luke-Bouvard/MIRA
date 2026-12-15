@@ -51,13 +51,16 @@ function Get-MiraDataRoot {
     $provider = $null
     $drive = $null
     $resolved = $null
+    $resolveError = $null
     try {
         $resolved = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($customHome, [ref]$provider, [ref]$drive)
     } catch [System.Management.Automation.SessionStateException] {
+        # Rethrown below as the inner exception of the CONFIG_INVALID error.
+        $resolveError = $_.Exception
         $provider = $null
     }
     if ($null -eq $provider -or $provider.Name -ne 'FileSystem') {
-        $exception = [System.ArgumentException]::new("MIRA_HOME '$customHome' is not a folder on the file system. Set it to a folder path, for example `$env:MIRA_HOME = '/srv/mira'.")
+        $exception = [System.ArgumentException]::new("MIRA_HOME '$customHome' is not a folder on the file system. Set it to a folder path, for example `$env:MIRA_HOME = '/srv/mira'.", $resolveError)
         $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new($exception, 'CONFIG_INVALID', [System.Management.Automation.ErrorCategory]::InvalidArgument, $customHome))
     }
     $root = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($resolved))

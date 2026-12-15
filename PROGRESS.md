@@ -40,7 +40,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | Done | `task/p1-1-data-root` | `Get-MiraDataRoot` only resolves the path. `New-MiraDirectory` creates each missing level with mode 700, because .NET sets the mode only on the last folder |
+| P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | Done | `task/p1-1-data-root` | `Get-MiraDataRoot` only resolves the path. `New-MiraDirectory` creates each missing level with mode 700, because .NET sets the mode only on the last folder. Its `CONFIG_INVALID` errors and the readable `MIRA_HOME` warning are inline texts until P1.3 moves them to `New-MiraErrorRecord` and `Mira.Strings.psd1` |
 | P1.2 | Configuration: defaults, deep merge, validation | M | Todo | | |
 | P1.3 | Event catalog, strings, `New-MiraErrorRecord` | S | Todo | | |
 | P1.4 | Logging: queue, `Sync-MiraLog`, redaction, retention | M | Todo | | |

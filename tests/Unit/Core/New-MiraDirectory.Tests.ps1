@@ -90,6 +90,8 @@ Describe 'New-MiraDirectory on Unix' -Skip:$IsWindows {
     It 'leaves the mode of folders that already exist unchanged' {
         $parent = Join-Path -Path $TestDrive -ChildPath 'unix-existing'
         $null = [System.IO.Directory]::CreateDirectory($parent, $openMode)
+        # The umask may strip bits at creation, so set the mode explicitly for this setup.
+        [System.IO.File]::SetUnixFileMode($parent, $openMode)
         $child = Join-Path -Path $parent -ChildPath 'scans'
 
         InModuleScope $MiraModuleName -Parameters @{ Path = $child } { param($Path) New-MiraDirectory -Path $Path }

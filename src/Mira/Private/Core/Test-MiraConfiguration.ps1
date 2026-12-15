@@ -60,6 +60,11 @@ function Test-MiraConfiguration {
         Whole numbers must be Int32 or Int64 values: text such as '2000' and numbers with a
         fraction are invalid. A list setting also accepts a single value.
 
+        Messages show text from the file only for choices and lists, where it helps to find the
+        typo, with control characters replaced by '?' and cut to 40 characters. Text given where a
+        number, a Boolean or a section belongs is named by its type only, so a secret in the wrong
+        place does not show up. Unknown keys are named by their path, never with their value.
+
     .PARAMETER Configuration
         The configuration to check, as Import-PowerShellDataFile returns it.
 
@@ -92,7 +97,19 @@ function Test-MiraConfiguration {
         [string] $Source
     )
 
-    # Describes a value in a message: its text and its type.
+    # Quotes text from the file for a message: control characters become '?', so no escape
+    # sequence reaches the terminal, and long text is cut to 40 characters.
+    $quote = {
+        param([string] $Text)
+        $clean = [System.Text.RegularExpressions.Regex]::Replace($Text, '\p{C}', '?')
+        if ($clean.Length -gt 40) {
+            $clean = $clean.Substring(0, 40) + '...'
+        }
+        "'$clean'"
+    }
+
+    # Describes a value of the wrong type. Text is named only by its type: a secret put in the
+    # wrong place, such as a community, must not show up in the error or in a log.
     $describe = {
         param([AllowNull()] [object] $Value)
         if ($null -eq $Value) {
@@ -100,7 +117,7 @@ function Test-MiraConfiguration {
         }
         $typeName = $Value.GetType().Name
         if ($Value -is [string]) {
-            return "'$Value' ($typeName)"
+            return "text ($typeName)"
         }
         if ($Value -is [System.Collections.IDictionary]) {
             return "a section ($typeName)"
@@ -122,7 +139,8 @@ function Test-MiraConfiguration {
             $userPath = $item.Prefix + $key
             $rule = $null
             if (-not $script:MiraConfigurationRule.TryGetValue($userPath, [ref]$rule)) {
-                Write-Warning -Message "Unknown configuration key '$userPath'$sourceText is ignored. Check its spelling and the section it is in."
+                # CONFIG_UNKNOWN_KEY: inline text until P1.3 moves it to en-US/Mira.Strings.psd1.
+                Write-Warning -Message "Unknown configuration key $(& $quote $userPath)$sourceText is ignored. Check its spelling and the section it is in."
                 continue
             }
 
@@ -155,7 +173,7 @@ function Test-MiraConfiguration {
                 }
                 'Choice' {
                     if ($value -isnot [string] -or $rule.Values -notcontains $value) {
-                        $shown = if ($value -is [string]) { "'$value'" } else { & $describe $value }
+                        $shown = if ($value -is [string]) { & $quote $value } else { & $describe $value }
                         $problem = "$path must be one of $($rule.Values -join ', '), got $shown"
                     }
                 }
@@ -168,12 +186,12 @@ function Test-MiraConfiguration {
                     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                     foreach ($entry in $entries) {
                         if ($entry -isnot [string] -or $rule.Values -notcontains $entry) {
-                            $shown = if ($entry -is [string]) { "'$entry'" } else { & $describe $entry }
+                            $shown = if ($entry -is [string]) { & $quote $entry } else { & $describe $entry }
                             $problem = "$path must only hold $($rule.Values -join ', '), got $shown"
                             break
                         }
                         if (-not $seen.Add($entry)) {
-                            $problem = "$path holds '$entry' more than once"
+                            $problem = "$path holds $(& $quote $entry) more than once"
                             break
                         }
                     }
@@ -181,7 +199,7 @@ function Test-MiraConfiguration {
                 'NameList' {
                     foreach ($entry in @($value)) {
                         if ($entry -isnot [string] -or [string]::IsNullOrWhiteSpace($entry)) {
-                            $shown = if ($entry -is [string]) { "'$entry'" } else { & $describe $entry }
+                            $shown = if ($entry -is [string]) { & $quote $entry } else { & $describe $entry }
                             $problem = "$path must only hold names, addresses or ids that are not empty, got $shown"
                             break
                         }
@@ -193,6 +211,7 @@ function Test-MiraConfiguration {
             }
 
             if ($null -ne $problem) {
+                # CONFIG_INVALID: inline text until P1.3 moves it to en-US/Mira.Strings.psd1.
                 $valid = $false
                 Write-Error -Message $problem -ErrorId 'CONFIG_INVALID' -Category InvalidData -TargetObject $path
             }

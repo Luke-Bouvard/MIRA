@@ -2,6 +2,7 @@ BeforeAll {
     Import-Module -Name "$PSScriptRoot/../../Helpers/TestHelpers.psm1" -Force
     Import-MiraTestModule
     $script:previousHome = $env:MIRA_HOME
+    $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
     $script:defaultsPath = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Data/defaults.psd1"
 
     function Invoke-TestGetConfiguration {
@@ -131,6 +132,16 @@ Describe 'Get-MiraConfiguration' {
         $record.Exception.Message | Should-BeLikeString "*'$configPath'*not found*"
     }
 
+    It 'fails with CONFIG_INVALID when mira.config.psd1 in the data root is a folder' {
+        $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
+        $folder = Initialize-MiraTestFolder -Path (Join-Path -Path $env:MIRA_HOME -ChildPath 'mira.config.psd1') -Mode '700'
+
+        $record = Get-TestConfigurationError
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-BeLikeString "*'$folder' is not a file*"
+    }
+
     It 'fails with CONFIG_INVALID when -ConfigPath is a folder' {
         $record = Get-TestConfigurationError -ConfigPath $TestDrive
 
@@ -147,6 +158,16 @@ Describe 'Get-MiraConfiguration' {
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-BeLikeString "*'$configPath' is not a valid PowerShell data file: line *"
         $record.Exception.Message | Should-NotBeLikeString '*..*'
+    }
+
+    It 'replaces control characters from the file in the syntax error' {
+        $configPath = Join-Path -Path $TestDrive -ChildPath 'control.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ Snmp = `e[2J }"
+
+        $record = Get-TestConfigurationError -ConfigPath $configPath
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-NotMatchString '\p{C}'
     }
 
     It 'fails with CONFIG_INVALID for a file that is not a hashtable' {

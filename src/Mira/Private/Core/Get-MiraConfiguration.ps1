@@ -43,7 +43,8 @@ function Get-MiraConfiguration {
         [string] $ConfigPath
     )
 
-    # Stops the function with a CONFIG_INVALID error about the given file.
+    # Stops the function with a CONFIG_INVALID error about the given file. The texts stay inline
+    # until P1.3 moves them to New-MiraErrorRecord and en-US/Mira.Strings.psd1.
     $fail = {
         param([string] $Message, [System.Management.Automation.ErrorCategory] $Category, [string] $Path)
         $exception = [System.InvalidOperationException]::new($Message)
@@ -59,7 +60,9 @@ function Get-MiraConfiguration {
             $parseErrors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$parseErrors)
             $reason = if (@($parseErrors).Count -gt 0) {
-                "line $($parseErrors[0].Extent.StartLineNumber): $($parseErrors[0].Message.TrimEnd('.'))"
+                # The parser message can quote text from the file: no control character reaches the terminal.
+                $parserMessage = [System.Text.RegularExpressions.Regex]::Replace($parseErrors[0].Message.TrimEnd('.'), '\p{C}', '?')
+                "line $($parseErrors[0].Extent.StartLineNumber): $parserMessage"
             } elseif ($_.FullyQualifiedErrorId -like 'CouldNotParseAsPowerShellDataFileNoHashtableRoot*') {
                 'it does not hold a hashtable'
             } else {
@@ -90,8 +93,10 @@ function Get-MiraConfiguration {
         $userPath = $resolved
     } else {
         $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
-        if (Test-Path -LiteralPath $candidate) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $userPath = $candidate
+        } elseif (Test-Path -LiteralPath $candidate) {
+            & $fail "Configuration file '$candidate' is not a file. Remove or rename it, or put the configuration in a file with that name." InvalidData $candidate
         }
     }
 

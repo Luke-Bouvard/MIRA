@@ -178,11 +178,11 @@ Describe 'Test-MiraConfiguration' {
     }
 
     It 'rejects <Case>' -ForEach @(
-        @{ Case = 'a whole number written as text'; Path = 'Snmp.TimeoutMs'; Value = '2000'; Expected = "Snmp.TimeoutMs must be a whole number, got '2000' (String)" }
+        @{ Case = 'a whole number written as text'; Path = 'Snmp.TimeoutMs'; Value = '2000'; Expected = 'Snmp.TimeoutMs must be a whole number, got text (String)' }
         @{ Case = 'a number with a fraction'; Path = 'Snmp.TimeoutMs'; Value = 1.5; Expected = 'Snmp.TimeoutMs must be a whole number, got 1.5 (Double)' }
         @{ Case = 'a Boolean for a number'; Path = 'Snmp.Retries'; Value = $true; Expected = 'Snmp.Retries must be a whole number, got True (Boolean)' }
         @{ Case = 'an empty value for a number'; Path = 'Icmp.TimeoutMs'; Value = $null; Expected = 'Icmp.TimeoutMs must be a whole number, got $null' }
-        @{ Case = 'text for a Boolean'; Path = 'Parallel'; Value = 'yes'; Expected = "Parallel must be `$true or `$false, got 'yes' (String)" }
+        @{ Case = 'text for a Boolean'; Path = 'Parallel'; Value = 'yes'; Expected = "Parallel must be `$true or `$false, got text (String)" }
         @{ Case = 'a number for a Boolean'; Path = 'Arp.Enabled'; Value = 1; Expected = "Arp.Enabled must be `$true or `$false, got 1 (Int32)" }
         @{ Case = 'an unknown ICMP method'; Path = 'Icmp.Method'; Value = 'Fast'; Expected = "Icmp.Method must be one of PingAsync, Ping, TestConnection, got 'Fast'" }
         @{ Case = 'a list for a single choice'; Path = 'Icmp.Method'; Value = @('Ping'); Expected = 'Icmp.Method must be one of PingAsync, Ping, TestConnection, got a list (Object[])' }
@@ -248,6 +248,44 @@ Describe 'Test-MiraConfiguration' {
 
         $outcome.Result | Should-BeFalse
         $outcome.Errors[0].Exception.Message | Should-Be 'Snmp.Port must be a whole number, got a section (Hashtable)'
+    }
+
+    It 'does not show text given for <Path> in the error' -ForEach @(
+        @{ Path = 'Snmp' }
+        @{ Path = 'Snmp.TimeoutMs' }
+        @{ Path = 'Arp.Enabled' }
+    ) {
+        $outcome = Invoke-TestConfiguration -Configuration (ConvertTo-TestConfiguration -Path $Path -Value 'MIRA-CANARY-config')
+
+        $outcome.Errors.Count | Should-Be 1
+        $outcome.Errors[0].Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+    }
+
+    It 'names an unknown key without its value' {
+        $outcome = Invoke-TestConfiguration -Configuration @{ Snmp = @{ Community = 'MIRA-CANARY-config' } }
+
+        $outcome.Warnings.Count | Should-Be 1
+        $outcome.Warnings[0].Message | Should-BeLikeString "*'Snmp.Community'*"
+        $outcome.Warnings[0].Message | Should-NotBeLikeString '*MIRA-CANARY*'
+    }
+
+    It 'replaces control characters in a value it shows and cuts it to 40 characters' {
+        $value = "Fast`e[2J`n" + ('x' * 60)
+
+        $outcome = Invoke-TestConfiguration -Configuration @{ Icmp = @{ Method = $value } }
+
+        $message = $outcome.Errors[0].Exception.Message
+        $message.Contains("got 'Fast?[2J?xxxx") | Should-BeTrue
+        $message | Should-BeLikeString "*x...'"
+        $message | Should-NotMatchString '\p{C}'
+        $message.Length | Should-BeLessThan 120
+    }
+
+    It 'replaces control characters in an unknown key' {
+        $outcome = Invoke-TestConfiguration -Configuration @{ "Colour`e[2J" = 'blue' }
+
+        $outcome.Warnings[0].Message.Contains("'Colour?[2J'") | Should-BeTrue
+        $outcome.Warnings[0].Message | Should-NotMatchString '\p{C}'
     }
 
     It 'names the source file in warnings when given' {

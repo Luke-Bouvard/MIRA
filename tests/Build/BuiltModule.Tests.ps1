@@ -40,6 +40,19 @@ Describe 'Built module in out/' {
         $config['Icmp']['Method'] | Should-Be 'PingAsync'
     }
 
+    It 'checks a configuration file against its rules' {
+        $validPath = Join-Path -Path $TestDrive -ChildPath 'valid.psd1'
+        Set-Content -LiteralPath $validPath -Value '@{ Snmp = @{ TimeoutMs = 5000 } }'
+        $invalidPath = Join-Path -Path $TestDrive -ChildPath 'invalid.psd1'
+        Set-Content -LiteralPath $invalidPath -Value '@{ Snmp = @{ TimeoutMs = 0 } }'
+
+        $config = InModuleScope $MiraModuleName -Parameters @{ Path = $validPath } { param($Path) Get-MiraConfiguration -ConfigPath $Path }
+        $message = Get-MiraTestErrorMessage -ScriptBlock { InModuleScope $MiraModuleName -Parameters @{ Path = $invalidPath } { param($Path) Get-MiraConfiguration -ConfigPath $Path } }
+
+        $config['Snmp']['TimeoutMs'] | Should-Be 5000
+        $message | Should-BeLikeString '*Snmp.TimeoutMs must be between 100 and 60000, got 0*'
+    }
+
     It 'loads SharpSnmpLib through RequiredAssemblies' {
         $manifestData.RequiredAssemblies | Should-BeCollection -Expected @('lib/SharpSnmpLib.dll')
         $assembly = [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'SharpSnmpLib' }

@@ -89,13 +89,13 @@ try {
             }
         }
 
-        # 3. sudo only for the lab interface and the firewall script.
+        # 3. sudo only for the lab interface, the firewall script and its block record.
         if ($segment -match '(?<![\w-])sudo\s+(.*)$') {
             $sudoRest = $Matches[1].Trim()
             $okLab = $sudoRest -match '^ip\s+(-\w+\s+)*(link|addr|address|route)\b'
-            $okFirewall = $sudoRest -match '^/usr/local/bin/init-firewall\.sh\s*$'
+            $okFirewall = $sudoRest -match '^/usr/local/bin/(init-firewall|mira-fw-blocked)\.sh\s*$'
             if (-not ($okLab -or $okFirewall)) {
-                $reasons.Add('sudo is limited to the lab interface (sudo ip link|addr|route on mira-lab0) and sudo /usr/local/bin/init-firewall.sh.')
+                $reasons.Add('sudo is limited to the lab interface (sudo ip link|addr|route on mira-lab0), sudo /usr/local/bin/init-firewall.sh and sudo /usr/local/bin/mira-fw-blocked.sh.')
             }
         }
         if ($first -match '^(su|doas|iptables|ip6tables|ipset|nft|iptables-restore|ip6tables-restore)$') {
@@ -205,7 +205,7 @@ try {
             $segment -match '(?i)(Get-ChildItem|gci|dir|ls)\s+env:' -or
             $segment -match '(?i)GetEnvironmentVariables\s*\(' -or
             $segment -match '/proc/\S*environ' -or
-            $segment -match '\.config/gh/|\.credentials\.json|\.ssh/') {
+            $segment -match '\.config/gh/|/dev/shm/|\.credentials\.json|\.ssh/') {
             $reasons.Add('This command could expose tokens or credentials. Read only the variables you need by name, and never tokens.')
         }
 

@@ -35,12 +35,13 @@ RUN set -eux; \
 
 # Firewall script and allowlist live in the image, outside the workspace, so the agent cannot change them.
 COPY init-firewall.sh /usr/local/bin/init-firewall.sh
+COPY mira-fw-blocked.sh /usr/local/bin/mira-fw-blocked.sh
 COPY allowed-domains.txt /usr/local/etc/mira/allowed-domains.txt
 COPY sudoers-mira /etc/sudoers.d/mira
 
 # The base image gives the user unrestricted passwordless sudo. Replace it with the narrow rules in sudoers-mira.
 RUN rm -f "/etc/sudoers.d/${USERNAME}" \
-    && chmod 0755 /usr/local/bin/init-firewall.sh \
+    && chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/mira-fw-blocked.sh \
     && chmod 0644 /usr/local/etc/mira/allowed-domains.txt \
     && chmod 0440 /etc/sudoers.d/mira \
     && visudo -cf /etc/sudoers.d/mira \
@@ -56,5 +57,12 @@ RUN mkdir -p /commandhistory && touch /commandhistory/.bash_history \
 RUN mkdir -p "/home/${USERNAME}/.claude" \
     && chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.claude" \
     && chmod 0700 "/home/${USERNAME}/.claude"
+
+# GitHub CLI sign-in: ~/.config/gh points to /dev/shm/gh, which is in memory only and gone when the
+# container stops. post-start.sh creates the folder and signs in from .env on every start, so the
+# token is never written to the container's disk or to a Docker volume.
+RUN mkdir -p "/home/${USERNAME}/.config" \
+    && ln -sfn /dev/shm/gh "/home/${USERNAME}/.config/gh" \
+    && chown -R -h "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config"
 
 USER ${USERNAME}

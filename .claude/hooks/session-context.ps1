@@ -83,8 +83,17 @@ try {
     }
 
     if ($source -in @('startup', 'clear', '')) {
-        if (-not (Get-Command -Name gh -ErrorAction SilentlyContinue) -or -not $env:GH_TOKEN) {
-            $out.Add('* Open PRs: not checked here (gh or GH_TOKEN is missing). /next-task checks before a new task starts.')
+        # gh is signed in through GH_TOKEN or through its own config (post-start.sh signs it in from .env).
+        $ghReady = $false
+        if (Get-Command -Name gh -ErrorAction SilentlyContinue) {
+            $ghReady = [bool]$env:GH_TOKEN
+            if (-not $ghReady) {
+                & gh auth token *> $null
+                $ghReady = ($LASTEXITCODE -eq 0)
+            }
+        }
+        if (-not $ghReady) {
+            $out.Add('* Open PRs: not checked here (gh is missing or not signed in). /next-task checks before a new task starts.')
         } else {
             $job = Start-ThreadJob -ScriptBlock {
                 Set-Location -LiteralPath $using:projectDir

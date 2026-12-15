@@ -11,6 +11,11 @@
 # through the network, so the editor does not need a rule here.
 # IPv6 is limited to loopback. If IPv6 is configured but ip6tables does not work, the script fails.
 #
+# Every rejected IPv4 destination (address, protocol and port) is recorded in the ipset
+# mira-blocked, so you can check what the firewall stopped: sudo /usr/local/bin/mira-fw-blocked.sh.
+# The kernel log is not used: containers usually cannot write to it or read it.
+# The record lasts until the container stops. Rerunning this script keeps it.
+#
 # Runs as root from postStartCommand. Run again with sudo to refresh resolved addresses.
 set -euo pipefail
 IFS=$'\n\t'
@@ -18,6 +23,7 @@ IFS=$'\n\t'
 DOMAINS_FILE=/usr/local/etc/mira/allowed-domains.txt
 LAB_RANGE=198.18.0.0/15
 SET=mira-allowed
+BLOCKED=mira-blocked
 
 log() { echo "init-firewall: $*"; }
 
@@ -35,6 +41,7 @@ iptables -t nat -X
 iptables -t mangle -F
 iptables -t mangle -X
 ipset destroy "$SET" 2>/dev/null || true
+ipset create "$BLOCKED" hash:ip,port -exist
 
 if [ -n "$docker_dns_rules" ]; then
     iptables -t nat -N DOCKER_OUTPUT 2>/dev/null || true
@@ -48,6 +55,7 @@ iptables -A OUTPUT -o lo -j ACCEPT
 iptables -A INPUT -i mira-lab0 -j ACCEPT
 iptables -A OUTPUT -o mira-lab0 -j ACCEPT
 # The lab range never leaves through another interface.
+iptables -A OUTPUT -d "$LAB_RANGE" -j SET --add-set "$BLOCKED" dst,dst
 iptables -A OUTPUT -d "$LAB_RANGE" -j REJECT --reject-with icmp-net-unreachable
 
 iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
@@ -90,6 +98,7 @@ while read -r line; do
     done
 done < "$DOMAINS_FILE"
 
+iptables -A OUTPUT -j SET --add-set "$BLOCKED" dst,dst
 iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 
 # IPv6: loopback only. Fail closed when IPv6 has a non-loopback address but cannot be filtered.
@@ -119,4 +128,9 @@ if ! curl -fsS --connect-timeout 10 https://api.github.com/zen >/dev/null; then
     log "FAILED: api.github.com is not reachable"
     exit 1
 fi
+# The two probes above are blocked on purpose: keep them out of the record.
+for ip in $(dig +short +time=3 +tries=2 A example.com | grep -E '^[0-9.]+$' || true); do
+    ipset -exist del "$BLOCKED" "$ip,tcp:443"
+done
+ipset -exist del "$BLOCKED" "1.1.1.1,icmp:echo-request"
 log "done: $(ipset list "$SET" | sed -n '/^Members:/,$p' | tail -n +2 | wc -l) allowed address entries"

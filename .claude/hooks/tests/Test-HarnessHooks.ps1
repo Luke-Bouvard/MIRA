@@ -106,6 +106,9 @@ try {
     Write-Information -MessageData 'guard-bash sudo, dependencies, secrets, files' -InformationAction Continue
     Assert-Bash -Command 'sudo ip link add mira-lab0 type dummy' -Expect allow -Why 'sudo ip for lab'
     Assert-Bash -Command 'sudo /usr/local/bin/init-firewall.sh' -Expect allow -Why 'sudo firewall refresh'
+    Assert-Bash -Command 'sudo /usr/local/bin/mira-fw-blocked.sh' -Expect allow -Why 'sudo firewall block record'
+    Assert-Bash -Command 'sudo /usr/local/bin/mira-fw-blocked.sh --flush' -Expect deny -Why 'sudo block record with arguments'
+    Assert-Bash -Command 'cat /dev/shm/gh/hosts.yml' -Expect deny -Why 'gh token in memory'
     Assert-Bash -Command 'sudo iptables -F' -Expect deny -Why 'sudo iptables'
     Assert-Bash -Command 'sudo bash' -Expect deny -Why 'sudo shell'
     Assert-Bash -Command 'iptables -L' -Expect deny -Why 'iptables'

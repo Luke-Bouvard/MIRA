@@ -15,6 +15,8 @@ function New-MiraErrorRecord {
         * Exception: an exception of ExceptionType whose Message is the message text alone, so a
           caller can combine several messages into one.
         * ErrorDetails.Message: the message and the remediation, which PowerShell shows to the user.
+          A message without a closing period, such as one CONFIG_INVALID problem with a key, gets
+          one there.
         * ErrorDetails.RecommendedAction: the remediation text.
 
         The function only builds the record: throw it with $PSCmdlet.ThrowTerminatingError() or
@@ -38,7 +40,8 @@ function New-MiraErrorRecord {
 
     .PARAMETER ExceptionType
         The type of exception to create. The default is System.InvalidOperationException. The type
-        needs a constructor that takes a message and an inner exception.
+        needs a constructor that takes a message, and one that takes a message and an inner
+        exception when InnerException is given.
 
     .PARAMETER InnerException
         The exception that caused this error, kept as the InnerException.
@@ -104,7 +107,9 @@ function New-MiraErrorRecord {
     $constructorArguments = if ($null -eq $InnerException) { [object[]]@($message) } else { [object[]]@($message, $InnerException) }
     $exception = [System.Activator]::CreateInstance($ExceptionType, $constructorArguments)
     $record = [System.Management.Automation.ErrorRecord]::new($exception, $EventCode, $Category, $TargetObject)
-    $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("$message $remediation")
+    # Case messages that are also parts of a longer message have no closing period of their own.
+    $sentence = if ($message -match '[.!?]\z') { $message } else { "$message." }
+    $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("$sentence $remediation")
     $record.ErrorDetails.RecommendedAction = $remediation
     $record
 }

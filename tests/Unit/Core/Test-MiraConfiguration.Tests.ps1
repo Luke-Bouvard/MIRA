@@ -97,6 +97,7 @@ Describe 'Test-MiraConfiguration' {
         $outcome.Errors[0].Exception.Message | Should-Be 'Snmp.TimeoutMs must be between 100 and 60000, got 0'
         ($outcome.Errors[0].FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $outcome.Errors[0].TargetObject | Should-Be 'Snmp.TimeoutMs'
+        "$($outcome.Errors[0])" | Should-Be 'Snmp.TimeoutMs must be between 100 and 60000, got 0. Correct the setting named in the message and run the command again.'
     }
 
     It 'accepts <Path> = <Value> at the edge of its range' -ForEach @(
@@ -261,6 +262,8 @@ Describe 'Test-MiraConfiguration' {
 
         $outcome.Errors.Count | Should-Be 1
         $outcome.Errors[0].Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+        ($outcome.Errors[0] | Out-String) | Should-NotBeLikeString '*MIRA-CANARY*'
+        $outcome.Errors[0].ErrorDetails.RecommendedAction | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'names an unknown key without its value' {

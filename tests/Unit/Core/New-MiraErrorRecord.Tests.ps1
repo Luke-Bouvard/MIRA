@@ -14,6 +14,7 @@ BeforeAll {
                 Remediation = 'Run {0} again.'
                 Cases       = @{
                     Locked = @{ Message = 'Test {0} is locked.'; Remediation = 'Wait for {0}.' }
+                    Part   = @{ Message = '{0} is wrong' }
                 }
             }
             TEXT_ONLY   = @{ Message = 'Only text.' }
@@ -61,6 +62,13 @@ Describe 'New-MiraErrorRecord' {
 
         $record.ErrorDetails.Message | Should-Be 'Test x failed. Run x again.'
         "$record" | Should-Be 'Test x failed. Run x again.'
+    }
+
+    It 'ends a message without a closing period with one before the remediation' {
+        $record = Invoke-WithTestCatalog { New-MiraErrorRecord -EventCode 'TEST_FAILED' -Case 'Part' -ArgumentList 'x' }
+
+        $record.Exception.Message | Should-Be 'x is wrong'
+        "$record" | Should-Be 'x is wrong. Run x again.'
     }
 
     It 'uses the texts of a case' {

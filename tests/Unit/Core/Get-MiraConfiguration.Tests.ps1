@@ -170,6 +170,8 @@ Describe 'Get-MiraConfiguration' {
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-BeLikeString '*syntax error UnexpectedToken at line 1, column 31*'
         $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+        ($record | Out-String) | Should-NotBeLikeString '*MIRA-CANARY*'
+        "$($record.ErrorDetails.RecommendedAction) $($record.Exception.InnerException)" | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'keeps control characters from the file out of a syntax error' {
@@ -190,6 +192,8 @@ Describe 'Get-MiraConfiguration' {
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+        ($record | Out-String) | Should-NotBeLikeString '*MIRA-CANARY*'
+        "$($record.ErrorDetails.RecommendedAction) $($record.Exception.InnerException)" | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'fails with CONFIG_INVALID for a file that is not a hashtable' {

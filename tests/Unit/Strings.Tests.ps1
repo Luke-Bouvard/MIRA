@@ -15,6 +15,7 @@ BeforeDiscovery {
 
 BeforeAll {
     Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
+    Import-MiraTestModule
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
     $script:sourcePath = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$(Get-MiraTestModuleName)"
@@ -130,6 +131,7 @@ BeforeAll {
 }
 
 AfterAll {
+    Remove-Module -Name $MiraModuleName -Force -ErrorAction SilentlyContinue
     $env:MIRA_HOME = $script:previousHome
 }
 

@@ -170,9 +170,9 @@ function Test-MiraConfiguration {
                         $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotInteger' -ArgumentList $path, (& $describe $value) -Category InvalidData -TargetObject $path
                     } elseif ($value -lt $rule.Minimum -or $value -gt $rule.Maximum) {
                         $problem = if ($rule.Minimum -eq $rule.Maximum) {
-                            New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'IntegerNotExact' -ArgumentList $path, $rule.Minimum, $value -Category InvalidData -TargetObject $path
+                            New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'IntegerNotExact' -ArgumentList $path, "$($rule.Minimum)", "$value" -Category InvalidData -TargetObject $path
                         } else {
-                            New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'IntegerOutOfRange' -ArgumentList $path, $rule.Minimum, $rule.Maximum, $value -Category InvalidData -TargetObject $path
+                            New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'IntegerOutOfRange' -ArgumentList $path, "$($rule.Minimum)", "$($rule.Maximum)", "$value" -Category InvalidData -TargetObject $path
                         }
                     }
                 }

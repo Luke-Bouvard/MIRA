@@ -6,10 +6,11 @@
 #   * ARGUMENT_ keys: validation messages of public commands. Not event codes.
 #   * TEXT_ keys: texts that belong to no single event, such as parts that several events share.
 #
-# Each entry has a Message. Event codes and ARGUMENT_ keys also have a Remediation. An entry may hold
-# Cases: named variants, each with a Message and an optional Remediation. A case without a
-# Remediation uses the Remediation of its entry. Cases also hold the parts that a message is built
-# from.
+# Each entry has a Message, also when the code shows only its cases, so every event code has a text
+# of its own for the event as a whole. Event codes and ARGUMENT_ keys also have a
+# Remediation. An entry may hold Cases: named variants, each with a Message and an optional
+# Remediation. A case without a Remediation uses the Remediation of its entry. Cases also hold the
+# parts that a message is built from; those have no closing period.
 #
 # Texts are .NET format strings: {0}, {1} and so on are filled in by the code. Write a literal brace
 # twice, as {{ or }}. A unit test checks that every key and case here is used in src/ and that every

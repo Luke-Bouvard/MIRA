@@ -104,6 +104,28 @@ function Get-MiraTestErrorMessage {
     $null
 }
 
+function Initialize-MiraTestFolder {
+    <#
+    .SYNOPSIS
+        Creates a folder and returns its path. On Unix the folder gets exactly the given mode.
+    .DESCRIPTION
+        The mode is set after creation, so the umask of the test process cannot change it. Tests
+        use it to set up folders with open or private modes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [ValidatePattern('\A[0-7]{3}\z')] [string] $Mode = '700'
+    )
+
+    $null = [System.IO.Directory]::CreateDirectory($Path)
+    if (-not $IsWindows) {
+        [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode][System.Convert]::ToInt32($Mode, 8))
+    }
+    $Path
+}
+
 function Write-MiraTestArchive {
     <#
     .SYNOPSIS

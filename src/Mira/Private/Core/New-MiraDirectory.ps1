@@ -14,7 +14,11 @@ function New-MiraDirectory {
         Folders that already exist keep their mode. On Windows the per-user LocalApplicationData
         ACL already restricts access, so the folders inherit the ACL of their parent.
 
-        The function returns nothing. A file in the way makes it fail.
+        On Unix each new folder is checked with Assert-MiraPrivateDirectory right after it is
+        created. That catches a folder or link that another user created between the existence
+        check and the create: the function then fails with STORAGE_FOLDER_UNSAFE.
+
+        The function returns nothing. A file or a dangling link in the way makes it fail.
 
     .PARAMETER Path
         The full path of the folder to create.
@@ -59,6 +63,8 @@ function New-MiraDirectory {
             $null = [System.IO.Directory]::CreateDirectory($folder)
         } else {
             $null = [System.IO.Directory]::CreateDirectory($folder, $privateMode)
+            # CreateDirectory also succeeds when another user created the folder or a link first.
+            Assert-MiraPrivateDirectory -Path $folder
         }
     }
 }

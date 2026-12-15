@@ -88,10 +88,7 @@ Describe 'New-MiraDirectory on Unix' -Skip:$IsWindows {
     }
 
     It 'leaves the mode of folders that already exist unchanged' {
-        $parent = Join-Path -Path $TestDrive -ChildPath 'unix-existing'
-        $null = [System.IO.Directory]::CreateDirectory($parent, $openMode)
-        # The umask may strip bits at creation, so set the mode explicitly for this setup.
-        [System.IO.File]::SetUnixFileMode($parent, $openMode)
+        $parent = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'unix-existing') -Mode '755'
         $child = Join-Path -Path $parent -ChildPath 'scans'
 
         InModuleScope $MiraModuleName -Parameters @{ Path = $child } { param($Path) New-MiraDirectory -Path $Path }
@@ -112,5 +109,46 @@ Describe 'New-MiraDirectory on Unix' -Skip:$IsWindows {
         } finally {
             $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
         }
+    }
+
+    It 'checks every folder it creates and no folder that existed' {
+        $parent = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'checked') -Mode '755'
+        $path = Join-Path -Path $parent -ChildPath 'one/two'
+        Mock Assert-MiraPrivateDirectory -ModuleName $MiraModuleName { }
+
+        InModuleScope $MiraModuleName -Parameters @{ Path = $path } { param($Path) New-MiraDirectory -Path $Path }
+
+        Should -Invoke Assert-MiraPrivateDirectory -ModuleName $MiraModuleName -Times 2 -Exactly
+        Should -Invoke Assert-MiraPrivateDirectory -ModuleName $MiraModuleName -Times 0 -Exactly -ParameterFilter { $Path -eq $parent }
+    }
+
+    It 'fails with STORAGE_FOLDER_UNSAFE when a new folder does not belong to the current user' {
+        $path = Join-Path -Path $TestDrive -ChildPath 'taken'
+        Mock Get-MiraCurrentUserId -ModuleName $MiraModuleName { [long]2147480000 }
+        $record = $null
+
+        try {
+            InModuleScope $MiraModuleName -Parameters @{ Path = $path } { param($Path) New-MiraDirectory -Path $Path }
+        } catch {
+            $record = $_
+        }
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'STORAGE_FOLDER_UNSAFE'
+        $record.Exception.Message | Should-BeLikeString "*'$path'*belongs to user*"
+    }
+
+    It 'fails on a dangling symbolic link and creates nothing through it' {
+        $target = Join-Path -Path $TestDrive -ChildPath 'link-target-missing'
+        $link = Join-Path -Path $TestDrive -ChildPath 'dangling'
+        $null = New-Item -ItemType SymbolicLink -Path $link -Target $target
+
+        {
+            InModuleScope $MiraModuleName -Parameters @{ Path = (Join-Path -Path $link -ChildPath 'child') } {
+                param($Path)
+                New-MiraDirectory -Path $Path
+            }
+        } | Should-Throw
+
+        Test-Path -LiteralPath $target | Should-BeFalse
     }
 }

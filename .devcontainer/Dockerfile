@@ -57,4 +57,9 @@ RUN mkdir -p "/home/${USERNAME}/.claude" \
     && chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.claude" \
     && chmod 0700 "/home/${USERNAME}/.claude"
 
+# GitHub CLI sign-in (volume mounted at ~/.config/gh), for the same reason.
+RUN mkdir -p "/home/${USERNAME}/.config/gh" \
+    && chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config" \
+    && chmod 0700 "/home/${USERNAME}/.config/gh"
+
 USER ${USERNAME}

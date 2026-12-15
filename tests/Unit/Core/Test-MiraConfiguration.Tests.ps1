@@ -251,11 +251,13 @@ Describe 'Test-MiraConfiguration' {
     }
 
     It 'does not show text given for <Path> in the error' -ForEach @(
-        @{ Path = 'Snmp' }
-        @{ Path = 'Snmp.TimeoutMs' }
-        @{ Path = 'Arp.Enabled' }
+        @{ Path = 'Snmp'; AsScriptBlock = $false }
+        @{ Path = 'Snmp.TimeoutMs'; AsScriptBlock = $false }
+        @{ Path = 'Arp.Enabled'; AsScriptBlock = $false }
+        @{ Path = 'Icmp.TimeoutMs'; AsScriptBlock = $true }
     ) {
-        $outcome = Invoke-TestConfiguration -Configuration (ConvertTo-TestConfiguration -Path $Path -Value 'MIRA-CANARY-config')
+        $value = if ($AsScriptBlock) { [scriptblock]::Create("'MIRA-CANARY-config'") } else { 'MIRA-CANARY-config' }
+        $outcome = Invoke-TestConfiguration -Configuration (ConvertTo-TestConfiguration -Path $Path -Value $value)
 
         $outcome.Errors.Count | Should-Be 1
         $outcome.Errors[0].Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'

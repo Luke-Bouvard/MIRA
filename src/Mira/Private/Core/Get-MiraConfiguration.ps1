@@ -60,9 +60,9 @@ function Get-MiraConfiguration {
             $parseErrors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$parseErrors)
             $reason = if (@($parseErrors).Count -gt 0) {
-                # The parser message can quote text from the file: no control character reaches the terminal.
-                $parserMessage = [System.Text.RegularExpressions.Regex]::Replace($parseErrors[0].Message.TrimEnd('.'), '\p{C}', '?')
-                "line $($parseErrors[0].Extent.StartLineNumber): $parserMessage"
+                # Only the place and the parser's error id: the parser message quotes the bad token,
+                # which may be a secret typed in the wrong place, or hold control characters.
+                "syntax error $($parseErrors[0].ErrorId) at line $($parseErrors[0].Extent.StartLineNumber), column $($parseErrors[0].Extent.StartColumnNumber)"
             } elseif ($_.FullyQualifiedErrorId -like 'CouldNotParseAsPowerShellDataFileNoHashtableRoot*') {
                 'it does not hold a hashtable'
             } else {

@@ -98,7 +98,8 @@ function Test-MiraConfiguration {
     )
 
     # Quotes text from the file for a message: control characters become '?', so no escape
-    # sequence reaches the terminal, and long text is cut to 40 characters.
+    # sequence reaches the terminal, and long text is cut to 40 characters. \p{C} also matches
+    # surrogate halves, so an emoji becomes '??' and the cut can never split one.
     $quote = {
         param([string] $Text)
         $clean = [System.Text.RegularExpressions.Regex]::Replace($Text, '\p{C}', '?')
@@ -125,7 +126,11 @@ function Test-MiraConfiguration {
         if ($Value -is [System.Collections.IList]) {
             return "a list ($typeName)"
         }
-        "$Value ($typeName)"
+        if ($Value -is [bool] -or $Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) {
+            return "$Value ($typeName)"
+        }
+        # Anything else, such as a script block, is named by its type: its text could hold a secret.
+        "a value of type $typeName"
     }
 
     $valid = $true

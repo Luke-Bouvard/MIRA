@@ -156,18 +156,39 @@ Describe 'Get-MiraConfiguration' {
         $record = Get-TestConfigurationError -ConfigPath $configPath
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
-        $record.Exception.Message | Should-BeLikeString "*'$configPath' is not a valid PowerShell data file: line *"
+        $record.Exception.Message | Should-BeLikeString "*'$configPath' is not a valid PowerShell data file: syntax error MissingEndCurlyBrace at line 2, column *"
         $record.Exception.Message | Should-NotBeLikeString '*..*'
     }
 
-    It 'replaces control characters from the file in the syntax error' {
-        $configPath = Join-Path -Path $TestDrive -ChildPath 'control.psd1'
-        Set-Content -LiteralPath $configPath -Value "@{ Snmp = `e[2J }"
+    It 'does not quote the bad token of a syntax error' {
+        $configPath = Join-Path -Path $TestDrive -ChildPath 'token.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ Snmp = @{ TimeoutMs = 5000 'MIRA-CANARY-config' } }"
 
         $record = Get-TestConfigurationError -ConfigPath $configPath
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-BeLikeString '*syntax error UnexpectedToken at line 1, column 31*'
+        $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+    }
+
+    It 'keeps control characters from the file out of a syntax error' {
+        $configPath = Join-Path -Path $TestDrive -ChildPath 'control.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ Snmp = @{ TimeoutMs = 5000 'a`e[2Jb' } }"
+
+        $record = Get-TestConfigurationError -ConfigPath $configPath
+
+        $record.Exception.Message | Should-BeLikeString '*UnexpectedToken*'
         $record.Exception.Message | Should-NotMatchString '\p{C}'
+    }
+
+    It 'does not quote the file when it holds a variable' {
+        $configPath = Join-Path -Path $TestDrive -ChildPath 'code-canary.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{ Snmp = @{ TimeoutMs = 5000 }; X = `$env:HOME + 'MIRA-CANARY-config' }"
+
+        $record = Get-TestConfigurationError -ConfigPath $configPath
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'fails with CONFIG_INVALID for a file that is not a hashtable' {

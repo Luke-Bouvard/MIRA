@@ -39,6 +39,8 @@ Describe 'Assert-MiraPrivateDirectory' -Skip:$IsWindows {
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'STORAGE_FOLDER_UNSAFE'
         $record.Exception.Message | Should-BeLikeString "*'$folder'*mode $Mode instead of 700*"
+        $record.Exception | Should-HaveType ([System.UnauthorizedAccessException])
+        $record.ErrorDetails.RecommendedAction | Should-BeLikeString '*Remove it*'
         [System.Convert]::ToString([int][System.IO.File]::GetUnixFileMode($folder), 8) | Should-Be $Mode
     }
 

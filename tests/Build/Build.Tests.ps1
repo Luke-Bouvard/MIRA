@@ -39,6 +39,18 @@ Describe 'build.ps1 -Task Build' {
             Get-Content -LiteralPath "$root/out/Mira/lib/fake-pkg.LICENSE.txt" -Raw | Should-Be 'license text'
         }
 
+        It 'merges the scripts into one root module that ends with Initialize-MiraModule' {
+            $null = New-Item -ItemType Directory -Path "$root/src/Mira/Private/Core"
+            Set-Content -LiteralPath "$root/src/Mira/Private/Core/Initialize-MiraModule.ps1" -Value 'function Initialize-MiraModule { }' -Encoding utf8NoBOM
+
+            & $buildScript -Task Build -CachePath $cachePath -InformationAction Ignore
+            $lines = @(Get-Content -LiteralPath "$root/out/Mira/Mira.psm1" | Where-Object { $_.Trim() })
+
+            $lines[0] | Should-Be 'Set-StrictMode -Version 3.0'
+            ($lines -ccontains '# Source: Private/Core/Initialize-MiraModule.ps1') | Should-BeTrue
+            $lines[-1] | Should-Be 'Initialize-MiraModule'
+        }
+
         It 'fails before writing out/ when a fetched file was removed' {
             Remove-Item -LiteralPath "$root/src/Mira/lib/Fake.dll"
 

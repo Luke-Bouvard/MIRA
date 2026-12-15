@@ -103,7 +103,7 @@ Describe 'Get-MiraConfiguration' {
         $result = @($output | Where-Object -FilterScript { $_ -is [hashtable] })[0]
 
         @($configWarnings).Count | Should-Be 1
-        "$($configWarnings[0])" | Should-BeLikeString "*'Snmp.Timeout' in '$configPath'*"
+        "$($configWarnings[0])" | Should-BeLikeString "*'Snmp.Timeout' in '$configPath' is ignored. Check its spelling*"
         $result['Snmp'].ContainsKey('Timeout') | Should-BeFalse
         $result['Snmp']['TimeoutMs'] | Should-Be 2000
     }
@@ -121,6 +121,7 @@ Describe 'Get-MiraConfiguration' {
         $record.Exception.Message | Should-BeLikeString '*Snmp.TimeoutMs must be between 100 and 60000, got 0*'
         $record.Exception.Message | Should-BeLikeString '*Snmp.DeviceTimeBudgetSeconds must be between 1 and 3600, got 0*'
         $record.Exception.Message | Should-BeLikeString "*Icmp.Method must be one of PingAsync, Ping, TestConnection, got 'Fast'*"
+        $record.ErrorDetails.RecommendedAction | Should-Be 'Correct these settings, or remove them to use the defaults.'
     }
 
     It 'fails with CONFIG_INVALID when -ConfigPath does not exist' {
@@ -169,6 +170,8 @@ Describe 'Get-MiraConfiguration' {
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-BeLikeString '*syntax error UnexpectedToken at line 1, column 31*'
         $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+        ($record | Out-String) | Should-NotBeLikeString '*MIRA-CANARY*'
+        "$($record.ErrorDetails.RecommendedAction) $($record.Exception.InnerException)" | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'keeps control characters from the file out of a syntax error' {
@@ -189,6 +192,8 @@ Describe 'Get-MiraConfiguration' {
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
+        ($record | Out-String) | Should-NotBeLikeString '*MIRA-CANARY*'
+        "$($record.ErrorDetails.RecommendedAction) $($record.Exception.InnerException)" | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'fails with CONFIG_INVALID for a file that is not a hashtable' {

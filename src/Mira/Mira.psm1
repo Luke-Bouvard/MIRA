@@ -11,4 +11,4 @@ foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
     }
 }
 
-# Initialize-MiraModule is called here once a task adds it (plan section 8.2).
+Initialize-MiraModule

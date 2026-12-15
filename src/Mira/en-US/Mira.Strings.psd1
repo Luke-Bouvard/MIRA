@@ -1,0 +1,175 @@
+# User-facing texts of MIRA in English (plan section 5.10). A translation is a copy of this file in
+# a folder named after its culture, for example nl-BE/Mira.Strings.psd1, with the same keys.
+#
+# Top-level keys:
+#   * Event codes, such as CONFIG_INVALID. Each has a level in Data/events.psd1.
+#   * ARGUMENT_ keys: validation messages of public commands. Not event codes.
+#   * TEXT_ keys: texts that belong to no single event, such as parts that several events share.
+#
+# Each entry has a Message, also when the code shows only its cases, so every event code has a text
+# of its own for the event as a whole. Event codes and ARGUMENT_ keys also have a
+# Remediation. An entry may hold Cases: named variants, each with a Message and an optional
+# Remediation. A case without a Remediation uses the Remediation of its entry. Cases also hold the
+# parts that a message is built from; those have no closing period.
+#
+# Texts are .NET format strings: {0}, {1} and so on are filled in by the code. Write a literal brace
+# twice, as {{ or }}. A unit test checks that every key and case here is used in src/ and that every
+# key and case used in src/ is here.
+@{
+    CONFIG_INVALID        = @{
+        Message     = 'The MIRA configuration is not valid.'
+        Remediation = 'Correct the setting named in the message and run the command again.'
+        Cases       = @{
+            NoLocalDataFolder     = @{
+                Message     = 'No local application data folder found for the current user.'
+                Remediation = 'Set MIRA_HOME to the full path of the folder MIRA should use, for example $env:MIRA_HOME = ''/srv/mira''.'
+            }
+            HomeNotFullPath       = @{
+                Message     = 'MIRA_HOME ''{0}'' is not a full path.'
+                Remediation = 'Set it to the full path of a folder, for example $env:MIRA_HOME = ''/srv/mira'' or $env:MIRA_HOME = Join-Path -Path $HOME -ChildPath ''mira''.'
+            }
+            TempFolderUnavailable = @{
+                Message     = 'MIRA cannot find out the current user id: it could not create a folder in the temporary folder ''{0}''.'
+                Remediation = 'Set TMPDIR to a folder you can write to.'
+            }
+            FileNotDataFile       = @{
+                Message     = 'Configuration file ''{0}'' is not a valid PowerShell data file: {1}.'
+                Remediation = 'A configuration file holds one hashtable of constant values, for example @{{ Snmp = @{{ TimeoutMs = 5000 }} }}.'
+            }
+            FileSyntaxError       = @{
+                Message = 'syntax error {0} at line {1}, column {2}'
+            }
+            FileNoHashtable       = @{
+                Message = 'it does not hold a hashtable'
+            }
+            FileNotConstant       = @{
+                Message = 'it holds commands, variables or other values that are not constant'
+            }
+            FileNotFoundOrUnreadable = @{
+                Message     = 'Configuration file ''{0}'' was not found or could not be read: {1}'
+                Remediation = 'Check that the file exists and that you can read it.'
+            }
+            FileUnreadable        = @{
+                Message     = 'Configuration file ''{0}'' could not be read: {1}'
+                Remediation = 'Check that you can read the file and that no other program holds it open.'
+            }
+            FileNotInFileSystem   = @{
+                Message     = 'Configuration file ''{0}'' was not found: it is not a path in the file system.'
+                Remediation = 'Give the path of a file, for example -ConfigPath ./mira.config.psd1.'
+            }
+            FileNotFound          = @{
+                Message     = 'Configuration file ''{0}'' was not found.'
+                Remediation = 'Check the path given to -ConfigPath.'
+            }
+            FileIsFolder          = @{
+                Message     = 'Configuration file ''{0}'' is not a file.'
+                Remediation = 'Remove or rename it, or put the configuration in a file with that name.'
+            }
+            SettingsInvalid       = @{
+                Message     = 'Configuration file ''{0}'' is not valid: {1}.'
+                Remediation = 'Correct these settings, or remove them to use the defaults.'
+            }
+            NotSection            = @{
+                Message = '{0} must be a section of settings, such as {0} = @{{ ... }}, got {1}'
+            }
+            NotInteger            = @{
+                Message = '{0} must be a whole number, got {1}'
+            }
+            IntegerNotExact       = @{
+                Message = '{0} must be {1}, got {2}'
+            }
+            IntegerOutOfRange     = @{
+                Message = '{0} must be between {1} and {2}, got {3}'
+            }
+            NotBoolean            = @{
+                Message = '{0} must be $true or $false, got {1}'
+            }
+            NotChoice             = @{
+                Message = '{0} must be one of {1}, got {2}'
+            }
+            ChoiceListEmpty       = @{
+                Message = '{0} must hold at least one of {1}'
+            }
+            ChoiceListInvalid     = @{
+                Message = '{0} must only hold {1}, got {2}'
+            }
+            ChoiceListRepeated    = @{
+                Message = '{0} holds {1} more than once'
+            }
+            NameListInvalid       = @{
+                Message = '{0} must only hold names, addresses or ids that are not empty, got {1}'
+            }
+            ValueNull             = @{
+                Message = '$null'
+            }
+            ValueText             = @{
+                Message = 'text ({0})'
+            }
+            ValueSection          = @{
+                Message = 'a section ({0})'
+            }
+            ValueList             = @{
+                Message = 'a list ({0})'
+            }
+            ValueScalar           = @{
+                Message = '{0} ({1})'
+            }
+            ValueOther            = @{
+                Message = 'a value of type {0}'
+            }
+        }
+    }
+    CONFIG_UNKNOWN_KEY    = @{
+        Message     = 'Unknown configuration key {0} is ignored.'
+        Remediation = 'Check its spelling and the section it is in.'
+        Cases       = @{
+            InFile = @{
+                Message = 'Unknown configuration key {0} in ''{1}'' is ignored.'
+            }
+        }
+    }
+    STORAGE_FOLDER_UNSAFE = @{
+        Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'
+        Remediation = 'Another user may have created it first. Remove it, check who can write to its parent folder, and run the command again.'
+        Cases       = @{
+            NotFolder  = @{
+                Message = 'it is a {0}, not a folder'
+            }
+            OtherOwner = @{
+                Message = 'it belongs to {0}'
+            }
+            OpenMode   = @{
+                Message = 'it has mode {0} instead of 700'
+            }
+        }
+    }
+    STORAGE_ROOT_EXPOSED  = @{
+        Message     = 'MIRA_HOME folder ''{0}'' is not private: {1}. Snapshots, reports and logs show your network layout, and other users who can change the folder can plant files that MIRA reads.'
+        Remediation = 'MIRA does not change an existing folder: make it yours with mode 700, or set MIRA_HOME to a folder you own.'
+        Cases       = @{
+            LinkOtherOwner = @{
+                Message = 'the symbolic link ''{0}'' belongs to {1}'
+            }
+            OtherOwner     = @{
+                Message = 'it belongs to {0}'
+            }
+            OthersCanRead  = @{
+                Message = 'other users can read it (mode {0})'
+            }
+            OthersCanWrite = @{
+                Message = 'other users can write to it (mode {0})'
+            }
+        }
+    }
+    TEXT_UNIX_OWNER       = @{
+        Message = 'user {0} (uid {1})'
+        Cases   = @{
+            UidOnly = @{
+                Message = 'uid {0}'
+            }
+        }
+    }
+    TEXT_ACTION_CREATE_DIRECTORY = @{
+        Message = 'Create directory'
+    }
+}

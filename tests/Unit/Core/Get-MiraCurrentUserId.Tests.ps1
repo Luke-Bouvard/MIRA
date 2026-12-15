@@ -67,7 +67,8 @@ Describe 'Get-MiraCurrentUserId on Unix' -Skip:$IsWindows {
         }
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
-        $record.Exception.Message | Should-BeLikeString '*tmp-missing*TMPDIR*'
+        $record.Exception.Message | Should-BeLikeString '*tmp-missing*'
+        $record.ErrorDetails.RecommendedAction | Should-BeLikeString '*TMPDIR*'
     }
 }
 

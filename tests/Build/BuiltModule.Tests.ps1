@@ -33,6 +33,22 @@ Describe 'Built module in out/' {
         $dotSourced | Should-BeFalse
     }
 
+    It 'ends the merged root module with Initialize-MiraModule' {
+        $rootModule = Join-Path -Path $builtPath -ChildPath "$MiraModuleName.psm1"
+        $lastLine = @(Get-Content -LiteralPath $rootModule | Where-Object { $_.Trim() })[-1]
+
+        $lastLine | Should-Be 'Initialize-MiraModule'
+    }
+
+    It 'ran Initialize-MiraModule on import and loaded the catalog and strings from its own folder' {
+        $loaded = InModuleScope $MiraModuleName { @{ Catalog = $script:MiraEventCatalog; Strings = $script:MiraStrings } }
+        $record = InModuleScope $MiraModuleName { New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' -ArgumentList '/x.psd1' }
+
+        $loaded.Catalog['CONFIG_INVALID'] | Should-Be 'Error'
+        $record.Exception.Message | Should-Be "Configuration file '/x.psd1' was not found."
+        $record.ErrorDetails.RecommendedAction | Should-Be 'Check the path given to -ConfigPath.'
+    }
+
     It 'reads the default configuration from its own Data folder' {
         $config = InModuleScope $MiraModuleName { Get-MiraConfiguration }
 
@@ -99,6 +115,8 @@ Describe 'Built module in out/' {
     It 'ships <RelativePath>' -ForEach @(
         @{ RelativePath = 'lib/SharpSnmpLib.dll' }
         @{ RelativePath = 'Data/defaults.psd1' }
+        @{ RelativePath = 'Data/events.psd1' }
+        @{ RelativePath = 'en-US/Mira.Strings.psd1' }
         @{ RelativePath = 'Data/report/vendor/vis-network.min.js' }
         @{ RelativePath = 'Data/report/vendor/vis-network.LICENSE-MIT' }
         @{ RelativePath = 'LICENSE' }

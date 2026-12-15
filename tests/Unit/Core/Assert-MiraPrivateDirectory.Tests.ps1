@@ -49,7 +49,7 @@ Describe 'Assert-MiraPrivateDirectory' -Skip:$IsWindows {
         $record = Get-AssertRecord -Path $folder
 
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'STORAGE_FOLDER_UNSAFE'
-        $record.Exception.Message | Should-BeLikeString '*it belongs to user*'
+        $record.Exception.Message | Should-BeLikeString "*it belongs to user * (uid $((Get-Item -LiteralPath $folder -Force).UnixStat.UserId))*"
     }
 
     It 'rejects a symbolic link, even to a private folder' {

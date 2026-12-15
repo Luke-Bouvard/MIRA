@@ -137,6 +137,15 @@ Describe 'New-MiraDirectory on Unix' -Skip:$IsWindows {
         $record.Exception.Message | Should-BeLikeString "*'$path'*belongs to user*"
     }
 
+    It 'accepts a new folder under a setgid parent and keeps it private' {
+        $parent = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'setgid') -Mode '2755'
+        $child = Join-Path -Path $parent -ChildPath 'scans'
+
+        InModuleScope $MiraModuleName -Parameters @{ Path = $child } { param($Path) New-MiraDirectory -Path $Path }
+
+        ([int][System.IO.File]::GetUnixFileMode($child) -band 0x1FF) | Should-Be 0x1C0
+    }
+
     It 'fails on a dangling symbolic link and creates nothing through it' {
         $target = Join-Path -Path $TestDrive -ChildPath 'link-target-missing'
         $link = Join-Path -Path $TestDrive -ChildPath 'dangling'

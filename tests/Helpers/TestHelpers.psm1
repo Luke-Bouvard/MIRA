@@ -116,7 +116,7 @@ function Initialize-MiraTestFolder {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [string] $Path,
-        [ValidatePattern('\A[0-7]{3}\z')] [string] $Mode = '700'
+        [ValidatePattern('\A[0-7]{3,4}\z')] [string] $Mode = '700'
     )
 
     $null = [System.IO.Directory]::CreateDirectory($Path)

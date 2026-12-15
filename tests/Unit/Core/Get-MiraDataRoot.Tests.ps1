@@ -104,7 +104,7 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         $warnings = Get-DataRootWarning
 
         @($warnings).Count | Should-Be 1
-        "$($warnings[0])" | Should-BeLikeString '*it belongs to user*'
+        "$($warnings[0])" | Should-BeLikeString "*it belongs to user * (uid $((Get-Item -LiteralPath $env:MIRA_HOME -Force).UnixStat.UserId))*"
     }
 
     It 'does not warn when the folder is private to the current user' {
@@ -144,6 +144,58 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         $warnings = Get-DataRootWarning
 
         @($warnings).Count | Should-Be 1
-        "$($warnings[0])" | Should-BeLikeString '*it is a symbolic link owned by user*'
+        "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$link' belongs to user *"
+    }
+
+    It 'follows a chain of links to the folder at its end' {
+        $target = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'chain-target') -Mode '755'
+        $middle = Join-Path -Path $TestDrive -ChildPath 'chain-middle'
+        $null = New-Item -ItemType SymbolicLink -Path $middle -Target $target
+        $first = Join-Path -Path $TestDrive -ChildPath 'chain-first'
+        $null = New-Item -ItemType SymbolicLink -Path $first -Target $middle
+        $env:MIRA_HOME = $first
+
+        $warnings = Get-DataRootWarning
+
+        @($warnings).Count | Should-Be 1
+        "$($warnings[0])" | Should-BeLikeString '*other users can read it (mode 755)*'
+        "$($warnings[0])" | Should-NotBeLikeString '*symbolic link*'
+    }
+
+    It 'names every link of a chain that belongs to another user' {
+        $target = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'foreign-chain-target') -Mode '700'
+        $middle = Join-Path -Path $TestDrive -ChildPath 'foreign-chain-middle'
+        $null = New-Item -ItemType SymbolicLink -Path $middle -Target $target
+        $first = Join-Path -Path $TestDrive -ChildPath 'foreign-chain-first'
+        $null = New-Item -ItemType SymbolicLink -Path $first -Target $middle
+        $env:MIRA_HOME = $first
+        Mock Get-MiraCurrentUserId -ModuleName $MiraModuleName { [long]2147480000 }
+
+        $warnings = Get-DataRootWarning
+
+        "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$first' belongs to*"
+        "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$middle' belongs to*"
+    }
+}
+
+Describe 'Get-MiraDataRoot on Windows' -Skip:(-not $IsWindows) {
+    AfterEach {
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+    }
+
+    It 'rejects the Windows relative path <Value> with CONFIG_INVALID' -ForEach @(
+        @{ Value = 'C:relative' }
+        @{ Value = '\rooted-without-drive' }
+    ) {
+        $env:MIRA_HOME = $Value
+        $record = $null
+
+        try {
+            $null = InModuleScope $MiraModuleName { Get-MiraDataRoot }
+        } catch {
+            $record = $_
+        }
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
     }
 }

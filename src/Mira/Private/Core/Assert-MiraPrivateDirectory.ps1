@@ -40,7 +40,7 @@ function Assert-MiraPrivateDirectory {
         $issues.Add("it is a $($stat.ItemType), not a folder")
     } else {
         if ($stat.UserId -ne (Get-MiraCurrentUserId)) {
-            $issues.Add("it belongs to user $($stat.GetUserName())")
+            $issues.Add("it belongs to $(Format-MiraUnixOwner -Stat $stat)")
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)
         $othersBits = [System.IO.UnixFileMode]'GroupRead, GroupWrite, GroupExecute, OtherRead, OtherWrite, OtherExecute'

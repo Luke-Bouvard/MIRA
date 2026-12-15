@@ -203,6 +203,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 
 * Every function has `[CmdletBinding()]`. Every function that returns output declares `[OutputType()]`.
 * Functions that write files or change state use `SupportsShouldProcess` and call `$PSCmdlet.ShouldProcess()`. `Start-MiraScan` and `Export-MiraReport` included (they write files). `-WhatIf` on `Start-MiraScan` must send **no network traffic** and only describe the planned scan.
+* A `New-` function that only builds an object in memory (`New-MiraErrorRecord`, the factories of §4.3) has no `ShouldProcess`. PSScriptAnalyzer still asks for it because of the verb, so the function suppresses that one rule with a justification: `[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]`. A `New-` function that writes files or changes state keeps `ShouldProcess`. `build/PSScriptAnalyzerSettings.psd1` stays unchanged.
 * Validate every parameter: `[ValidateNotNullOrEmpty()]`, `[ValidateRange()]`, `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateScript()]`.
   * In private functions, `[ValidatePattern()]` and `[ValidateScript()]` get a clear inline `ErrorMessage`. Only a MIRA bug reaches them, so the text is for developers (§5.10).
   * In public commands, the user sees the message, so it is localized. `[ValidateScript({ Assert-MiraScanId -Value $_ })]` calls a private `Assert-Mira*` helper that returns `$true` or throws the text from `en-US/Mira.Strings.psd1`. PowerShell shows that text after "Cannot validate argument on parameter 'ScanId'." The helper serves every check of the same value, so the rule and its message live in one place.
@@ -229,7 +230,8 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 
 * Non-terminating, per-target problems: `Write-Error -ErrorRecord (New-MiraErrorRecord ...)` or a log entry, and continue.
 * Fatal problems (invalid configuration, scan locked, missing library): `$PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord ...))`. Public commands catch terminating errors from private functions and rethrow them with their own `$PSCmdlet.ThrowTerminatingError()`, so the user sees the error coming from the command they ran, not from an internal function.
-* `ErrorRecord.FullyQualifiedErrorId` starts with the event code. PowerShell appends the name of the command that raised it, as in `SCAN_LOCKED,Start-MiraScan`, so tests compare the part before the first comma. `ErrorDetails.RecommendedAction` holds the remediation text from `en-US/Mira.Strings.psd1`.
+* `ErrorRecord.FullyQualifiedErrorId` starts with the event code. PowerShell appends the name of the command that raised it, as in `SCAN_LOCKED,Start-MiraScan`, so tests compare the part before the first comma.
+* `New-MiraErrorRecord` fills three texts from `en-US/Mira.Strings.psd1`: `Exception.Message` holds the message only, so a caller can join several messages into one; `ErrorDetails.Message` holds the message and the remediation, and is what PowerShell shows to the user (a message without a closing period gets one before the remediation); `ErrorDetails.RecommendedAction` holds the remediation.
 * Never set `$ErrorActionPreference` globally in module code. Use `-ErrorAction Stop` on the specific call inside `try`.
 * `catch` blocks catch the narrowest exception type that makes sense, and never swallow silently: every `catch` logs or rethrows.
 
@@ -469,7 +471,7 @@ Therefore:
 * The ICMP worker for `Icmp.Method = 'PingAsync'` (the default) is the all-items worker. It keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight and starts the next as soon as one ends (PoC 3). `TestConnection` and `Ping` use per-item workers.
 * `Invoke-MiraWorker` is the **mock boundary**: unit and contract tests mock it and return fixture data, so provider logic is fully testable without network or runspaces. The workers themselves are covered by integration tests against the lab.
 * Parsing and object creation happen in the main runspace in pure, unit-tested functions (`ConvertFrom-MiraSnmpSystem`, `ConvertFrom-MiraLldpRemoteTable`, ...).
-* Workers report log events by enqueueing hashtables into the `ConcurrentQueue[hashtable]` they received in their item. The main runspace drains it (§5.10).
+* Workers report log events by enqueueing hashtables into the `ConcurrentQueue[hashtable]` they received in their item. The main runspace drains it (§5.10). An entry carries an event code, an optional case and arguments, never finished text: the main runspace builds the message from `en-US/Mira.Strings.psd1` (§5.10). A .NET exception message travels as one argument.
 * Progress is updated in a downstream `ForEach-Object` in the main runspace that counts streamed results.
 
 ```powershell
@@ -544,7 +546,7 @@ ICMP worker for the `Ping` method, per item:
         }
     }
     catch {
-        $Item.LogQueue.Enqueue(@{ Level = 'Debug'; EventCode = 'ICMP_ERROR'; Target = $Item.Address; Message = $_.Exception.Message })
+        $Item.LogQueue.Enqueue(@{ Level = 'Debug'; EventCode = 'ICMP_ERROR'; Target = $Item.Address; Arguments = @($Item.Address, $_.Exception.Message) })
         [pscustomobject]@{ Address = $Item.Address; Alive = $false; RoundTripMs = $null }
     }
     finally {
@@ -695,10 +697,12 @@ ICMP worker for the `Ping` method, per item:
 * **One writer**: `Write-MiraLog` and workers only enqueue into a `ConcurrentQueue[hashtable]`. `Sync-MiraLog` drains the queue with a single `StreamWriter` (UTF-8 without BOM). It runs between phases, every 500 ms inside long phases (from the progress loop), and in the `finally` block.
 * Mirroring to streams: `Debug` → `Write-Debug`, `Information` → `Write-Verbose`, `Warning` → `Write-Warning`, `Error` → `Write-Error` (non-terminating).
 * Redaction (defense in depth): `data` keys matching `(?i)pass|secret|community|token|key|credential` are replaced by `"[redacted]"`. The canary test (§7.6) is the real guarantee.
-* Event catalog: `Data/events.psd1` maps each code to a default level. Messages and remediation texts live in `en-US/Mira.Strings.psd1`, loaded with `Import-LocalizedData`. A unit test asserts every code used in `src/` exists in both files.
+* Event catalog: `Data/events.psd1` maps each code to a default level. Messages and remediation texts live in `en-US/Mira.Strings.psd1`, loaded with `Import-LocalizedData`. A unit test asserts every code used in `src/` exists in both files. Both files hold only the codes in use: each task adds its codes to both files when it first uses them (Appendix B lists the planned codes).
+* Strings file layout. Top-level keys are of three kinds: event codes, `ARGUMENT_` keys (below) and `TEXT_` keys for texts that belong to no single event, such as a phrase that several events share or a `ShouldProcess` action. Every entry has a `Message`; event codes and `ARGUMENT_` keys also have a `Remediation`. An entry may hold `Cases`: named variants, each with a `Message` and an optional `Remediation`. A case without a `Remediation` uses the one of its entry. Cases also hold the parts a message is built from, without a closing period. `TEXT_` entries have a `Message` and optional `Cases`, no `Remediation`, and no entry in `Data/events.psd1`. Texts are .NET format strings (`{0}`, a literal brace written twice). Code reads them with `Get-MiraString -Key <key> [-Case <name>] [-Part Message|Remediation] -ArgumentList ...`, always with constant key and case, so the unit test can find every use.
+* **Workers** (§5.6) cannot call `Get-MiraString`. They enqueue an event code, an optional case and arguments (plain values, never secrets), never finished text. `Write-MiraLog` and `Sync-MiraLog` build the message in the main runspace. A raw .NET exception message may only travel as one argument. The check for inline text also covers `Private/Workers`.
 * **Localization** (English only for now, structure ready for more languages):
-  * User-facing text (event messages, remediation texts, warnings, errors, prompts, validation messages of public commands, report UI) never appears inline in code. Debug and verbose messages meant for developers, and validation messages of private functions (§4.2), may stay inline English. Validation texts sit in `en-US/Mira.Strings.psd1` under keys that start with `ARGUMENT_`, for example `ARGUMENT_SCAN_ID`, with `Message` and `Remediation` like an event. They are not event codes and have no entry in `Data/events.psd1`.
-  * Strings live in `en-US/Mira.Strings.psd1` and are loaded with `Import-LocalizedData -BindingVariable`. It looks for the current `$PSUICulture` folder (and its parent culture, such as `nl` for `nl-BE`), but it does **not** fall back to `en-US` by itself, so `Initialize-MiraModule` retries with `-UICulture 'en-US'` when the first call fails. Adding Dutch later means adding `nl-BE/Mira.Strings.psd1` and `nl-BE/about_Mira.help.txt`, with no code change.
+  * User-facing text (event messages, remediation texts, warnings, errors, prompts, validation messages of public commands, report UI) never appears inline in code. Debug and verbose messages meant for developers, validation messages of private functions (§4.2), and the message of a `[System.Diagnostics.UnreachableException]`, which only a MIRA bug raises (such as a missing strings key), may stay inline English. Validation texts sit in `en-US/Mira.Strings.psd1` under keys that start with `ARGUMENT_`, for example `ARGUMENT_SCAN_ID`, with `Message` and `Remediation` like an event. They are not event codes and have no entry in `Data/events.psd1`.
+  * Strings live in `en-US/Mira.Strings.psd1` and are loaded with `Import-LocalizedData -BindingVariable`. It looks for the current `$PSUICulture` folder (and its parent culture, such as `nl` for `nl-BE`). PowerShell 7.6 then falls back to `en-US` by itself (checked in P1.3); `Initialize-MiraModule` still retries with `-UICulture 'en-US'` when the first call fails, as a safeguard. Adding Dutch later means adding `nl-BE/Mira.Strings.psd1` and `nl-BE/about_Mira.help.txt`, with no code change.
   * The report reads its UI texts from `Data/report/strings/<culture>.json`, embedded at render time. `Export-MiraReport` gets a `-Language` parameter (default: current UI culture, falling back to `en-US`).
   * Command help (`Get-Help`) stays English comment-based help. Do not add platyPS.
   * A unit test asserts every key in `en-US/Mira.Strings.psd1` is used and every key used exists, so a future translation has a complete, checked key list.
@@ -1392,7 +1396,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Report | `REPORT_WRITTEN`, `REPORT_TEMPLATE_MISSING`, `CSV_WRITTEN` |
 | Logging | `LOG_WRITE_FAILED` |
 
-Every code has a level in `Data/events.psd1` and a message plus remediation in `en-US/Mira.Strings.psd1`, for example:
+The table lists the planned codes. A task adds a code to both files when it first uses it, so the files hold only codes in use (§5.10). Every code in use has a level in `Data/events.psd1` and a message plus remediation in `en-US/Mira.Strings.psd1`, with optional `Cases` for its variants and the parts its messages are built from (§5.10), for example:
 
 ```powershell
 SNMP_TIMEOUT = @{

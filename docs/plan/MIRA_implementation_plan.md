@@ -203,7 +203,9 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 
 * Every function has `[CmdletBinding()]`. Every function that returns output declares `[OutputType()]`.
 * Functions that write files or change state use `SupportsShouldProcess` and call `$PSCmdlet.ShouldProcess()`. `Start-MiraScan` and `Export-MiraReport` included (they write files). `-WhatIf` on `Start-MiraScan` must send **no network traffic** and only describe the planned scan.
-* Validate every parameter: `[ValidateNotNullOrEmpty()]`, `[ValidateRange()]`, `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateScript()]` with a clear `ErrorMessage`.
+* Validate every parameter: `[ValidateNotNullOrEmpty()]`, `[ValidateRange()]`, `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateScript()]`.
+  * In private functions, `[ValidatePattern()]` and `[ValidateScript()]` get a clear inline `ErrorMessage`. Only a MIRA bug reaches them, so the text is for developers (§5.10).
+  * In public commands, the user sees the message, so it is localized. `[ValidateScript({ Assert-MiraScanId -Value $_ })]` calls a private `Assert-Mira*` helper that returns `$true` or throws the text from `en-US/Mira.Strings.psd1`. PowerShell shows that text after "Cannot validate argument on parameter 'ScanId'." The helper serves every check of the same value, so the rule and its message live in one place.
 * Use `begin/process/end` for pipeline input. Collect into `[System.Collections.Generic.List[object]]`, never `$array += $item`.
 * Return objects, never formatted text. Formatting lives in `Mira.format.ps1xml`.
 * No `Write-Host` anywhere in `src/`. Use `Write-Verbose`, `Write-Information`, `Write-Warning`, `Write-Progress`, `Write-Error`.
@@ -227,7 +229,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 
 * Non-terminating, per-target problems: `Write-Error -ErrorRecord (New-MiraErrorRecord ...)` or a log entry, and continue.
 * Fatal problems (invalid configuration, scan locked, missing library): `$PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord ...))`. Public commands catch terminating errors from private functions and rethrow them with their own `$PSCmdlet.ThrowTerminatingError()`, so the user sees the error coming from the command they ran, not from an internal function.
-* `ErrorRecord.FullyQualifiedErrorId` equals the event code. `ErrorDetails.RecommendedAction` holds the remediation text from `en-US/Mira.Strings.psd1`.
+* `ErrorRecord.FullyQualifiedErrorId` starts with the event code. PowerShell appends the name of the command that raised it, as in `SCAN_LOCKED,Start-MiraScan`, so tests compare the part before the first comma. `ErrorDetails.RecommendedAction` holds the remediation text from `en-US/Mira.Strings.psd1`.
 * Never set `$ErrorActionPreference` globally in module code. Use `-ErrorAction Stop` on the specific call inside `try`.
 * `catch` blocks catch the narrowest exception type that makes sense, and never swallow silently: every `catch` logs or rethrows.
 
@@ -276,7 +278,7 @@ function Get-MiraDevice {
     [OutputType('Mira.Device')]
     param(
         [Parameter(ValueFromPipelineByPropertyName)]
-        [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z', Options = 'None', ErrorMessage = 'ScanId "{0}" is not a valid MIRA scan id. Use Get-MiraScan to list scans.')]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
         [string] $ScanId,
 
         [Parameter()]
@@ -387,7 +389,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`. Pr
 
 **`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
 
-**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper. `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
+**Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper, `Assert-MiraScanId` (§4.2). `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
 
 ### 5.4 Identity resolution (MVP M3)
 
@@ -600,11 +602,12 @@ ICMP worker for the `Ping` method, per item:
 
 ### 5.7 Storage and the storage contract
 
-* Data root: `$env:MIRA_HOME` if set (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`.
+* Data root: `$env:MIRA_HOME` if set and not empty (tests always set it to a `TestDrive:` path), else `[Environment]::GetFolderPath('LocalApplicationData')` joined with `MIRA`. On Linux this resolves to `~/.local/share/MIRA`, on macOS to `~/Library/Application Support/MIRA`. `MIRA_HOME` must be a full path, as the XDG base directory rules ask of their variables: a relative path fails with `CONFIG_INVALID`, because the data root, its history and its lock would move with the current folder.
 * Layout: `scans/<ScanId>.json`, `reports/<ScanId>.html` and `.csv`, `logs/<yyyyMMdd>/<ScanId>.jsonl`, `mira.lock`, optional `mira.config.psd1`.
-* On Linux and macOS every folder MIRA creates gets mode `700` and every file `600`: snapshots, reports, logs and `mira.lock`. The mode is set when the folder or file is created (`[System.IO.Directory]::CreateDirectory` with a `UnixFileMode`, `FileStreamOptions.UnixCreateMode`) and never changed afterwards. A mode set after creation leaves a window in which a new file is 0644 under umask 0022 (PoC 5). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
+* On Linux and macOS every folder MIRA creates gets mode `700` and every file `600`: snapshots, reports, logs and `mira.lock`. The mode is set when the folder or file is created (`[System.IO.Directory]::CreateDirectory` with a `UnixFileMode`, `FileStreamOptions.UnixCreateMode`) and never changed afterwards. A mode set after creation leaves a window in which a new file is 0644 under umask 0022 (PoC 5). `CreateDirectory` applies the mode only to the last folder of the path and creates missing parents as 0755, so `New-MiraDirectory` creates each missing level on its own, from the top down (P1.1). On Windows the per-user `LocalApplicationData` ACL already restricts access. Snapshots and reports contain the full network layout.
 * **Atomic writes**: create a temp file in the same directory, on Unix with mode 600 (`FileMode.CreateNew`), write it, then `[System.IO.File]::Move($tmp, $path, $true)`. `File.WriteAllText` would create the temp file as 0644 and leave it open to other users during the write. A failed write or move deletes the temp file. A crash never leaves a half-written snapshot. On Windows the move is retried briefly if another process holds the target open.
-* When `MIRA_HOME` points to a custom location, MIRA does not change permissions on existing folders; on Unix it warns if the folder is readable by other users.
+* MIRA never changes a folder that already exists. When `MIRA_HOME` names an existing folder that is not private, MIRA on Unix warns once per path and session with `STORAGE_ROOT_EXPOSED`. Not private means: other users can read or write it, another user owns it, or a symbolic link on the way to it, at any hop of a chain, belongs to another user. Owners are named with their user id, because an id without a passwd entry has no name. `about_Mira` says that the parent folders of `MIRA_HOME` and macOS ACLs are not checked.
+* **Check after create**: `CreateDirectory` also succeeds when the folder, or a link with its name, already exists. In a shared parent such as `/tmp`, another user can create it between MIRA's existence check and the create. So right after creating a folder, MIRA reads it without following links. If it is a link, belongs to another user or has any group or other bit, MIRA fails with `STORAGE_FOLDER_UNSAFE`. Code that writes under the data root first creates the root with `New-MiraDirectory -Path (Get-MiraDataRoot)` and then calls `Get-MiraDataRoot` again, so a root that another user created in between is reported before the first write.
 * **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
 * **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
 
@@ -694,7 +697,7 @@ ICMP worker for the `Ping` method, per item:
 * Redaction (defense in depth): `data` keys matching `(?i)pass|secret|community|token|key|credential` are replaced by `"[redacted]"`. The canary test (§7.6) is the real guarantee.
 * Event catalog: `Data/events.psd1` maps each code to a default level. Messages and remediation texts live in `en-US/Mira.Strings.psd1`, loaded with `Import-LocalizedData`. A unit test asserts every code used in `src/` exists in both files.
 * **Localization** (English only for now, structure ready for more languages):
-  * User-facing text (event messages, remediation texts, warnings, errors, prompts, report UI) never appears inline in code. Debug and verbose messages meant for developers may stay inline English.
+  * User-facing text (event messages, remediation texts, warnings, errors, prompts, validation messages of public commands, report UI) never appears inline in code. Debug and verbose messages meant for developers, and validation messages of private functions (§4.2), may stay inline English. Validation texts sit in `en-US/Mira.Strings.psd1` under keys that start with `ARGUMENT_`, for example `ARGUMENT_SCAN_ID`, with `Message` and `Remediation` like an event. They are not event codes and have no entry in `Data/events.psd1`.
   * Strings live in `en-US/Mira.Strings.psd1` and are loaded with `Import-LocalizedData -BindingVariable`. It looks for the current `$PSUICulture` folder (and its parent culture, such as `nl` for `nl-BE`), but it does **not** fall back to `en-US` by itself, so `Initialize-MiraModule` retries with `-UICulture 'en-US'` when the first call fails. Adding Dutch later means adding `nl-BE/Mira.Strings.psd1` and `nl-BE/about_Mira.help.txt`, with no code change.
   * The report reads its UI texts from `Data/report/strings/<culture>.json`, embedded at render time. `Export-MiraReport` gets a `-Language` parameter (default: current UI culture, falling back to `en-US`).
   * Command help (`Get-Help`) stays English comment-based help. Do not add platyPS.
@@ -757,7 +760,7 @@ ICMP worker for the `Ping` method, per item:
 | Malicious device names (CSV formulas) | `Protect-MiraCsvValue` | Unit tests (P8) |
 | Scanning outside permission | Explicit subnets, size limit, allow-list check in every provider, `-WhatIf` | Contract tests, scope tests |
 | Overloading weak devices | Low SNMP throttle, per-device time budget, bulk size limit | Config tests, integration test with slow device |
-| Network layout exposed via files | Data root restricted to the user: on Unix folders 700 and files 600, set when they are created | Unit tests on Linux |
+| Network layout exposed via files | Data root restricted to the user: on Unix folders 700 and files 600, set when they are created; each new folder checked right after creation; a `MIRA_HOME` that is not private reported (§5.7) | Unit tests on Linux |
 | Tampered dependencies | Shipped components (§2.2): pinned version and SHA-256 check in `Fetch`; `Build` re-checks every fetched file against the hash-checked package in the cache and rejects files in their folders that `dependencies.psd1` does not name. Dev modules (Pester, PSScriptAnalyzer): pinned exact version from the PowerShell Gallery, no hash check, never shipped. Python lab packages: `pip --require-hashes`. Actions pinned by commit SHA | `Fetch`, `Build` and `pip` fail on a hash mismatch |
 | `SecureString` not encrypted on Linux/macOS | Documented in `about_Mira`; emphasis on least privilege (read-only SNMP accounts) | Docs |
 
@@ -836,7 +839,7 @@ ICMP worker for the `Ping` method, per item:
 * **Guard against silently missing tests**, whatever the runner: the `UnitTest` and `IntegrationTest` tasks fail when the Pester result has a failed or not-run container (`FailedContainersCount`), or when the number of executed tests drops below the count recorded in `tests/expected-test-count.txt` (updated deliberately in the same PR that adds or removes tests).
 * Private functions are tested with `InModuleScope Mira { ... }`.
 * Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls.
-* Module tests mock only those two boundaries. Tests of `build/build.ps1` in `tests/Build` may also mock external tools that would use the network, install software or nest Pester: `Invoke-WebRequest`, `Install-PSResource`, `Invoke-ScriptAnalyzer`, `Invoke-Pester`, and `Import-Module` for Pester. Tests of the lab scripts in `tests/Lab` may also mock `sudo`, `ip` and the start of the snmpsim process.
+* Module tests mock no external command except those two boundaries. A test may mock one of MIRA's own private functions only to test a different function, when the test cannot produce the real behaviour (for example a folder owned by another user) or needs to count calls, as with `Write-MiraLog` in the example below. The function under test is never mocked, and every mocked function has its own tests without that mock. Tests of `build/build.ps1` in `tests/Build` may also mock external tools that would use the network, install software or nest Pester: `Invoke-WebRequest`, `Install-PSResource`, `Invoke-ScriptAnalyzer`, `Invoke-Pester`, and `Import-Module` for Pester. Tests of the lab scripts in `tests/Lab` may also mock `sudo`, `ip` and the start of the snmpsim process.
 * Fixtures in `tests/Fixtures/snmp/*.json` use the same varbind shape the worker returns, so fixtures and live data are interchangeable. `tests/Helpers/Export-MiraSnmpFixture.ps1` records them from the lab.
 * For commands that do not exist on the test platform (`Get-NetNeighbor` on Linux, later `Get-ADComputer`), define an empty stub function in `BeforeAll` and mock it.
 * Data-driven tests use `-ForEach`.
@@ -1148,9 +1151,9 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with mode 700 set at creation (§5.7) | S | Unit tests on both OS; Linux mode 700 asserted on every folder it creates |
+| P1.1 | `Get-MiraDataRoot`, `MIRA_HOME` override, directory creation with mode 700 set at creation, check after create (§5.7) | S | Unit tests on both OS; Linux mode 700 asserted on every folder it creates; a relative `MIRA_HOME` fails with `CONFIG_INVALID`; a new folder that is not private fails with `STORAGE_FOLDER_UNSAFE`; an existing `MIRA_HOME` that is not private is warned about once |
 | P1.2 | Configuration: `defaults.psd1`, `Get-MiraConfiguration` (deep merge), `Test-MiraConfiguration` | M | Invalid values produce errors naming the key path; unknown keys produce a warning |
-| P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2) | S | Test: every event code used in `src/` exists in both files; the source and the built module both import and run `Initialize-MiraModule` |
+| P1.3 | Event catalog, `en-US/Mira.Strings.psd1`, `New-MiraErrorRecord`; `Initialize-MiraModule` loading the catalog and strings, called from the dev loader and at the end of the `Build` output (§8.2); the inline P1.1 texts (`CONFIG_INVALID`, `STORAGE_FOLDER_UNSAFE`, `STORAGE_ROOT_EXPOSED`) move to `New-MiraErrorRecord` and the strings file | S | Test: every event code used in `src/` exists in both files; no user-facing text stays inline in `src/Mira/Private/Core`; the source and the built module both import and run `Initialize-MiraModule` |
 | P1.4 | Logging: `Write-MiraLog`, queue, `Sync-MiraLog`, stream mirroring, redaction, retention; log files created with mode 600 (§5.7) | M | Concurrency test: 8 runspaces × 1 000 entries → 8 000 valid JSON lines, none interleaved; on Linux a new log file is created with mode 600 |
 | P1.5 | `Write-MiraFileAtomic`, `Lock-MiraDataStore`, `Unlock-MiraDataStore`; temp file and `mira.lock` created with mode 600 (§5.7) | S | A second lock attempt fails with `SCAN_LOCKED`; a simulated failure between write and move leaves the old file intact and no temp file; on Linux the temp file and `mira.lock` are created with mode 600 |
 | P1.6 | `Invoke-MiraWithRetry` with backoff and jitter | S | Tests with a mocked failing script block: number of attempts and growing delays |
@@ -1384,7 +1387,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |
-| Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED` |
+| Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED`, `STORAGE_ROOT_EXPOSED` (Warning), `STORAGE_FOLDER_UNSAFE` (Error) |
 | Diff | `DIFF_NO_REFERENCE`, `DIFF_AMBIGUOUS_MATCH` |
 | Report | `REPORT_WRITTEN`, `REPORT_TEMPLATE_MISSING`, `CSV_WRITTEN` |
 | Logging | `LOG_WRITE_FAILED` |

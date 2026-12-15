@@ -3,7 +3,7 @@ BeforeDiscovery {
     # the module functions (plan section 5.6), so they cannot use Get-MiraString and are left out.
     Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
     $moduleRoot = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$(Get-MiraTestModuleName)"
-    $privateScripts = @(
+    $script:privateScripts = @(
         foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private') -Filter '*.ps1' -File -Recurse)) {
             $relative = [System.IO.Path]::GetRelativePath($moduleRoot, $file.FullName).Replace('\', '/')
             if ($relative -notlike 'Private/Workers/*') {
@@ -302,8 +302,18 @@ Describe 'User-facing text in the module code' {
         $wordPattern = '\p{L}{2,} +\p{L}{2,}'
         $nodes = $Ast.FindAll({
                 param($node)
-                ($node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -match $wordPattern) -or
-                ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $node.Value -match $wordPattern)
+                if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                    return $node.Value -match $wordPattern
+                }
+                if ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+                    # Only the literal parts: code in $(...) is checked as its own nodes.
+                    $literal = $node.Extent.Text
+                    foreach ($nested in $node.NestedExpressions) {
+                        $literal = $literal.Replace($nested.Extent.Text, ' ')
+                    }
+                    return $literal -match $wordPattern
+                }
+                $false
             }, $true)
         $inline = @(
             foreach ($node in $nodes) {

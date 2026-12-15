@@ -52,7 +52,7 @@ function New-MiraDirectory {
     if ($missing.Count -eq 0) {
         return
     }
-    if (-not $PSCmdlet.ShouldProcess($fullPath, 'Create directory')) {
+    if (-not $PSCmdlet.ShouldProcess($fullPath, (Get-MiraString -Key 'TEXT_ACTION_CREATE_DIRECTORY'))) {
         return
     }
 

@@ -425,7 +425,7 @@ function Invoke-MiraBuildBuild {
     $null = New-Item -ItemType Directory -Path $output -Force
 
     # One merged root module: strict mode first, then every source file in a fixed order.
-    # Initialize-MiraModule is appended once a task creates it (decision 2026-12-05).
+    # Initialize-MiraModule runs last, once every function is defined (plan section 8.2).
     $merged = [System.Text.StringBuilder]::new()
     $null = $merged.AppendLine('Set-StrictMode -Version 3.0')
     foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
@@ -442,6 +442,7 @@ function Invoke-MiraBuildBuild {
             $null = $merged.AppendLine([System.IO.File]::ReadAllText($file.FullName).TrimEnd())
         }
     }
+    $null = $merged.AppendLine().AppendLine('Initialize-MiraModule')
     $rootModule = Join-Path -Path $output -ChildPath "$moduleName.psm1"
     [System.IO.File]::WriteAllText($rootModule, $merged.ToString().Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
 

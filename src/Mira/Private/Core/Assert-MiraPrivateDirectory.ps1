@@ -37,20 +37,19 @@ function Assert-MiraPrivateDirectory {
     $stat = (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).UnixStat
     $issues = [System.Collections.Generic.List[string]]::new()
     if ("$($stat.ItemType)" -ne 'Directory') {
-        $issues.Add("it is a $($stat.ItemType), not a folder")
+        $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'NotFolder' -ArgumentList "$($stat.ItemType)"))
     } else {
         if ($stat.UserId -ne (Get-MiraCurrentUserId)) {
-            $issues.Add("it belongs to $(Format-MiraUnixOwner -Stat $stat)")
+            $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)))
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)
         $othersBits = [System.IO.UnixFileMode]'GroupRead, GroupWrite, GroupExecute, OtherRead, OtherWrite, OtherExecute'
         if (($mode -band $othersBits) -ne 0) {
-            $issues.Add("it has mode $([System.Convert]::ToString([int]$mode, 8)) instead of 700")
+            $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'OpenMode' -ArgumentList ([System.Convert]::ToString([int]$mode, 8))))
         }
     }
     if ($issues.Count -gt 0) {
-        $message = "MIRA created the folder '$Path', but it is not private: $($issues -join '; '). Another user may have created it first. Remove it, check who can write to its parent folder, and run the command again."
-        $exception = [System.UnauthorizedAccessException]::new($message)
-        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new($exception, 'STORAGE_FOLDER_UNSAFE', [System.Management.Automation.ErrorCategory]::SecurityError, $Path))
+        $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
+        $PSCmdlet.ThrowTerminatingError($record)
     }
 }

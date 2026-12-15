@@ -6,7 +6,8 @@ function Format-MiraUnixOwner {
     .DESCRIPTION
         Returns "user <name> (uid <id>)", or "uid <id>" when the id has no user name, as for a
         container user without a passwd entry or a deleted account. Messages about folder owners
-        use it, so they always show who owns the folder.
+        use it, so they always show who owns the folder. The texts are the TEXT_UNIX_OWNER entry of
+        Mira.Strings.psd1, in the language of the current UI culture.
 
     .PARAMETER Stat
         The UnixStat of the item, as Get-Item returns it on Linux and macOS.
@@ -17,7 +18,7 @@ function Format-MiraUnixOwner {
         Returns "user root (uid 0)".
 
     .EXAMPLE
-        "it belongs to $(Format-MiraUnixOwner -Stat $stat)"
+        Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)
 
         Builds the owner part of a warning or error message.
 
@@ -35,7 +36,7 @@ function Format-MiraUnixOwner {
     $id = "$($Stat.UserId)"
     $name = "$($Stat.GetUserName())"
     if ([string]::IsNullOrWhiteSpace($name) -or $name -eq $id) {
-        return "uid $id"
+        return Get-MiraString -Key 'TEXT_UNIX_OWNER' -Case 'UidOnly' -ArgumentList $id
     }
-    "user $name (uid $id)"
+    Get-MiraString -Key 'TEXT_UNIX_OWNER' -ArgumentList $name, $id
 }

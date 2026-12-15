@@ -44,15 +44,14 @@ function Get-MiraDataRoot {
     if ([string]::IsNullOrEmpty($customHome)) {
         $localData = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData)
         if ([string]::IsNullOrEmpty($localData)) {
-            $exception = [System.InvalidOperationException]::new('No local application data folder found for the current user. Set MIRA_HOME to the full path of the folder MIRA should use, for example $env:MIRA_HOME = ''/srv/mira''.')
-            $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new($exception, 'CONFIG_INVALID', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null))
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NoLocalDataFolder' -Category ObjectNotFound))
         }
         return Join-Path -Path $localData -ChildPath 'MIRA'
     }
 
     if (-not [System.IO.Path]::IsPathFullyQualified($customHome)) {
-        $exception = [System.ArgumentException]::new("MIRA_HOME '$customHome' is not a full path. Set it to the full path of a folder, for example `$env:MIRA_HOME = '/srv/mira' or `$env:MIRA_HOME = Join-Path -Path `$HOME -ChildPath 'mira'.")
-        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new($exception, 'CONFIG_INVALID', [System.Management.Automation.ErrorCategory]::InvalidArgument, $customHome))
+        $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'HomeNotFullPath' -ArgumentList $customHome -Category InvalidArgument -TargetObject $customHome -ExceptionType ([System.ArgumentException])
+        $PSCmdlet.ThrowTerminatingError($record)
     }
     $root = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($customHome))
 
@@ -65,25 +64,29 @@ function Get-MiraDataRoot {
         $stat = (Get-Item -LiteralPath $current -Force -ErrorAction Stop).UnixStat
         while ("$($stat.ItemType)" -eq 'SymbolicLink') {
             if ($stat.UserId -ne $currentUserId) {
-                $issues.Add("the symbolic link '$current' belongs to $(Format-MiraUnixOwner -Stat $stat)")
+                $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'LinkOtherOwner' -ArgumentList $current, (Format-MiraUnixOwner -Stat $stat)))
             }
             $current = [System.IO.Directory]::ResolveLinkTarget($current, $false).FullName
             $stat = (Get-Item -LiteralPath $current -Force -ErrorAction Stop).UnixStat
         }
         if ($stat.UserId -ne $currentUserId) {
-            $issues.Add("it belongs to $(Format-MiraUnixOwner -Stat $stat)")
+            $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)))
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)
+        $octalMode = [System.Convert]::ToString([int]$mode, 8)
         if (($mode -band [System.IO.UnixFileMode]'GroupRead, OtherRead') -ne 0) {
-            $issues.Add("other users can read it (mode $([System.Convert]::ToString([int]$mode, 8)))")
+            $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'OthersCanRead' -ArgumentList $octalMode))
         }
         if (($mode -band [System.IO.UnixFileMode]'GroupWrite, OtherWrite') -ne 0) {
-            $issues.Add("other users can write to it (mode $([System.Convert]::ToString([int]$mode, 8)))")
+            $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'OthersCanWrite' -ArgumentList $octalMode))
         }
         # Only a finished check counts, so an error above leaves the path to be checked again.
         $null = $script:MiraDataRootChecked.Add($root)
         if ($issues.Count -gt 0) {
-            Write-Warning -Message "MIRA_HOME folder '$root' is not private: $($issues -join '; '). Snapshots, reports and logs show your network layout, and other users who can change the folder can plant files that MIRA reads. MIRA does not change an existing folder: make it yours with mode 700, or set MIRA_HOME to a folder you own."
+            # STORAGE_ROOT_EXPOSED: Write-MiraLog (P1.4) will log it and mirror it to the warning stream.
+            $warningText = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -ArgumentList $root, ($issues -join '; ')
+            $remediation = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Part Remediation
+            Write-Warning -Message "$warningText $remediation"
         }
     }
 

@@ -67,6 +67,8 @@ Describe 'Get-MiraDataRoot' {
         $record | Should-NotBeNull
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
         $record.Exception.Message | Should-BeLikeString "*MIRA_HOME '$Value' is not a full path*"
+        $record.ErrorDetails.RecommendedAction | Should-BeLikeString '*full path of a folder*'
+        "$record" | Should-BeLikeString "*not a full path. Set it to the full path*"
     }
 }
 
@@ -83,6 +85,7 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
 
         @($firstWarning).Count | Should-Be 1
         "$($firstWarning[0])" | Should-BeLikeString "*$env:MIRA_HOME*other users can read it (mode 755)*"
+        "$($firstWarning[0])" | Should-BeLikeString '*MIRA does not change an existing folder*'
         @($secondWarning).Count | Should-Be 0
         [System.Convert]::ToString([int][System.IO.File]::GetUnixFileMode($env:MIRA_HOME), 8) | Should-Be '755'
     }

@@ -42,6 +42,7 @@ gh pr checks --watch
 Hooks enforce most of these. The rest is on you.
 
 * **Network.** Scan traffic (ICMP, SNMP, TCP probes) goes only to `198.18.0.0/15`, which exists only on the local `mira-lab0` interface. The container firewall rejects everything else except HTTPS to an allowlist. Unit tests send no traffic: mock `Invoke-MiraWorker` and `Get-MiraLocalNeighborRaw` (§7.3).
+* **Blocked requests are reported, never worked around.** When a WebFetch, download or other connection fails and the firewall may be the cause, check with `sudo /usr/local/bin/mira-fw-blocked.sh`. Say so in your reply: what was blocked (domain or address and port), what you needed it for, and how you went on without it. List each block that cost you something in the PR description under "Harness suggestions", so the human can decide whether to allow the site. Do not try another route to the same destination.
 * **Downloads** only through `build.ps1 -Task Bootstrap, Fetch` and the hashed `lab/requirements.txt`. No `curl`, `wget` or `Invoke-WebRequest` from the shell. Read documentation with WebFetch.
 * **Credentials** never appear in files, logs, test output, snapshots, reports or commits. Test secrets start with `MIRA-CANARY-` and live only in test code under `tests/` (not `tests/Fixtures/`) and in `lab/`.
 * **Dependencies.** Nothing outside §2.2. Changes to `build/dependencies.psd1`, `lab/requirements.txt`, `build/PSScriptAnalyzerSettings.psd1` and `.github/workflows/` trigger an approval prompt. Say why in one line before you make the edit.

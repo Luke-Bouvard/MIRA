@@ -1,4 +1,5 @@
-# MIRA agent: sudo only for the lab interface (plan 7.2) and for refreshing the firewall.
+# MIRA agent: sudo only for the lab interface (plan 7.2), for refreshing the firewall and for
+# reading what it blocked.
 # Arguments are anchored regular expressions (sudo 1.9.10 or later). Literal dots are written as [.]
 # because a backslash has its own meaning in sudoers.
 Cmnd_Alias MIRA_LAB_IP = \
@@ -13,6 +14,6 @@ Cmnd_Alias MIRA_LAB_IP = \
     /usr/bin/ip ^addr flush dev mira-lab0$, \
     /usr/bin/ip ^route (add|del|replace) blackhole 198[.]18[.]0[.]0/15$
 
-Cmnd_Alias MIRA_FIREWALL = /usr/local/bin/init-firewall.sh ""
+Cmnd_Alias MIRA_FIREWALL = /usr/local/bin/init-firewall.sh "", /usr/local/bin/mira-fw-blocked.sh ""
 
 vscode ALL=(root) NOPASSWD: MIRA_LAB_IP, MIRA_FIREWALL

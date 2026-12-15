@@ -7,30 +7,12 @@ echo "post-create: git and GitHub"
 git config --global pull.ff only
 git config --global init.defaultBranch main
 # origin may be an SSH remote, but the firewall only allows HTTPS to GitHub.
-# Inside the container, send git@github.com: over HTTPS (with the gh sign-in once there is one).
+# Inside the container, send git@github.com: over HTTPS.
 git config --global url."https://github.com/".insteadOf "git@github.com:"
-
-# The token is optional, so the container opens on any machine. It comes from GH_TOKEN=<token>
-# in .env in the repository root, read here as data (never sourced) and stored by gh in its
-# config volume. Without it, gh and git push stay signed out until you sign in.
-token=""
-if [ -f .env ]; then
-    token=$(grep -m 1 -E '^[[:space:]]*GH_TOKEN=' .env | cut -d= -f2- | tr -d "\r\"' " || true)
-fi
-if [ -n "$token" ]; then
-    if printf '%s\n' "$token" | gh auth login --hostname github.com --git-protocol https --with-token; then
-        echo "post-create: gh signed in with the token from .env"
-    else
-        echo "post-create: WARNING: gh did not accept the token in .env. Check it, then rebuild." >&2
-    fi
-fi
-unset token
-if gh auth token >/dev/null 2>&1; then
-    gh auth setup-git
-else
-    echo "post-create: gh is not signed in. The container works, but /next-task and /open-pr need GitHub."
-    echo "post-create: put GH_TOKEN=<token> in .env and rebuild, or run 'gh auth login --with-token' then 'gh auth setup-git' in the container."
-fi
+# git gets GitHub credentials only from gh (what 'gh auth setup-git' writes). The empty entry
+# clears helpers set earlier for github.com. gh signs in on every start (post-start.sh).
+git config --global --replace-all credential.https://github.com.helper ''
+git config --global --add credential.https://github.com.helper '!gh auth git-credential'
 
 echo "post-create: Python environment for the lab"
 python3 -m venv .venv

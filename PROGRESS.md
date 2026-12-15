@@ -40,7 +40,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | Todo | | |
+| P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | In progress | `task/p1-1-data-root` | |
 | P1.2 | Configuration: defaults, deep merge, validation | M | Todo | | |
 | P1.3 | Event catalog, strings, `New-MiraErrorRecord` | S | Todo | | |
 | P1.4 | Logging: queue, `Sync-MiraLog`, redaction, retention | M | Todo | | |

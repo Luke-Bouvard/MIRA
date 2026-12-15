@@ -1,0 +1,10 @@
+# Event code catalog (plan section 5.10 and Appendix B): the default level of every event code.
+# Levels: Debug, Information, Warning, Error. The message and remediation texts of each code live in
+# en-US/Mira.Strings.psd1. A unit test checks that every code used in src/ is in both files and that
+# both files hold the same codes. Each task adds the codes it starts to use.
+@{
+    CONFIG_INVALID        = 'Error'
+    CONFIG_UNKNOWN_KEY    = 'Warning'
+    STORAGE_FOLDER_UNSAFE = 'Error'
+    STORAGE_ROOT_EXPOSED  = 'Warning'
+}

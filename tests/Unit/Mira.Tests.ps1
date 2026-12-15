@@ -25,4 +25,11 @@ Describe 'Source module in src/' {
         $expected = @($manifestData.FunctionsToExport | Sort-Object)
         ($exported -join ',') | Should-Be ($expected -join ',')
     }
+
+    It 'runs Initialize-MiraModule, which loads the event catalog and the strings' {
+        $loaded = InModuleScope $MiraModuleName { @{ Catalog = $script:MiraEventCatalog; Strings = $script:MiraStrings } }
+
+        $loaded.Catalog['CONFIG_INVALID'] | Should-Be 'Error'
+        $loaded.Strings['CONFIG_INVALID']['Remediation'] | Should-BeLikeString '*setting*'
+    }
 }

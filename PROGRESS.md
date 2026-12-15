@@ -41,7 +41,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | P1.1 | Data root, `MIRA_HOME` override, restricted permissions | S | Done | `task/p1-1-data-root` | `Get-MiraDataRoot` only resolves the path. `New-MiraDirectory` creates each missing level with mode 700, because .NET sets the mode only on the last folder, and checks each new folder after creation. Its `CONFIG_INVALID` and `STORAGE_FOLDER_UNSAFE` errors and the `STORAGE_ROOT_EXPOSED` warning are inline texts until P1.3 moves them to `New-MiraErrorRecord` and `Mira.Strings.psd1` (see Decisions) |
-| P1.2 | Configuration: defaults, deep merge, validation | M | In progress | `task/p1-2-configuration` | |
+| P1.2 | Configuration: defaults, deep merge, validation | M | Done | `task/p1-2-configuration` | `Get-MiraConfiguration`, `Test-MiraConfiguration` and `Merge-MiraConfiguration` are private. The limits of every key follow the table in Decisions. The `CONFIG_INVALID` error and the unknown key warning are inline texts until P1.3 moves them to `New-MiraErrorRecord` and `Mira.Strings.psd1` (see Decisions) |
 | P1.3 | Event catalog, strings, `New-MiraErrorRecord` | S | Todo | | |
 | P1.4 | Logging: queue, `Sync-MiraLog`, redaction, retention | M | Todo | | |
 | P1.5 | Atomic file writes and data store lock | S | Todo | | |

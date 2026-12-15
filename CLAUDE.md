@@ -34,8 +34,10 @@ pwsh -NoProfile -File ./lab/Start-MiraLab.ps1 -Topology small               # us
 pwsh -NoProfile -Command './build/build.ps1 -Task IntegrationTest'
 pwsh -NoProfile -File ./lab/Stop-MiraLab.ps1
 .venv/bin/pip install --require-hashes -r lab/requirements.txt
-gh pr checks --watch
+gh run list --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[0].databaseId'   # CI run of the pushed commit
+gh run watch <id> --exit-status                                             # fails when a job fails
 ```
+
 
 ## Hard rules
 

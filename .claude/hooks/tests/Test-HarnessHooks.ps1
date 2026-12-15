@@ -120,7 +120,6 @@ try {
     Assert-Bash -Command 'echo $GH_TOKEN' -Expect deny -Why 'token echo'
     Assert-Bash -Command 'printenv' -Expect deny -Why 'printenv'
     Assert-Bash -Command 'gh pr create --title "feat: x" --body-file /tmp/body.md' -Expect allow -Why 'gh pr create'
-    Assert-Bash -Command 'gh pr checks --watch' -Expect allow -Why 'gh pr checks'
     Assert-Bash -Command 'gh pr edit 3 --body-file /tmp/pr-body.md' -Expect allow -Why 'gh pr edit body'
     Assert-Bash -Command 'gh pr merge 3 --squash' -Expect deny -Why 'gh pr merge'
     Assert-Bash -Command 'gh pr view 3 --comments' -Expect deny -Why 'raw PR comments'

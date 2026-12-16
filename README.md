@@ -45,26 +45,12 @@ The proofs of concept settled the main technical choices before any feature code
 
 ## How the module works today
 
-Everything below is private to the module. No public command uses it yet.
+Only the core infrastructure exists so far. It is private: no public command uses it yet.
 
-**Loading.** In development, [src/Mira/Mira.psm1](src/Mira/Mira.psm1) loads every script under `Private/`, `Providers/`, `Storage/` and `Public/`, then calls `Initialize-MiraModule`. The `Build` task replaces that loader with one merged `Mira.psm1` in `out/Mira`. The manifest loads `lib/SharpSnmpLib.dll`, which `Fetch` puts in place.
-
-**Events, texts and errors.** Every message MIRA shows belongs to an event code such as `CONFIG_INVALID`.
-
-* [Data/events.psd1](src/Mira/Data/events.psd1) gives each code its level: Debug, Information, Warning or Error.
-* [en-US/Mira.Strings.psd1](src/Mira/en-US/Mira.Strings.psd1) holds the message and the remediation for each code. A code with several causes has named cases, each with its own text.
-* `Initialize-MiraModule` loads both files when the module is imported. It takes the strings for the current UI culture, and the English ones when that culture has none.
-* `Get-MiraString` returns a text with its arguments filled in. `New-MiraErrorRecord` builds every error: the error id is the event code, and the user sees the message followed by the remediation.
-* A unit test checks that the code, the catalog and the strings file use the same codes, and that no user-facing text is written inline in the code.
-
-**Data folder.** Scans, reports, logs and the optional `mira.config.psd1` will live in one data folder:
-
-* `$env:MIRA_HOME` when it is set. It must be a full path.
-* Otherwise `MIRA` under the local application data folder: `~/.local/share/MIRA` on Linux, `~/Library/Application Support/MIRA` on macOS, `%LOCALAPPDATA%\MIRA` on Windows.
-
-On Linux and macOS every folder MIRA creates gets mode 700 at creation, parent folders included. MIRA checks each new folder right after creating it. It fails with `STORAGE_FOLDER_UNSAFE` if another user or a symbolic link got there first. MIRA never changes a folder that already exists. It warns once with `STORAGE_ROOT_EXPOSED` when an existing `MIRA_HOME` is open to other users. On Windows the folders inherit the per-user permissions of their parent.
-
-**Configuration.** The defaults are in [Data/defaults.psd1](src/Mira/Data/defaults.psd1): timeouts, retries, throttle limits, the scope size limit, retention and report formats. The user's settings come from `mira.config.psd1` in the data folder, or from a file given by path. MIRA reads both as PowerShell data files, so nothing in them runs. It checks the type and range of every user setting. All invalid values are reported together in one `CONFIG_INVALID` error, each named by its key path. An unknown key gives a warning and is ignored. The user's settings are then merged over the defaults key by key, so a file can set only `Snmp.TimeoutMs` and keep everything else.
+* **Loading.** [Mira.psm1](src/Mira/Mira.psm1) loads every script of the module, then `Initialize-MiraModule` loads the event catalog and the texts. `Build` merges everything into one file in `out/Mira`.
+* **Messages and errors.** Every message belongs to an event code such as `CONFIG_INVALID`. [events.psd1](src/Mira/Data/events.psd1) sets the level of each code, and [Mira.Strings.psd1](src/Mira/en-US/Mira.Strings.psd1) its message and remediation. Every error MIRA raises is built from these, so the user sees what went wrong and what to do about it.
+* **Data folder.** Scans, reports and logs will go to `$env:MIRA_HOME`, or else to `MIRA` under the user's local application data folder. On Linux and macOS, every folder MIRA creates is private to the user (mode 700). MIRA warns when an existing `MIRA_HOME` is open to other users.
+* **Configuration.** [defaults.psd1](src/Mira/Data/defaults.psd1) holds the defaults. Settings in an optional `mira.config.psd1` are checked and merged over them key by key, so a file can change one value and keep the rest. MIRA reads the file as data and runs nothing in it. All invalid values are reported together in one error.
 
 ## Requirements
 

@@ -70,21 +70,25 @@ BeforeAll {
         $null
     }
 
-    # Every call of Get-MiraString and New-MiraErrorRecord, except the call inside New-MiraErrorRecord,
-    # which passes its own parameters on.
+    # Every call of Get-MiraString, New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream. The
+    # functions that pass on the code and case they were given (New-MiraErrorRecord, Write-MiraLog,
+    # Write-MiraLogStream, and Sync-MiraLog with the entries of the log queue) may name the key with
+    # a variable or a splatted table. Their calls with a constant key are checked like all others.
+    $script:forwardingFunctions = @('New-MiraErrorRecord', 'Write-MiraLog', 'Write-MiraLogStream', 'Sync-MiraLog')
     $script:usages = @(
         foreach ($file in $sourceFiles) {
             $calls = $file.Ast.FindAll({
                     param($node)
-                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Get-MiraString', 'New-MiraErrorRecord')
+                    $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Get-MiraString', 'New-MiraErrorRecord', 'Write-MiraLog', 'Write-MiraLogStream')
                 }, $true)
             foreach ($call in $calls) {
-                if (Test-InsideFunction -Node $call -Name 'New-MiraErrorRecord') {
-                    continue
-                }
-                $keyName = if ($call.GetCommandName() -eq 'New-MiraErrorRecord') { 'EventCode' } else { 'Key' }
+                $keyName = if ($call.GetCommandName() -eq 'Get-MiraString') { 'Key' } else { 'EventCode' }
                 $keyAst = Get-ParameterArgument -Command $call -Name $keyName
                 $caseAst = Get-ParameterArgument -Command $call -Name 'Case'
+                $isForwarding = @($forwardingFunctions | Where-Object { Test-InsideFunction -Node $call -Name $_ }).Count -gt 0
+                if ($isForwarding -and $keyAst -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                    continue
+                }
                 [pscustomobject]@{
                     Command       = $call.GetCommandName()
                     Location      = Get-SourceLocation -Node $call -File $file
@@ -142,11 +146,16 @@ Describe 'Event catalog and strings' {
         Should-BeCollection -Actual $broken -Expected @()
     }
 
-    It 'finds the calls of Get-MiraString and New-MiraErrorRecord' {
-        @($usages).Count | Should-BeGreaterThan 0
+    It 'finds the calls of <Command>' -ForEach @(
+        @{ Command = 'Get-MiraString' }
+        @{ Command = 'New-MiraErrorRecord' }
+        @{ Command = 'Write-MiraLog' }
+        @{ Command = 'Write-MiraLogStream' }
+    ) {
+        @($usages | Where-Object { $_.Command -eq $Command }).Count | Should-BeGreaterThan 0
     }
 
-    It 'names the key and the case of every Get-MiraString and New-MiraErrorRecord call as constant text' {
+    It 'names the key and the case of every Get-MiraString, New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream call as constant text' {
         $dynamic = @($usages | Where-Object { -not $_.IsConstant } | ForEach-Object { $_.Location })
 
         Should-BeCollection -Actual $dynamic -Expected @()
@@ -179,8 +188,8 @@ Describe 'Event catalog and strings' {
         Should-BeCollection -Actual $missing -Expected @()
     }
 
-    It 'gives New-MiraErrorRecord only event codes, no TEXT_ or ARGUMENT_ keys' {
-        $wrong = @($usages | Where-Object { $_.Command -eq 'New-MiraErrorRecord' -and -not $catalog.ContainsKey("$($_.Key)") } | ForEach-Object { $_.Location })
+    It 'gives New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream only event codes, no TEXT_ or ARGUMENT_ keys' {
+        $wrong = @($usages | Where-Object { $_.Command -ne 'Get-MiraString' -and -not $catalog.ContainsKey("$($_.Key)") } | ForEach-Object { $_.Location })
 
         Should-BeCollection -Actual $wrong -Expected @()
     }

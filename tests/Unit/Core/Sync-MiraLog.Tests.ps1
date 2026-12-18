@@ -161,8 +161,10 @@ Describe 'Sync-MiraLog' {
 
         $output = InModuleScope $MiraModuleName { Sync-MiraLog -Verbose 4>&1 3>&1 }
 
-        Should-BeCollection -Actual @($output | ForEach-Object -Process { $_.GetType().Name }) -Expected @('VerboseRecord', 'WarningRecord')
-        $output[0].Message | Should-Be 'Unknown configuration key info is ignored.'
+        # -Verbose also shows the ShouldProcess line of the write.
+        $mirrored = @($output | Where-Object { $_.Message -like 'Unknown configuration key*' })
+        Should-BeCollection -Actual @($mirrored | ForEach-Object -Process { $_.GetType().Name }) -Expected @('VerboseRecord', 'WarningRecord')
+        $mirrored[0].Message | Should-Be 'Unknown configuration key info is ignored.'
     }
 
     It 'does not mirror an entry of Write-MiraLog a second time' {
@@ -173,7 +175,7 @@ Describe 'Sync-MiraLog' {
             Sync-MiraLog -Verbose 4>&1
         }
 
-        @($output).Count | Should-Be 0
+        @($output | Where-Object { $_.Message -like 'Unknown configuration key*' }).Count | Should-Be 0
     }
 
     It 'writes an entry of Write-MiraLog to the file' {
@@ -219,7 +221,9 @@ Describe 'Sync-MiraLog' {
     }
 
     It 'does nothing when no log is open' {
-        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-NotThrow
+        $result = InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $result | Should-BeNull
     }
 
     It 'fails on an entry with a level that the log does not know' {

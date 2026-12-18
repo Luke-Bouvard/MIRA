@@ -64,7 +64,7 @@ Describe 'Remove-MiraExpiredLog' {
     }
 
     It 'does nothing when there is no logs folder' {
-        { InModuleScope $MiraModuleName { Remove-MiraExpiredLog -RetentionDays 30 } } | Should-NotThrow
+        InModuleScope $MiraModuleName { Remove-MiraExpiredLog -RetentionDays 30 }
 
         Test-Path -LiteralPath $env:MIRA_HOME | Should-BeFalse
     }

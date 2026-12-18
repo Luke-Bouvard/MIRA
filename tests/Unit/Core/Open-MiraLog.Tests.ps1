@@ -33,12 +33,17 @@ Describe 'Open-MiraLog' {
     }
 
     It 'creates no folder and no file' {
-        InModuleScope $MiraModuleName { $null = Open-MiraLog -ScanId '20261218T101500Z-0000000c' -Level 'Information' }
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira-open'
+        try {
+            InModuleScope $MiraModuleName { $null = Open-MiraLog -ScanId '20261218T101500Z-0000000c' -Level 'Information' }
 
-        Test-Path -LiteralPath (Join-Path -Path $env:MIRA_HOME -ChildPath 'logs') | Should-BeFalse
+            Test-Path -LiteralPath $env:MIRA_HOME | Should-BeFalse
+        } finally {
+            $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+        }
     }
 
-    It 'places the log under logs/<date of the scan id>/<scan id>.jsonl in the data root' {
+    It 'places the log under logs, in a folder named after the date of the scan id' {
         $path = InModuleScope $MiraModuleName {
             $null = Open-MiraLog -ScanId '20261218T101500Z-0000000d' -Level 'Information'
             $script:MiraLog.Path

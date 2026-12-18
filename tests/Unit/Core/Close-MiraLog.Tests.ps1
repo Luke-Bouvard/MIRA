@@ -48,7 +48,9 @@ Describe 'Close-MiraLog' {
     }
 
     It 'does nothing when no log is open' {
-        { InModuleScope $MiraModuleName { Close-MiraLog } } | Should-NotThrow
+        $result = InModuleScope $MiraModuleName { Close-MiraLog }
+
+        $result | Should-BeNull
     }
 
     It 'ends the log also when the last sync fails' {

@@ -89,7 +89,7 @@ Describe 'Protect-MiraLogData' {
         $result = InModuleScope $MiraModuleName -Parameters @{ Data = $deep } { param($Data) Protect-MiraLogData -Data $Data }
 
         $json = $result | ConvertTo-Json -Depth 20 -Compress
-        $json | Should-BeLikeString '*"[truncated]"*'
+        $json.Contains('"[truncated]"') | Should-BeTrue
         $json | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 

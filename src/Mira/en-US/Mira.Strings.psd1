@@ -142,6 +142,10 @@
         Message     = 'MIRA could not write {0} entries to the scan log ''{1}'': {2}'
         Remediation = 'Check that the disk has free space and that you can write to the folder. MIRA writes no more entries to the file for the rest of this scan. The verbose, warning and error streams still show them.'
     }
+    SCAN_LOCKED           = @{
+        Message     = 'Another MIRA scan is using this data store: it holds the lock file ''{0}''.'
+        Remediation = 'Wait until the other scan has finished and run the command again. To run two scans at the same time, give each its own data store with MIRA_HOME.'
+    }
     STORAGE_FOLDER_UNSAFE = @{
         Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'
         Remediation = 'Another user may have created it first. Remove it, check who can write to its parent folder, and run the command again.'

@@ -1,0 +1,335 @@
+BeforeAll {
+    Import-Module -Name "$PSScriptRoot/../../Helpers/TestHelpers.psm1" -Force
+    Import-MiraTestModule
+    $script:previousHome = $env:MIRA_HOME
+    $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+
+    # Opens a log for a new scan id and returns the id, the queue and the path of the log file.
+    function Open-TestLog {
+        param([string] $Level = 'Debug')
+        $scanId = '20261218T101500Z-{0:x8}' -f (Get-Random)
+        $queue = InModuleScope $MiraModuleName -Parameters @{ ScanId = $scanId; Level = $Level } {
+            param($ScanId, $Level)
+            $queue = Open-MiraLog -ScanId $ScanId -Level $Level
+            Write-Output -InputObject $queue -NoEnumerate
+        }
+        [pscustomobject]@{
+            ScanId = $scanId
+            Queue  = $queue
+            Path   = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath '20261218', "$scanId.jsonl"
+        }
+    }
+
+    function Read-TestLog {
+        param([string] $Path)
+        @(Get-Content -LiteralPath $Path | ForEach-Object -Process { $_ | ConvertFrom-Json -DateKind String })
+    }
+}
+
+AfterAll {
+    Remove-Module -Name $MiraModuleName -Force -ErrorAction SilentlyContinue
+    $env:MIRA_HOME = $script:previousHome
+}
+
+Describe 'Sync-MiraLog' {
+    AfterEach {
+        InModuleScope $MiraModuleName { Close-MiraLog -WarningAction SilentlyContinue }
+    }
+
+    It 'writes one JSON line per entry with ts, level, scanId, event and message, in that order' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('Snmp.Typo'); Timestamp = [datetime]::new(2026, 12, 18, 10, 15, 0, [System.DateTimeKind]::Utc) })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $lines = @(Get-Content -LiteralPath $log.Path)
+        $lines.Count | Should-Be 1
+        $lines[0] | Should-Be ('{"ts":"2026-12-18T10:15:00.0000000Z","level":"Debug","scanId":"' + $log.ScanId + '","event":"CONFIG_UNKNOWN_KEY","message":"Unknown configuration key Snmp.Typo is ignored."}')
+    }
+
+    It 'builds the message from the case of the entry' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Case = 'InFile'; Level = 'Debug'; Arguments = @('Snmp.Typo', '/data/mira.config.psd1') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        (Read-TestLog -Path $log.Path)[0].message | Should-Be "Unknown configuration key Snmp.Typo in '/data/mira.config.psd1' is ignored."
+    }
+
+    It 'writes target, provider, durationMs and data when the entry has them' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x'); Target = '198.18.1.1'; Provider = 'Snmp'; DurationMs = 1234; Data = @{ Walk = 'system'; Rows = 3 } })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $entry = (Read-TestLog -Path $log.Path)[0]
+        $entry.target | Should-Be '198.18.1.1'
+        $entry.provider | Should-Be 'Snmp'
+        $entry.durationMs | Should-Be 1234
+        $entry.data.Walk | Should-Be 'system'
+        $entry.data.Rows | Should-Be 3
+    }
+
+    It 'takes the level of the catalog when the entry has none' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Arguments = @('Snmp.Typo') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog -WarningAction SilentlyContinue }
+
+        (Read-TestLog -Path $log.Path)[0].level | Should-Be 'Warning'
+    }
+
+    It 'stamps an entry without a time with the time of the sync, in UTC' {
+        $log = Open-TestLog
+        $before = [datetime]::UtcNow
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $ts = (Read-TestLog -Path $log.Path)[0].ts
+        $ts | Should-MatchString '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z\z'
+        $parsed = [datetime]::Parse($ts, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        $parsed -ge $before | Should-BeTrue
+    }
+
+    It 'writes a time with an offset in UTC' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x'); Timestamp = [datetimeoffset]::new(2026, 12, 18, 11, 15, 0, [timespan]::FromHours(1)) })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        (Read-TestLog -Path $log.Path)[0].ts | Should-Be '2026-12-18T10:15:00.0000000Z'
+    }
+
+    It 'appends to the file on every sync' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
+        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key first is ignored.', 'Unknown configuration key second is ignored.')
+    }
+
+    It 'writes UTF-8 without a byte order mark and ends every line with LF only' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @("Z$([char]0x00FC)rich") })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @("two`r`nlines") })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $bytes = [System.IO.File]::ReadAllBytes($log.Path)
+        $bytes[0] | Should-Be ([byte][char]'{')
+        $bytes[-1] | Should-Be ([byte]10)
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+        $text.Contains("`r") | Should-BeFalse
+        @($text.TrimEnd("`n").Split("`n")).Count | Should-Be 2
+        (Read-TestLog -Path $log.Path)[0].message | Should-Be "Unknown configuration key Z$([char]0x00FC)rich is ignored."
+    }
+
+    It 'redacts data keys that look like secrets' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x'); Data = @{ Community = 'MIRA-CANARY-sync'; Inner = @{ AuthPassword = 'MIRA-CANARY-inner' } } })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $content = Get-Content -LiteralPath $log.Path -Raw
+        $content | Should-NotBeLikeString '*MIRA-CANARY*'
+        $entry = (Read-TestLog -Path $log.Path)[0]
+        $entry.data.Community | Should-Be '[redacted]'
+        $entry.data.Inner.AuthPassword | Should-Be '[redacted]'
+    }
+
+    It 'leaves entries below Logging.Level out of the file' {
+        $log = Open-TestLog -Level 'Warning'
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Information'; Arguments = @('info') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('warning') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Error'; Arguments = @('error') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog -WarningAction SilentlyContinue -ErrorAction SilentlyContinue }
+
+        $levels = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.level })
+        Should-BeCollection -Actual $levels -Expected @('Warning', 'Error')
+    }
+
+    It 'mirrors worker entries to the streams, also those below Logging.Level' {
+        $log = Open-TestLog -Level 'Warning'
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Information'; Arguments = @('info') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('warning') })
+
+        $output = InModuleScope $MiraModuleName { Sync-MiraLog -Verbose 4>&1 3>&1 }
+
+        Should-BeCollection -Actual @($output | ForEach-Object -Process { $_.GetType().Name }) -Expected @('VerboseRecord', 'WarningRecord')
+        $output[0].Message | Should-Be 'Unknown configuration key info is ignored.'
+    }
+
+    It 'does not mirror an entry of Write-MiraLog a second time' {
+        $null = Open-TestLog
+
+        $output = InModuleScope $MiraModuleName {
+            $null = Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList 'x' -Level 'Information'
+            Sync-MiraLog -Verbose 4>&1
+        }
+
+        @($output).Count | Should-Be 0
+    }
+
+    It 'writes an entry of Write-MiraLog to the file' {
+        $log = Open-TestLog
+
+        InModuleScope $MiraModuleName {
+            Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -Case 'InFile' -ArgumentList 'Snmp.Typo', '/data/a.psd1' -Level 'Information' -Target 'Snmp.Typo'
+            Sync-MiraLog
+        }
+
+        $entry = (Read-TestLog -Path $log.Path)[0]
+        $entry.event | Should-Be 'CONFIG_UNKNOWN_KEY'
+        $entry.level | Should-Be 'Information'
+        $entry.message | Should-Be "Unknown configuration key Snmp.Typo in '/data/a.psd1' is ignored."
+        $entry.target | Should-Be 'Snmp.Typo'
+    }
+
+    It 'empties the queue' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $log.Queue.Count | Should-Be 0
+    }
+
+    It 'creates no file when every entry is below Logging.Level' {
+        $log = Open-TestLog -Level 'Error'
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
+    It 'writes nothing with -WhatIf' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog -WhatIf }
+
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
+    It 'does nothing when no log is open' {
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-NotThrow
+    }
+
+    It 'fails on an entry with a level that the log does not know' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Verbose'; Arguments = @('x') })
+
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+    }
+
+    It 'fails on an entry with an event code that is not in the catalog' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'NOT_A_CODE' })
+
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+    }
+}
+
+Describe 'Sync-MiraLog when the file cannot be written' {
+    AfterEach {
+        InModuleScope $MiraModuleName { Close-MiraLog -WarningAction SilentlyContinue }
+    }
+
+    It 'warns once with LOG_WRITE_FAILED, drops the entries and goes on' {
+        $log = Open-TestLog
+        # A folder with the name of the log file makes every write fail.
+        InModuleScope $MiraModuleName -Parameters @{ Path = $log.Path } {
+            param($Path)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Path
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('a') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('b') })
+
+        $warnings = InModuleScope $MiraModuleName -Parameters @{ Queue = $log.Queue } {
+            param($Queue)
+            Sync-MiraLog 3>&1
+            $Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('c') })
+            Sync-MiraLog 3>&1
+        }
+
+        @($warnings).Count | Should-Be 1
+        $warnings[0].Message | Should-BeLikeString "MIRA could not write 2 entries to the scan log '$($log.Path)':*"
+        $log.Queue.Count | Should-Be 0
+    }
+}
+
+Describe 'Sync-MiraLog with 8 runspaces' {
+    It 'writes 8 000 whole JSON lines when 8 runspaces fill the queue during the syncs' {
+        $log = Open-TestLog
+
+        InModuleScope $MiraModuleName -Parameters @{ Queue = $log.Queue } {
+            param($Queue)
+            try {
+                # Each runspace enqueues like a worker (plan section 5.6): code, level and plain values.
+                $job = 1..8 | ForEach-Object -ThrottleLimit 8 -AsJob -Parallel {
+                    $target = $using:Queue
+                    $runspace = $_
+                    for ($sequence = 0; $sequence -lt 1000; $sequence++) {
+                        $target.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @("runspace $runspace entry $sequence"); Data = @{ Runspace = $runspace; Sequence = $sequence } })
+                    }
+                }
+                while ($job.State -in @('NotStarted', 'Running')) {
+                    Sync-MiraLog
+                }
+                $null = Receive-Job -Job $job -Wait -ErrorAction Stop
+                Remove-Job -Job $job
+                Sync-MiraLog
+            } finally {
+                Close-MiraLog
+            }
+        }
+
+        $lines = @(Get-Content -LiteralPath $log.Path)
+        $lines.Count | Should-Be 8000
+        $entries = @($lines | ForEach-Object -Process { $_ | ConvertFrom-Json -DateKind String -ErrorAction Stop })
+        $entries.Count | Should-Be 8000
+        $keys = [System.Collections.Generic.HashSet[string]]::new()
+        $lastSequence = @{}
+        $outOfOrder = 0
+        foreach ($entry in $entries) {
+            $null = $keys.Add("$($entry.data.Runspace)/$($entry.data.Sequence)")
+            $runspace = [int]$entry.data.Runspace
+            if ($lastSequence.ContainsKey($runspace) -and $entry.data.Sequence -le $lastSequence[$runspace]) {
+                $outOfOrder++
+            }
+            $lastSequence[$runspace] = [int]$entry.data.Sequence
+            if ($entry.message -ne "Unknown configuration key runspace $($entry.data.Runspace) entry $($entry.data.Sequence) is ignored.") {
+                $outOfOrder++
+            }
+        }
+        $keys.Count | Should-Be 8000
+        $outOfOrder | Should-Be 0
+    }
+}
+
+Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
+    AfterEach {
+        InModuleScope $MiraModuleName { Close-MiraLog }
+    }
+
+    It 'creates a new log file with mode 600 and its folders with mode 700' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        (Get-Item -LiteralPath $log.Path).UnixFileMode | Should-Be ([System.IO.UnixFileMode]'UserRead, UserWrite')
+        $dateFolder = Split-Path -Path $log.Path -Parent
+        foreach ($folder in @($dateFolder, (Split-Path -Path $dateFolder -Parent), $env:MIRA_HOME)) {
+            (Get-Item -LiteralPath $folder).UnixFileMode | Should-Be ([System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+        }
+    }
+}

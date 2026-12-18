@@ -16,7 +16,7 @@ function Remove-MiraExpiredLog {
 
         Retention never deletes outside the data root. When logs itself is a symbolic link, or on
         Linux and macOS belongs to another user, nothing is removed and the function warns with
-        LOG_RETENTION_FAILED. A folder that cannot be removed gives the same warning, through
+        LOG_PRUNE_FAILED. A folder that cannot be removed gives the same warning, through
         Write-MiraLog, and the function goes on with the next. Nothing happens when logs/ does not
         exist.
 
@@ -48,7 +48,7 @@ function Remove-MiraExpiredLog {
     $logsItem = Get-Item -LiteralPath $logsFolder -Force -ErrorAction Stop
     $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
     if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
-        Write-MiraLog -EventCode 'LOG_RETENTION_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
+        Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
         return
     }
 
@@ -75,7 +75,7 @@ function Remove-MiraExpiredLog {
             $folder.Delete($true)
             Write-Verbose -Message "Removed the log folder '$($folder.FullName)'."
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            Write-MiraLog -EventCode 'LOG_RETENTION_FAILED' -ArgumentList $folder.FullName, $_.Exception.Message -Target $folder.FullName
+            Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -ArgumentList $folder.FullName, $_.Exception.Message -Target $folder.FullName
         }
     }
 }

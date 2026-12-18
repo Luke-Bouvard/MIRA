@@ -82,10 +82,10 @@ Describe 'Close-MiraLog' {
             } catch [System.Diagnostics.UnreachableException] {
                 Write-Verbose -Message 'expected failure'
             }
-            $script:MiraLog
-            $null -eq $writer.BaseStream
+            @{ Log = $script:MiraLog; Closed = $null -eq $writer.BaseStream -or -not $writer.BaseStream.CanWrite }
         }
 
-        $state | Should-BeTrue
+        $state.Log | Should-BeNull
+        $state.Closed | Should-BeTrue
     }
 }

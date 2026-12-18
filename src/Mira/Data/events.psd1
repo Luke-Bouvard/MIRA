@@ -5,7 +5,7 @@
 @{
     CONFIG_INVALID        = 'Error'
     CONFIG_UNKNOWN_KEY    = 'Warning'
-    LOG_RETENTION_FAILED  = 'Warning'
+    LOG_PRUNE_FAILED      = 'Warning'
     LOG_WRITE_FAILED      = 'Warning'
     STORAGE_FOLDER_UNSAFE = 'Error'
     STORAGE_ROOT_EXPOSED  = 'Warning'

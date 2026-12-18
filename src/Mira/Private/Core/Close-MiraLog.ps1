@@ -4,9 +4,11 @@ function Close-MiraLog {
         Writes the last entries of the scan log and ends it.
 
     .DESCRIPTION
-        Runs Sync-MiraLog once more and then ends the log that Open-MiraLog started. The scan calls
-        it in its finally block (plan section 5.1), so the log is flushed after an error or Ctrl+C
-        too. The log ends also when that last sync fails. Afterwards Write-MiraLog only mirrors to
+        Runs Sync-MiraLog once more, closes the log file that Sync-MiraLog keeps open, and ends the
+        log that Open-MiraLog started. The scan calls it in its finally block (plan section 5.1),
+        so the log is flushed and closed after an error or Ctrl+C too. The file is closed and the
+        log ends also when that last sync fails. The function has no -WhatIf or -Confirm, because
+        this clean-up must always run. Afterwards Write-MiraLog only mirrors to
         the streams, and the next scan can open its own log.
 
         Without an open log the function does nothing.
@@ -32,6 +34,16 @@ function Close-MiraLog {
     try {
         Sync-MiraLog
     } finally {
+        # Always runs, so the file is closed and the next scan can open its own log.
+        $writer = $script:MiraLog.Writer
+        $path = $script:MiraLog.Path
         $script:MiraLog = $null
+        if ($null -ne $writer) {
+            try {
+                $writer.Dispose()
+            } catch [System.IO.IOException] {
+                Write-Verbose -Message "Closing the scan log '$path' failed: $($_.Exception.Message)"
+            }
+        }
     }
 }

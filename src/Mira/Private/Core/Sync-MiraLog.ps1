@@ -6,8 +6,8 @@ function Sync-MiraLog {
     .DESCRIPTION
         The one writer of the scan log (plan section 5.10). Write-MiraLog and the workers only
         enqueue; this function empties the queue of the log that Open-MiraLog started and appends
-        one JSON line per entry to logs/<yyyyMMdd>/<ScanId>.jsonl in the data root, through a single
-        StreamWriter: UTF-8 without a byte order mark, LF line ends. The scan calls it between
+        one JSON line per entry to logs/<yyyyMMdd>/<ScanId>.jsonl in the data root, through one
+        StreamWriter for the whole scan: UTF-8 without a byte order mark, LF line ends. The scan calls it between
         phases, every 500 ms inside long phases, and Close-MiraLog calls it at the end.
 
         A line holds ts (ISO 8601 UTC), level, scanId, event and message, then target, provider,
@@ -21,10 +21,18 @@ function Sync-MiraLog {
 
         The folders and the file are created with the first line: on Linux and macOS the folders
         with mode 700 (New-MiraDirectory) and the file with mode 600, both set at creation (plan
-        section 5.7). The first write of a scan opens the file with CreateNew, so it never follows
-        a file or link that is already there under the name of the scan. Later writes append.
-        Control characters and format characters are written as \uXXXX escapes. When the file cannot be written, the function warns once per scan with
-        LOG_WRITE_FAILED, drops the entries and returns: the scan goes on.
+        section 5.7). The file is opened once, with CreateNew, and stays open until Close-MiraLog:
+        MIRA never follows a file or link that is already there under the name of the scan, and
+        later lines go to the file it created, whatever happens to its name. Every sync flushes.
+        Control characters and format characters are written as \uXXXX escapes.
+
+        When the file cannot be opened or written, the function warns with LOG_WRITE_FAILED,
+        drops the entries and returns: the scan goes on. The file is not opened again, so the rest
+        of the scan only shows its entries in the streams.
+
+        The function has no -WhatIf or -Confirm: it runs only inside a scan that the user has
+        already approved, and it creates the folders with New-MiraDirectory -Confirm:$false, so
+        a scan run with -Confirm does not ask again at every sync.
 
         A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE. The entries
         of workers taken from the queue are shown in the streams first.
@@ -41,11 +49,13 @@ function Sync-MiraLog {
         Writes what the scan and its workers have logged since the last sync.
 
     .EXAMPLE
-        Sync-MiraLog -WhatIf
+        $null = Open-MiraLog -ScanId $scanId -Level 'Information'
+        Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList 'Snmp.Typo'
+        Sync-MiraLog
 
-        Empties the queue and shows the entries of workers in the streams, but writes no file.
+        Creates the log file of the scan, writes the warning to it and keeps the file open.
     #>
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding()]
     param()
 
     $log = $script:MiraLog
@@ -146,49 +156,58 @@ function Sync-MiraLog {
 
     # The drained entries of workers are shown also when the write stops with an error.
     try {
-        if ($lines.Count -gt 0 -and $PSCmdlet.ShouldProcess($log.Path, (Get-MiraString -Key 'TEXT_ACTION_WRITE_LOG'))) {
-            $writer = $null
+        if ($lines.Count -gt 0 -and $log.WriteFailed) {
+            Write-Verbose -Message "Dropped $($lines.Count) log entries: writing the scan log '$($log.Path)' failed earlier in this scan."
+        } elseif ($lines.Count -gt 0) {
             $stream = $null
             try {
-                if (-not [System.IO.Directory]::Exists($log.Folder)) {
-                    # Plan section 5.7: create the root, then check it again before the first write.
-                    New-MiraDirectory -Path (Get-MiraDataRoot)
-                    $null = Get-MiraDataRoot
-                    New-MiraDirectory -Path $log.Folder
+                if ($null -eq $log.Writer) {
+                    if (-not [System.IO.Directory]::Exists($log.Folder)) {
+                        # Plan section 5.7: create the root, then check it again before the first write.
+                        # The scan that runs this sync has asked already: no second prompt under -Confirm.
+                        New-MiraDirectory -Path (Get-MiraDataRoot) -Confirm:$false
+                        $null = Get-MiraDataRoot
+                        New-MiraDirectory -Path $log.Folder -Confirm:$false
+                    }
+                    # One writer for the whole scan, opened with CreateNew: a file or link planted under
+                    # the name of the scan fails here instead of being followed, and later writes go to
+                    # the file MIRA created, whatever happens to its name.
+                    $options = [System.IO.FileStreamOptions]::new()
+                    $options.Mode = [System.IO.FileMode]::CreateNew
+                    $options.Access = [System.IO.FileAccess]::Write
+                    $options.Share = [System.IO.FileShare]::Read
+                    if (-not $IsWindows) {
+                        $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+                    }
+                    $stream = [System.IO.FileStream]::new($log.Path, $options)
+                    $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
+                    $writer.NewLine = "`n"
+                    $log.Writer = $writer
+                    $stream = $null
                 }
-                $options = [System.IO.FileStreamOptions]::new()
-                # The first write of a scan creates the file and never opens one that exists: a file
-                # or link planted under the name of the scan fails here instead of being followed.
-                $options.Mode = if ($log.FileCreated) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::CreateNew }
-                $options.Access = [System.IO.FileAccess]::Write
-                $options.Share = [System.IO.FileShare]::Read
-                if (-not $IsWindows) {
-                    $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
-                }
-                $stream = [System.IO.FileStream]::new($log.Path, $options)
-                $log.FileCreated = $true
-                $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
-                $writer.NewLine = "`n"
                 foreach ($line in $lines) {
-                    $writer.WriteLine($line)
+                    $log.Writer.WriteLine($line)
                 }
-                $writer.Flush()
+                $log.Writer.Flush()
             } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
                 # A folder that is not private is a security failure (plan section 5.7), not a write failure.
                 if ($_.FullyQualifiedErrorId -like 'STORAGE_FOLDER_UNSAFE*') {
                     throw
                 }
-                if (-not $log.WriteFailed) {
-                    $log.WriteFailed = $true
-                    Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
-                } else {
-                    Write-Verbose -Message "Dropped $($lines.Count) log entries that could not be written to '$($log.Path)': $($_.Exception.Message)"
-                }
-            } finally {
-                if ($null -ne $writer) {
-                    $writer.Dispose()
-                } elseif ($null -ne $stream) {
+                # The file of this scan is not opened again: opening it by its name could follow a link
+                # put in its place. The rest of the scan only shows its entries in the streams.
+                $log.WriteFailed = $true
+                Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
+                if ($null -ne $stream) {
                     $stream.Dispose()
+                }
+                if ($null -ne $log.Writer) {
+                    try {
+                        $log.Writer.Dispose()
+                    } catch [System.IO.IOException] {
+                        Write-Verbose -Message "Closing the scan log '$($log.Path)' after the failed write failed too: $($_.Exception.Message)"
+                    }
+                    $log.Writer = $null
                 }
             }
         }

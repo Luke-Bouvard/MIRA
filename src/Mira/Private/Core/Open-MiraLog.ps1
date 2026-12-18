@@ -1,5 +1,6 @@
 # The log of the running scan, or $null outside a scan. Open-MiraLog sets it, Close-MiraLog clears
-# it. Keys: ScanId, Level, Folder, Path, Queue, FileCreated and WriteFailed.
+# it. Keys: ScanId, Level, Folder, Path, Queue, Writer (the open StreamWriter of the file, or $null)
+# and WriteFailed.
 $script:MiraLog = $null
 
 function Open-MiraLog {
@@ -19,7 +20,8 @@ function Open-MiraLog {
         out of the file. The streams still show them.
 
         The function creates no folder and no file: Sync-MiraLog creates them with the first
-        entry. Only one log is open at a time. Close-MiraLog ends it.
+        entry and keeps the file open until Close-MiraLog ends the log. Only one log is open at a
+        time.
 
     .PARAMETER ScanId
         The id of the scan, such as 20261124T101500Z-1a2b3c4d.
@@ -65,7 +67,7 @@ function Open-MiraLog {
         Folder      = $folder
         Path        = Join-Path -Path $folder -ChildPath "$ScanId.jsonl"
         Queue       = $queue
-        FileCreated = $false
+        Writer      = $null
         WriteFailed = $false
     }
     Write-Output -InputObject $queue -NoEnumerate

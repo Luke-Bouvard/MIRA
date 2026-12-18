@@ -232,6 +232,8 @@ Describe 'Sync-MiraLog' {
     }
 
     It 'creates the folders with -Confirm:$false, so a scan run with -Confirm does not ask again' {
+        # A data root of its own, so the folders do not exist yet.
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ('mira-confirm-{0:x8}' -f (Get-Random))
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
 
@@ -240,10 +242,11 @@ Describe 'Sync-MiraLog' {
             Mock New-MiraDirectory { $null = [System.IO.Directory]::CreateDirectory($Path) }
             Sync-MiraLog
             Should -Invoke New-MiraDirectory -Times 2 -Exactly
-            Should -Invoke New-MiraDirectory -Times 2 -Exactly -ParameterFilter { $PSBoundParameters.ContainsKey('Confirm') -and -not $PSBoundParameters['Confirm'] }
+            Should -Invoke New-MiraDirectory -Times 2 -Exactly -ParameterFilter { $PesterBoundParameters.ContainsKey('Confirm') -and -not $PesterBoundParameters['Confirm'] }
         }
 
         @(Read-TestLog -Path $log.Path).Count | Should-Be 1
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
     }
 
     It 'opens the file once and keeps it open for the next syncs' {

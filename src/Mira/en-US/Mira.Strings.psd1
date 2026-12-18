@@ -128,7 +128,7 @@
             }
         }
     }
-    LOG_RETENTION_FAILED  = @{
+    LOG_PRUNE_FAILED      = @{
         Message     = 'MIRA could not remove the old log folder ''{0}'': {1}'
         Remediation = 'Check that you can delete the folder and the files in it. MIRA tries again after the next scan.'
         Cases       = @{
@@ -140,7 +140,7 @@
     }
     LOG_WRITE_FAILED      = @{
         Message     = 'MIRA could not write {0} entries to the scan log ''{1}'': {2}'
-        Remediation = 'Check that the disk has free space and that you can write to the folder. Entries of this scan that cannot be written are dropped without another warning. The verbose, warning and error streams still show them.'
+        Remediation = 'Check that the disk has free space and that you can write to the folder. MIRA writes no more entries to the file for the rest of this scan. The verbose, warning and error streams still show them.'
     }
     STORAGE_FOLDER_UNSAFE = @{
         Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'
@@ -188,8 +188,5 @@
     }
     TEXT_ACTION_REMOVE_LOG_FOLDER = @{
         Message = 'Remove old log folder'
-    }
-    TEXT_ACTION_WRITE_LOG = @{
-        Message = 'Write log entries'
     }
 }

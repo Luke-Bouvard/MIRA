@@ -118,7 +118,8 @@ Describe 'Sync-MiraLog' {
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @("Z$([char]0x00FC)rich") })
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @("two`r`nlines") })
 
-        InModuleScope $MiraModuleName { Sync-MiraLog }
+        # Closed first: on Windows the open log file can only be read with a reader that shares writes.
+        InModuleScope $MiraModuleName { Close-MiraLog }
 
         $bytes = [System.IO.File]::ReadAllBytes($log.Path)
         $bytes[0] | Should-Be ([byte][char]'{')
@@ -134,7 +135,7 @@ Describe 'Sync-MiraLog' {
         $name = "a$([char]0x7F)b$([char]0x9B)c$([char]0x202E)d$([char]0x1b)e"
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @($name) })
 
-        InModuleScope $MiraModuleName { Sync-MiraLog }
+        InModuleScope $MiraModuleName { Close-MiraLog }
 
         $text = [System.IO.File]::ReadAllText($log.Path)
         [regex]::IsMatch($text.TrimEnd("`n"), '[\p{Cc}\p{Cf}]') | Should-BeFalse
@@ -223,13 +224,45 @@ Describe 'Sync-MiraLog' {
         Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 
-    It 'writes nothing with -WhatIf' {
+    It 'has no -WhatIf or -Confirm: the scan that calls it asks once' {
+        $parameters = InModuleScope $MiraModuleName { (Get-Command -Name 'Sync-MiraLog').Parameters }
+
+        $parameters.ContainsKey('WhatIf') | Should-BeFalse
+        $parameters.ContainsKey('Confirm') | Should-BeFalse
+    }
+
+    It 'creates the folders with -Confirm:$false, so a scan run with -Confirm does not ask again' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
 
-        InModuleScope $MiraModuleName { Sync-MiraLog -WhatIf }
+        InModuleScope $MiraModuleName {
+            # Counts the calls and checks their -Confirm; the folders are still created.
+            Mock New-MiraDirectory { $null = [System.IO.Directory]::CreateDirectory($Path) }
+            Sync-MiraLog
+            Should -Invoke New-MiraDirectory -Times 2 -Exactly
+            Should -Invoke New-MiraDirectory -Times 2 -Exactly -ParameterFilter { $PSBoundParameters.ContainsKey('Confirm') -and -not $PSBoundParameters['Confirm'] }
+        }
 
-        Test-Path -LiteralPath $log.Path | Should-BeFalse
+        @(Read-TestLog -Path $log.Path).Count | Should-Be 1
+    }
+
+    It 'opens the file once and keeps it open for the next syncs' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+
+        $writers = InModuleScope $MiraModuleName -Parameters @{ Queue = $log.Queue } {
+            param($Queue)
+            Sync-MiraLog
+            $first = $script:MiraLog.Writer
+            $Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+            Sync-MiraLog
+            $first
+            $script:MiraLog.Writer
+        }
+
+        $null -ne $writers[0] | Should-BeTrue
+        [object]::ReferenceEquals($writers[0], $writers[1]) | Should-BeTrue
+        @(Read-TestLog -Path $log.Path).Count | Should-Be 2
     }
 
     It 'does nothing when no log is open' {
@@ -309,6 +342,23 @@ Describe 'Sync-MiraLog when the file cannot be written' {
         @($warnings).Count | Should-Be 1
         $warnings[0].Message | Should-BeLikeString "MIRA could not write 2 entries to the scan log '$($log.Path)':*"
         $log.Queue.Count | Should-Be 0
+    }
+
+    It 'writes nothing more for the rest of the scan after a failed write, also when the cause is gone' {
+        $log = Open-TestLog
+        InModuleScope $MiraModuleName -Parameters @{ Path = $log.Path } {
+            param($Path)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Path
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('a') })
+        InModuleScope $MiraModuleName { Sync-MiraLog -WarningAction SilentlyContinue }
+        Remove-Item -LiteralPath $log.Path
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('b') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 }
 
@@ -413,6 +463,23 @@ Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
         @($result).Count | Should-Be 2
         $result[1] | Should-BeLikeString 'Unknown configuration key x is ignored.*'
         Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
+    It 'keeps writing to the file it created when another file takes its name' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+        $moved = "$($log.Path).moved"
+        Move-Item -LiteralPath $log.Path -Destination $moved
+        $target = Join-Path -Path $TestDrive -ChildPath ('swap-{0:x8}.txt' -f (Get-Random))
+        Set-Content -LiteralPath $target -Value 'kept'
+        $null = New-Item -ItemType SymbolicLink -Path $log.Path -Target $target
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        Get-Content -LiteralPath $target -Raw | Should-Be "kept`n"
+        @(Read-TestLog -Path $moved).Count | Should-Be 2
     }
 
     It 'does not follow a symbolic link that was there under the name of the log file' {

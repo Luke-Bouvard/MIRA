@@ -141,7 +141,7 @@ Describe 'Remove-MiraExpiredLog on Unix' -Skip:$IsWindows {
         Test-Path -LiteralPath (Join-Path -Path $outside -ChildPath 'scan.jsonl') | Should-BeTrue
     }
 
-    It 'warns with LOG_RETENTION_FAILED when a folder cannot be removed, and goes on with the next' {
+    It 'warns with LOG_PRUNE_FAILED when a folder cannot be removed, and goes on with the next' {
         $stuck = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 90)
         $next = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 91)
         $locked = Join-Path -Path $stuck -ChildPath 'locked'

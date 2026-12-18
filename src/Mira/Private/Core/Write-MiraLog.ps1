@@ -17,8 +17,9 @@ function Write-MiraLog {
         argument count that the strings file does not have, is a MIRA bug and throws an
         UnreachableException.
 
-        Data is copied and redacted when it is queued (Protect-MiraLogData). Never pass secrets as
-        arguments: arguments end up in the message as they are.
+        Data is copied and redacted when it is queued (Protect-MiraLogData). Arguments end up in
+        the message as they are: an exception, an error record or a secret as an argument is
+        refused (Assert-MiraLogArgument). Pass the Message of an exception instead.
 
     .PARAMETER EventCode
         The event code, such as SNMP_TIMEOUT. Always pass constant text, so the unit test that
@@ -99,6 +100,7 @@ function Write-MiraLog {
         $Level = $script:MiraEventCatalog[$EventCode]
     }
     $arguments = if ($null -eq $ArgumentList) { [object[]]@() } else { [object[]]$ArgumentList }
+    Assert-MiraLogArgument -ArgumentList $arguments -EventCode $EventCode
 
     $textParameters = @{ Key = $EventCode; ArgumentList = $arguments }
     if ($PSBoundParameters.ContainsKey('Case')) {

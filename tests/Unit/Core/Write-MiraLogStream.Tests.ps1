@@ -52,6 +52,17 @@ Describe 'Write-MiraLogStream' {
         $record.ErrorDetails.RecommendedAction | Should-BeLikeString 'Another user may have created it first.*'
     }
 
+    It 'shows control characters of text arguments as \uXXXX' {
+        $output = InModuleScope $MiraModuleName {
+            $name = "evil$([char]0x1b)]52;c;eA==$([char]7)$([char]0x1b)[2J"
+            Write-MiraLogStream -Level 'Warning' -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList @($name) 3>&1
+        }
+
+        $output.Message.Contains([string][char]0x1b) | Should-BeFalse
+        $output.Message.Contains([string][char]7) | Should-BeFalse
+        $output.Message | Should-BeLikeString 'Unknown configuration key evil\u001B]52;c;eA==\u0007\u001B?2J is ignored.*'
+    }
+
     It 'shows nothing in the verbose and debug streams by default' {
         $output = InModuleScope $MiraModuleName {
             $DebugPreference = 'SilentlyContinue'

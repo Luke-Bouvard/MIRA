@@ -141,6 +141,26 @@ Describe 'Write-MiraLog rejects what only a MIRA bug can pass' {
         $count | Should-Be 0
     }
 
+    It 'refuses an exception as an argument, and puts nothing in the queue' {
+        $scanId = '20261218T101500Z-{0:x8}' -f (Get-Random)
+        $count = InModuleScope $MiraModuleName -Parameters @{ ScanId = $scanId } {
+            param($ScanId)
+            $queue = Open-MiraLog -ScanId $ScanId -Level 'Debug'
+            try {
+                try {
+                    Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList ([System.InvalidOperationException]::new('MIRA-CANARY-exception'))
+                } catch [System.Diagnostics.UnreachableException] {
+                    Write-Verbose -Message 'expected failure'
+                }
+                $queue.Count
+            } finally {
+                Close-MiraLog
+            }
+        }
+
+        $count | Should-Be 0
+    }
+
     It 'rejects an event code that is not in upper snake case' {
         { InModuleScope $MiraModuleName { Write-MiraLog -EventCode 'config_invalid' } } | Should-Throw -ExceptionMessage '*upper_snake_case*'
     }

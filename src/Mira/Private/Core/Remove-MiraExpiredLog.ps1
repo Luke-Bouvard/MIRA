@@ -14,7 +14,9 @@ function Remove-MiraExpiredLog {
         backups change. A name that is not a date, a file, and a symbolic link under logs/ stay as
         they are. Removing a folder removes the links in it, never what they point to.
 
-        A folder that cannot be removed gives a LOG_RETENTION_FAILED warning through
+        Retention never deletes outside the data root. When logs itself is a symbolic link, or on
+        Linux and macOS belongs to another user, nothing is removed and the function warns with
+        LOG_RETENTION_FAILED. A folder that cannot be removed gives the same warning, through
         Write-MiraLog, and the function goes on with the next. Nothing happens when logs/ does not
         exist.
 
@@ -42,9 +44,16 @@ function Remove-MiraExpiredLog {
     if (-not [System.IO.Directory]::Exists($logsFolder)) {
         return
     }
+    # Read without following a link: Get-Item returns the link itself.
+    $logsItem = Get-Item -LiteralPath $logsFolder -Force -ErrorAction Stop
+    $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
+        Write-MiraLog -EventCode 'LOG_RETENTION_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
+        return
+    }
 
     $oldestKept = [datetime]::UtcNow.Date.AddDays(-$RetentionDays)
-    $folders = [System.IO.DirectoryInfo]::new($logsFolder).GetDirectories() | Sort-Object -Property Name
+    $folders = $logsItem.GetDirectories() | Sort-Object -Property Name
     foreach ($folder in $folders) {
         $day = [datetime]::MinValue
         if ($folder.Name -cnotmatch '\A[0-9]{8}\z' -or

@@ -90,6 +90,22 @@ Describe 'Remove-MiraExpiredLog on Unix' -Skip:$IsWindows {
         $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ('mira-{0:x8}' -f (Get-Random))
     }
 
+    It 'removes nothing and warns when the logs folder is a symbolic link' {
+        $elsewhere = Join-Path -Path $TestDrive -ChildPath ('elsewhere-{0:x8}' -f (Get-Random))
+        $old = Join-Path -Path $elsewhere -ChildPath (Get-TestDayName -DaysAgo 90)
+        $null = New-Item -ItemType Directory -Path $old
+        Set-Content -LiteralPath (Join-Path -Path $old -ChildPath 'scan.jsonl') -Value '{}'
+        InModuleScope $MiraModuleName { New-MiraDirectory -Path (Get-MiraDataRoot) }
+        $logs = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs'
+        $null = New-Item -ItemType SymbolicLink -Path $logs -Target $elsewhere
+
+        $warnings = InModuleScope $MiraModuleName { Remove-MiraExpiredLog -RetentionDays 30 3>&1 }
+
+        Test-Path -LiteralPath (Join-Path -Path $old -ChildPath 'scan.jsonl') | Should-BeTrue
+        @($warnings).Count | Should-Be 1
+        $warnings[0].Message | Should-BeLikeString "MIRA removes no old logs: the folder '$logs' is a symbolic link or belongs to another user.*"
+    }
+
     It 'keeps a symbolic link with the name of an old day, and what it points to' {
         $target = Initialize-TestLogFolder -Name 'elsewhere'
         $link = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath (Get-TestDayName -DaysAgo 90)

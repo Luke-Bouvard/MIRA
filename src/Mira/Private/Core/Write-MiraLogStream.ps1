@@ -11,6 +11,9 @@ function Write-MiraLogStream {
         closing period gets one before the remediation. An error record is built with
         New-MiraErrorRecord, so its FullyQualifiedErrorId starts with the event code.
 
+        Control characters in text arguments, such as an escape sequence in a device name, are
+        shown as \uXXXX, so they cannot drive the terminal.
+
         Write-MiraLog and Sync-MiraLog call this function. It writes nothing to the log file, and
         the usual preference variables decide what the user sees: -Verbose and -Debug on the
         command show the lower levels.
@@ -65,6 +68,17 @@ function Write-MiraLogStream {
         [string] $Target
     )
 
+    # Control characters in text arguments, such as a device name with a terminal escape sequence,
+    # are shown as \uXXXX, so they cannot drive the terminal. The log file is safe: JSON escapes them.
+    $ArgumentList = [object[]]@(
+        foreach ($argument in @($ArgumentList)) {
+            if ($argument -is [string]) {
+                [regex]::Replace($argument, '\p{Cc}', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })
+            } else {
+                $argument
+            }
+        }
+    )
     $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
     if ($PSBoundParameters.ContainsKey('Case')) {
         $textParameters['Case'] = $Case

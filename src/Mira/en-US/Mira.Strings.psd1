@@ -131,6 +131,12 @@
     LOG_RETENTION_FAILED  = @{
         Message     = 'MIRA could not remove the old log folder ''{0}'': {1}'
         Remediation = 'Check that you can delete the folder and the files in it. MIRA tries again after the next scan.'
+        Cases       = @{
+            LogsFolderNotOwn = @{
+                Message     = 'MIRA removes no old logs: the folder ''{0}'' is a symbolic link or belongs to another user.'
+                Remediation = 'Replace it with a folder of your own, or set MIRA_HOME to a folder you own.'
+            }
+        }
     }
     LOG_WRITE_FAILED      = @{
         Message     = 'MIRA could not write {0} entries to the scan log ''{1}'': {2}'

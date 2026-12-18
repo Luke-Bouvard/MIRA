@@ -24,9 +24,13 @@ function Sync-MiraLog {
         section 5.7). When the file cannot be written, the function warns once per scan with
         LOG_WRITE_FAILED, drops the entries and returns: the scan goes on.
 
-        An entry with an event code that is not in the catalog, a level the log does not know or
-        a case the strings file does not have is a MIRA bug and throws an UnreachableException.
-        Without an open log the function does nothing.
+        A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE.
+
+        An entry with an event code that is not in the catalog, a level the log does not know, a
+        case the strings file does not have, or an argument that is an exception or a secret
+        (Assert-MiraLogArgument) is a MIRA bug and throws an UnreachableException. The lines taken
+        from the queue before that entry are written and shown first. Without an open log the
+        function does nothing.
 
     .EXAMPLE
         Sync-MiraLog
@@ -53,74 +57,81 @@ function Sync-MiraLog {
     $lines = [System.Collections.Generic.List[string]]::new()
     $mirrors = [System.Collections.Generic.List[hashtable]]::new()
 
+    # A MIRA bug in one entry stops the drain, but the lines taken before it are still written.
+    $bug = $null
     $entry = $null
-    while ($log.Queue.TryDequeue([ref]$entry)) {
-        $eventCode = $entry['EventCode']
-        if ($eventCode -isnot [string] -or -not $script:MiraEventCatalog.ContainsKey($eventCode)) {
-            throw [System.Diagnostics.UnreachableException]::new("A log entry has the event code '$eventCode', which is not in Data/events.psd1.")
-        }
-        $level = if ($null -ne $entry['Level']) { $entry['Level'] } else { $script:MiraEventCatalog[$eventCode] }
-        if ($level -cnotin $levels) {
-            throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has the level '$level'. Levels are Debug, Information, Warning and Error.")
-        }
-        $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
+    try {
+        while ($log.Queue.TryDequeue([ref]$entry)) {
+            $eventCode = $entry['EventCode']
+            if ($eventCode -isnot [string] -or -not $script:MiraEventCatalog.ContainsKey($eventCode)) {
+                throw [System.Diagnostics.UnreachableException]::new("A log entry has the event code '$eventCode', which is not in Data/events.psd1.")
+            }
+            $level = if ($null -ne $entry['Level']) { $entry['Level'] } else { $script:MiraEventCatalog[$eventCode] }
+            if ($level -cnotin $levels) {
+                throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has the level '$level'. Levels are Debug, Information, Warning and Error.")
+            }
+            $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
+            Assert-MiraLogArgument -ArgumentList $arguments -EventCode $eventCode
 
-        $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
-        if ($null -ne $entry['Case']) {
-            $textParameters['Case'] = [string]$entry['Case']
-        }
-        $message = Get-MiraString @textParameters
-
-        if (-not $entry['Mirrored']) {
-            $mirror = @{ Level = $level; EventCode = $eventCode; ArgumentList = $arguments }
+            $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
             if ($null -ne $entry['Case']) {
-                $mirror['Case'] = [string]$entry['Case']
+                $textParameters['Case'] = [string]$entry['Case']
+            }
+            $message = Get-MiraString @textParameters
+
+            if (-not $entry['Mirrored']) {
+                $mirror = @{ Level = $level; EventCode = $eventCode; ArgumentList = $arguments }
+                if ($null -ne $entry['Case']) {
+                    $mirror['Case'] = [string]$entry['Case']
+                }
+                if ($null -ne $entry['Target']) {
+                    $mirror['Target'] = [string]$entry['Target']
+                }
+                $mirrors.Add($mirror)
+            }
+
+            if ($ranks[$level] -lt $minimumRank) {
+                continue
+            }
+
+            $stamp = $entry['Timestamp']
+            $time = if ($null -eq $stamp) {
+                $now
+            } elseif ($stamp -is [datetimeoffset]) {
+                $stamp.UtcDateTime
+            } elseif ($stamp -is [datetime]) {
+                if ($stamp.Kind -eq [System.DateTimeKind]::Local) { $stamp.ToUniversalTime() } else { [datetime]::SpecifyKind($stamp, [System.DateTimeKind]::Utc) }
+            } else {
+                throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has a Timestamp of type $($stamp.GetType().FullName), not DateTime or DateTimeOffset.")
+            }
+
+            $record = [ordered]@{
+                ts      = $time.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+                level   = $level
+                scanId  = $log.ScanId
+                event   = $eventCode
+                message = $message
             }
             if ($null -ne $entry['Target']) {
-                $mirror['Target'] = [string]$entry['Target']
+                $record['target'] = [string]$entry['Target']
             }
-            $mirrors.Add($mirror)
-        }
-
-        if ($ranks[$level] -lt $minimumRank) {
-            continue
-        }
-
-        $stamp = $entry['Timestamp']
-        $time = if ($null -eq $stamp) {
-            $now
-        } elseif ($stamp -is [datetimeoffset]) {
-            $stamp.UtcDateTime
-        } elseif ($stamp -is [datetime]) {
-            if ($stamp.Kind -eq [System.DateTimeKind]::Local) { $stamp.ToUniversalTime() } else { [datetime]::SpecifyKind($stamp, [System.DateTimeKind]::Utc) }
-        } else {
-            throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has a Timestamp of type $($stamp.GetType().FullName), not DateTime or DateTimeOffset.")
-        }
-
-        $record = [ordered]@{
-            ts      = $time.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
-            level   = $level
-            scanId  = $log.ScanId
-            event   = $eventCode
-            message = $message
-        }
-        if ($null -ne $entry['Target']) {
-            $record['target'] = [string]$entry['Target']
-        }
-        if ($null -ne $entry['Provider']) {
-            $record['provider'] = [string]$entry['Provider']
-        }
-        if ($null -ne $entry['DurationMs']) {
-            $record['durationMs'] = [long]$entry['DurationMs']
-        }
-        if ($null -ne $entry['Data']) {
-            if ($entry['Data'] -isnot [System.Collections.IDictionary]) {
-                throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has Data of type $($entry['Data'].GetType().FullName), not a hashtable.")
+            if ($null -ne $entry['Provider']) {
+                $record['provider'] = [string]$entry['Provider']
             }
-            $record['data'] = Protect-MiraLogData -Data $entry['Data']
+            if ($null -ne $entry['DurationMs']) {
+                $record['durationMs'] = [long]$entry['DurationMs']
+            }
+            if ($null -ne $entry['Data']) {
+                if ($entry['Data'] -isnot [System.Collections.IDictionary]) {
+                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has Data of type $($entry['Data'].GetType().FullName), not a hashtable.")
+                }
+                $record['data'] = Protect-MiraLogData -Data $entry['Data']
+            }
+            # Compressed JSON escapes line breaks, so every entry stays one line.
+            $lines.Add((ConvertTo-Json -InputObject $record -Compress -Depth 12))
         }
-        # Compressed JSON escapes line breaks, so every entry stays one line.
-        $lines.Add((ConvertTo-Json -InputObject $record -Compress -Depth 12))
+    } catch [System.Diagnostics.UnreachableException] {
+        $bug = $_.Exception
     }
 
     if ($lines.Count -gt 0 -and $PSCmdlet.ShouldProcess($log.Path, (Get-MiraString -Key 'TEXT_ACTION_WRITE_LOG'))) {
@@ -148,6 +159,10 @@ function Sync-MiraLog {
             }
             $writer.Flush()
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            # A folder that is not private is a security failure (plan section 5.7), not a write failure.
+            if ($_.FullyQualifiedErrorId -like 'STORAGE_FOLDER_UNSAFE*') {
+                throw
+            }
             if (-not $log.WriteFailed) {
                 $log.WriteFailed = $true
                 Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
@@ -165,5 +180,8 @@ function Sync-MiraLog {
 
     foreach ($mirror in $mirrors) {
         Write-MiraLogStream @mirror
+    }
+    if ($null -ne $bug) {
+        throw $bug
     }
 }

@@ -17,9 +17,11 @@ function Close-MiraLog {
         Writes the remaining entries and ends the log, however the scan ends.
 
     .EXAMPLE
-        Close-MiraLog -WhatIf
+        $null = Open-MiraLog -ScanId $scanId -Level 'Information'
+        Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList 'Snmp.Typo'
+        Close-MiraLog
 
-        Ends the log without writing the remaining entries to the file.
+        Writes the warning to the log file of the scan and ends the log.
     #>
     [CmdletBinding()]
     param()

@@ -233,6 +233,26 @@ Describe 'Sync-MiraLog' {
         { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
     }
 
+    It 'writes the entries before an entry with a MIRA bug, then fails' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('before') })
+        $log.Queue.Enqueue(@{ EventCode = 'NOT_A_CODE' })
+
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+
+        $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
+        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key before is ignored.')
+    }
+
+    It 'refuses an entry of a worker with an exception as an argument' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @([System.InvalidOperationException]::new('MIRA-CANARY-worker')) })
+
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
     It 'fails on an entry with an event code that is not in the catalog' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'NOT_A_CODE' })
@@ -321,7 +341,31 @@ Describe 'Sync-MiraLog with 8 runspaces' {
 
 Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
     AfterEach {
-        InModuleScope $MiraModuleName { Close-MiraLog }
+        InModuleScope $MiraModuleName { Close-MiraLog -ErrorAction SilentlyContinue }
+    }
+
+    It 'stops with STORAGE_FOLDER_UNSAFE, not LOG_WRITE_FAILED, when a new log folder is not private' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        $result = InModuleScope $MiraModuleName {
+            # Another user cannot be simulated here, so the check after create reports what it would.
+            Mock Assert-MiraPrivateDirectory {
+                $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, 'test' -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])))
+            }
+            $warnings = $null
+            try {
+                Sync-MiraLog -WarningVariable warnings -WarningAction SilentlyContinue
+                'no error'
+            } catch {
+                $_.FullyQualifiedErrorId
+            }
+            @($warnings).Count
+        }
+
+        $result[0] | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
+        $result[1] | Should-Be 0
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 
     It 'creates a new log file with mode 600 and its folders with mode 700' {

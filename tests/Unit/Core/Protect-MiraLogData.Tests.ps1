@@ -93,6 +93,53 @@ Describe 'Protect-MiraLogData' {
         $json | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
+    It 'treats dictionary pairs as sections and redacts their value by key' {
+        $pairs = @(@{ Community = 'MIRA-CANARY-entry' }.GetEnumerator())
+        $kvp = [System.Collections.Generic.KeyValuePair[string, string]]::new('AuthPassword', 'MIRA-CANARY-kvp')
+
+        $result = InModuleScope $MiraModuleName -Parameters @{ Pairs = $pairs; Kvp = $kvp } {
+            param($Pairs, $Kvp)
+            Protect-MiraLogData -Data @{ Pairs = $Pairs; Single = $Kvp; Plain = [System.Collections.Generic.KeyValuePair[string, int]]::new('Port', 161) }
+        }
+
+        $json = $result | ConvertTo-Json -Depth 12 -Compress
+        $json | Should-NotBeLikeString '*MIRA-CANARY*'
+        $result['Single']['Key'] | Should-Be 'AuthPassword'
+        $result['Single']['Value'] | Should-Be '[redacted]'
+        $result['Plain']['Value'] | Should-Be 161
+    }
+
+    It 'writes an exception and an error record as type and message, without the stack trace' {
+        $caught = $null
+        try {
+            throw [System.InvalidOperationException]::new('boom')
+        } catch {
+            $caught = $_
+        }
+
+        $result = InModuleScope $MiraModuleName -Parameters @{ Caught = $caught } {
+            param($Caught)
+            Protect-MiraLogData -Data @{ Error = $Caught.Exception; Record = $Caught }
+        }
+
+        $result['Error'] | Should-Be 'System.InvalidOperationException: boom'
+        $result['Record'] | Should-Be 'System.InvalidOperationException: boom'
+    }
+
+    It 'writes the type name of any other object, not its text or properties' {
+        $result = InModuleScope $MiraModuleName {
+            Protect-MiraLogData -Data @{
+                Secure  = [System.Net.NetworkCredential]::new('', 'MIRA-CANARY-secure').SecurePassword
+                Network = [System.Net.NetworkCredential]::new('user', 'MIRA-CANARY-network')
+                Uri     = [uri]'https://user:MIRA-CANARY-uri@example.invalid/'
+            }
+        }
+
+        $result['Secure'] | Should-Be 'System.Security.SecureString'
+        $result['Network'] | Should-Be 'System.Net.NetworkCredential'
+        $result['Uri'] | Should-Be 'System.Uri'
+    }
+
     It 'keeps numbers, Booleans and $null as they are' {
         $result = InModuleScope $MiraModuleName { Protect-MiraLogData -Data @{ Count = 3; Alive = $true; Name = $null } }
 

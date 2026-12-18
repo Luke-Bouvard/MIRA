@@ -19,7 +19,10 @@ Describe 'Test-MiraFileInUseError' {
             $second = [System.IO.File]::Open($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
             $second.Dispose()
         } catch [System.IO.IOException] {
-            $exception = $_.Exception.InnerException
+            $exception = $_.Exception
+            if ($exception -is [System.Management.Automation.MethodInvocationException]) {
+                $exception = $exception.InnerException
+            }
         } finally {
             $handle.Dispose()
         }

@@ -18,17 +18,15 @@ Describe 'Write-MiraFileAtomic' {
     }
 
     It 'writes the content as UTF-8 without a byte order mark' {
-        InModuleScope $MiraModuleName -Parameters @{ Path = $target } { param($Path) Write-MiraFileAtomic -Path $Path -Content "{`"Name`":`"café`"}`n" }
+        InModuleScope $MiraModuleName -Parameters @{ Path = $target } { param($Path) Write-MiraFileAtomic -Path $Path -Content "{`"Name`":`"caf$([char]0xE9)`"}`n" }
 
-        $bytes = [System.IO.File]::ReadAllBytes($target)
-        Should-BeCollection -Actual $bytes -Expected ([System.Text.UTF8Encoding]::new($false).GetBytes("{`"Name`":`"café`"}`n"))
+        [System.Convert]::ToHexString([System.IO.File]::ReadAllBytes($target)) | Should-Be '7B224E616D65223A22636166C3A9227D0A'
     }
 
     It 'writes a byte order mark with -ByteOrderMark' {
         InModuleScope $MiraModuleName -Parameters @{ Path = $target } { param($Path) Write-MiraFileAtomic -Path $Path -Content 'a;b' -ByteOrderMark }
 
-        $bytes = [System.IO.File]::ReadAllBytes($target)
-        Should-BeCollection -Actual $bytes -Expected ([byte[]]@(0xEF, 0xBB, 0xBF, 0x61, 0x3B, 0x62))
+        [System.Convert]::ToHexString([System.IO.File]::ReadAllBytes($target)) | Should-Be 'EFBBBF613B62'
     }
 
     It 'writes an empty file for empty content' {
@@ -106,8 +104,16 @@ Describe 'Write-MiraFileAtomic' {
     It 'fails, and creates nothing, when the folder does not exist' {
         $path = Join-Path -Path $folder -ChildPath 'missing/scan.json'
 
-        { InModuleScope $MiraModuleName -Parameters @{ Path = $path } { param($Path) Write-MiraFileAtomic -Path $Path -Content 'new' } } |
-            Should-Throw -ExceptionType ([System.IO.DirectoryNotFoundException])
+        $result = InModuleScope $MiraModuleName -Parameters @{ Path = $path } {
+            param($Path)
+            try {
+                Write-MiraFileAtomic -Path $Path -Content 'new'
+            } catch [System.IO.DirectoryNotFoundException] {
+                'folder not found'
+            }
+        }
+
+        $result | Should-Be 'folder not found'
 
         Test-Path -LiteralPath (Join-Path -Path $folder -ChildPath 'missing') | Should-BeFalse
     }

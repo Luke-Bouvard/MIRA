@@ -3,6 +3,18 @@ BeforeAll {
     Import-MiraTestModule
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+
+    function Test-MiraTestFileHeld {
+        # True when another handle holds the file, so this process cannot open it with FileShare.None.
+        param([Parameter(Mandatory)] [string] $Path)
+
+        try {
+            [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None).Dispose()
+            $false
+        } catch [System.IO.IOException] {
+            $true
+        }
+    }
 }
 
 AfterAll {
@@ -55,12 +67,11 @@ Describe 'Lock-MiraDataStore' {
             }
         }
 
-        { [System.IO.File]::Open($lockPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None).Dispose() } |
-            Should-Throw -ExceptionType ([System.IO.IOException])
+        Test-MiraTestFileHeld -Path $lockPath | Should-BeTrue
     }
 
     It 'fails with SCAN_LOCKED when another program holds mira.lock' {
-        $null = New-Item -ItemType Directory -Path $env:MIRA_HOME
+        $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
         $handle = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
         try {
             $record = InModuleScope $MiraModuleName {
@@ -97,12 +108,11 @@ Describe 'Lock-MiraDataStore' {
 
         InModuleScope $MiraModuleName { Lock-MiraDataStore }
 
-        { [System.IO.File]::Open($lockPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None).Dispose() } |
-            Should-Throw -ExceptionType ([System.IO.IOException])
+        Test-MiraTestFileHeld -Path $lockPath | Should-BeTrue
     }
 
     It 'leaves the content of an existing mira.lock unchanged' {
-        $null = New-Item -ItemType Directory -Path $env:MIRA_HOME
+        $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
         Set-Content -LiteralPath $lockPath -Value 'left by an earlier scan' -NoNewline
 
         InModuleScope $MiraModuleName { Lock-MiraDataStore }
@@ -112,7 +122,8 @@ Describe 'Lock-MiraDataStore' {
     }
 
     It 'fails with the error of the file system, not SCAN_LOCKED, when mira.lock is a folder' {
-        $null = New-Item -ItemType Directory -Path $lockPath -Force
+        $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
+        $null = Initialize-MiraTestFolder -Path $lockPath -Mode '700'
 
         $record = InModuleScope $MiraModuleName {
             try {
@@ -147,7 +158,7 @@ Describe 'Unlock-MiraDataStore' {
             }
 
             $path = Join-Path -Path $env:MIRA_HOME -ChildPath 'mira.lock'
-            { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None).Dispose() } | Should-NotThrow
+            Test-MiraTestFileHeld -Path $path | Should-BeFalse
         } finally {
             $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
         }

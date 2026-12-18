@@ -1,18 +1,20 @@
 function Assert-MiraLogArgument {
     <#
     .SYNOPSIS
-        Refuses log arguments that are exceptions, error records or secrets.
+        Accepts only plain values as log arguments: text, numbers, dates and addresses.
 
     .DESCRIPTION
         Log arguments go into the message of an entry as their text, in the log file and in the
         streams. Plan section 5.10 allows a raw .NET exception message as one argument, never the
         exception itself: its text holds the stack trace and, for some libraries, the data of the
-        request, such as an SNMP community. Secrets never go to a log (plan section 7.6).
+        request, such as an SNMP community. The text of other objects, such as a section of values
+        or a request message of SharpSnmpLib, can hold secrets as well (plan section 7.6).
 
-        The function throws an UnreachableException, a MIRA bug, when an argument is an
-        Exception, an ErrorRecord, a SecureString, a PSCredential or a NetworkCredential. It
-        returns nothing. Write-MiraLog checks its arguments with it, and Sync-MiraLog the
-        arguments of the entries that workers enqueue.
+        So the function accepts only $null, strings, primitive numbers and Booleans, decimals,
+        enums, DateTime, DateTimeOffset, TimeSpan, Guid and IPAddress. Any other argument is a
+        MIRA bug: the function throws an UnreachableException that names its type. It returns
+        nothing. Write-MiraLog checks its arguments with it, and Sync-MiraLog the arguments of the
+        entries that workers enqueue.
 
     .PARAMETER ArgumentList
         The arguments of one log entry.
@@ -29,6 +31,11 @@ function Assert-MiraLogArgument {
         Assert-MiraLogArgument -ArgumentList @($_.Exception) -EventCode 'SNMP_TIMEOUT'
 
         Throws an UnreachableException: pass $_.Exception.Message instead.
+
+    .EXAMPLE
+        Assert-MiraLogArgument -ArgumentList @([pscustomobject]@{ User = 'lab' }) -EventCode 'SNMP_TIMEOUT'
+
+        Throws an UnreachableException: the text of an object may hold secrets.
     #>
     [CmdletBinding()]
     param(
@@ -42,21 +49,12 @@ function Assert-MiraLogArgument {
         [string] $EventCode
     )
 
-    $refused = @(
-        [System.Exception]
-        [System.Management.Automation.ErrorRecord]
-        [System.Security.SecureString]
-        [System.Management.Automation.PSCredential]
-        [System.Net.NetworkCredential]
-    )
     foreach ($argument in @($ArgumentList)) {
-        if ($null -eq $argument) {
+        if ($null -eq $argument -or $argument -is [string] -or $argument.GetType().IsPrimitive -or $argument -is [decimal] -or $argument -is [enum] -or
+            $argument -is [datetime] -or $argument -is [datetimeoffset] -or $argument -is [timespan] -or $argument -is [guid] -or
+            $argument -is [System.Net.IPAddress]) {
             continue
         }
-        foreach ($type in $refused) {
-            if ($argument -is $type) {
-                throw [System.Diagnostics.UnreachableException]::new("A log argument of '$EventCode' is a $($argument.GetType().FullName). Pass plain text, such as the Message of an exception, never an exception, an error record or a secret.")
-            }
-        }
+        throw [System.Diagnostics.UnreachableException]::new("A log argument of '$EventCode' is a $($argument.GetType().FullName). Pass plain text, numbers, dates or addresses, such as the Message of an exception, never an exception, an object or a secret.")
     }
 }

@@ -63,6 +63,18 @@ Describe 'Write-MiraLogStream' {
         $output.Message | Should-BeLikeString 'Unknown configuration key evil\u001B]52;c;eA==\u0007\u001B?2J is ignored.*'
     }
 
+    It 'shows format characters and C1 controls of arguments and the target as \uXXXX' {
+        $record = InModuleScope $MiraModuleName {
+            $name = "a$([char]0x202E)b$([char]0x9B)c"
+            $errors = $null
+            Write-MiraLogStream -Level 'Error' -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' -ArgumentList @($name) -Target "t$([char]0x1b)[2J" -ErrorAction SilentlyContinue -ErrorVariable errors
+            $errors
+        }
+
+        $record.Exception.Message | Should-Be "Configuration file 'a\u202Eb\u009Bc' was not found."
+        $record.TargetObject | Should-Be 't\u001B[2J'
+    }
+
     It 'shows nothing in the verbose and debug streams by default' {
         $output = InModuleScope $MiraModuleName {
             $DebugPreference = 'SilentlyContinue'

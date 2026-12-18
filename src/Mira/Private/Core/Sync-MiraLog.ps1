@@ -21,10 +21,13 @@ function Sync-MiraLog {
 
         The folders and the file are created with the first line: on Linux and macOS the folders
         with mode 700 (New-MiraDirectory) and the file with mode 600, both set at creation (plan
-        section 5.7). When the file cannot be written, the function warns once per scan with
+        section 5.7). The first write of a scan opens the file with CreateNew, so it never follows
+        a file or link that is already there under the name of the scan. Later writes append.
+        Control characters and format characters are written as \uXXXX escapes. When the file cannot be written, the function warns once per scan with
         LOG_WRITE_FAILED, drops the entries and returns: the scan goes on.
 
-        A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE.
+        A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE. The entries
+        of workers taken from the queue are shown in the streams first.
 
         An entry with an event code that is not in the catalog, a level the log does not know, a
         case the strings file does not have, or an argument that is an exception or a secret
@@ -119,7 +122,11 @@ function Sync-MiraLog {
                 $record['provider'] = [string]$entry['Provider']
             }
             if ($null -ne $entry['DurationMs']) {
-                $record['durationMs'] = [long]$entry['DurationMs']
+                $duration = $entry['DurationMs']
+                if (-not ($duration -is [int] -or $duration -is [long]) -or $duration -lt 0) {
+                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has DurationMs '$duration', not a whole number of 0 or more.")
+                }
+                $record['durationMs'] = [long]$duration
             }
             if ($null -ne $entry['Data']) {
                 if ($entry['Data'] -isnot [System.Collections.IDictionary]) {
@@ -127,59 +134,68 @@ function Sync-MiraLog {
                 }
                 $record['data'] = Protect-MiraLogData -Data $entry['Data']
             }
-            # Compressed JSON escapes line breaks, so every entry stays one line.
-            $lines.Add((ConvertTo-Json -InputObject $record -Compress -Depth 12))
+            # Compressed JSON escapes line breaks and the other controls below U+0020, so every entry
+            # stays one line. DEL, the C1 controls and format characters such as U+202E are escaped
+            # here, so cat or tail on the file shows them as text. Outside strings JSON has none.
+            $json = ConvertTo-Json -InputObject $record -Compress -Depth 12
+            $lines.Add([regex]::Replace($json, '[\p{Cc}\p{Cf}]', { param($match) '\u{0:x4}' -f [int]$match.Value[0] }))
         }
     } catch [System.Diagnostics.UnreachableException] {
         $bug = $_.Exception
     }
 
-    if ($lines.Count -gt 0 -and $PSCmdlet.ShouldProcess($log.Path, (Get-MiraString -Key 'TEXT_ACTION_WRITE_LOG'))) {
-        $writer = $null
-        $stream = $null
-        try {
-            if (-not [System.IO.Directory]::Exists($log.Folder)) {
-                # Plan section 5.7: create the root, then check it again before the first write.
-                New-MiraDirectory -Path (Get-MiraDataRoot)
-                $null = Get-MiraDataRoot
-                New-MiraDirectory -Path $log.Folder
-            }
-            $options = [System.IO.FileStreamOptions]::new()
-            $options.Mode = [System.IO.FileMode]::Append
-            $options.Access = [System.IO.FileAccess]::Write
-            $options.Share = [System.IO.FileShare]::Read
-            if (-not $IsWindows) {
-                $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
-            }
-            $stream = [System.IO.FileStream]::new($log.Path, $options)
-            $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
-            $writer.NewLine = "`n"
-            foreach ($line in $lines) {
-                $writer.WriteLine($line)
-            }
-            $writer.Flush()
-        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            # A folder that is not private is a security failure (plan section 5.7), not a write failure.
-            if ($_.FullyQualifiedErrorId -like 'STORAGE_FOLDER_UNSAFE*') {
-                throw
-            }
-            if (-not $log.WriteFailed) {
-                $log.WriteFailed = $true
-                Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
-            } else {
-                Write-Verbose -Message "Dropped $($lines.Count) log entries that could not be written to '$($log.Path)': $($_.Exception.Message)"
-            }
-        } finally {
-            if ($null -ne $writer) {
-                $writer.Dispose()
-            } elseif ($null -ne $stream) {
-                $stream.Dispose()
+    # The drained entries of workers are shown also when the write stops with an error.
+    try {
+        if ($lines.Count -gt 0 -and $PSCmdlet.ShouldProcess($log.Path, (Get-MiraString -Key 'TEXT_ACTION_WRITE_LOG'))) {
+            $writer = $null
+            $stream = $null
+            try {
+                if (-not [System.IO.Directory]::Exists($log.Folder)) {
+                    # Plan section 5.7: create the root, then check it again before the first write.
+                    New-MiraDirectory -Path (Get-MiraDataRoot)
+                    $null = Get-MiraDataRoot
+                    New-MiraDirectory -Path $log.Folder
+                }
+                $options = [System.IO.FileStreamOptions]::new()
+                # The first write of a scan creates the file and never opens one that exists: a file
+                # or link planted under the name of the scan fails here instead of being followed.
+                $options.Mode = if ($log.FileCreated) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::CreateNew }
+                $options.Access = [System.IO.FileAccess]::Write
+                $options.Share = [System.IO.FileShare]::Read
+                if (-not $IsWindows) {
+                    $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+                }
+                $stream = [System.IO.FileStream]::new($log.Path, $options)
+                $log.FileCreated = $true
+                $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
+                $writer.NewLine = "`n"
+                foreach ($line in $lines) {
+                    $writer.WriteLine($line)
+                }
+                $writer.Flush()
+            } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+                # A folder that is not private is a security failure (plan section 5.7), not a write failure.
+                if ($_.FullyQualifiedErrorId -like 'STORAGE_FOLDER_UNSAFE*') {
+                    throw
+                }
+                if (-not $log.WriteFailed) {
+                    $log.WriteFailed = $true
+                    Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
+                } else {
+                    Write-Verbose -Message "Dropped $($lines.Count) log entries that could not be written to '$($log.Path)': $($_.Exception.Message)"
+                }
+            } finally {
+                if ($null -ne $writer) {
+                    $writer.Dispose()
+                } elseif ($null -ne $stream) {
+                    $stream.Dispose()
+                }
             }
         }
-    }
-
-    foreach ($mirror in $mirrors) {
-        Write-MiraLogStream @mirror
+    } finally {
+        foreach ($mirror in $mirrors) {
+            Write-MiraLogStream @mirror
+        }
     }
     if ($null -ne $bug) {
         throw $bug

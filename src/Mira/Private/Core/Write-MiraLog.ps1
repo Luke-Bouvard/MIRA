@@ -49,12 +49,14 @@ function Write-MiraLog {
     .EXAMPLE
         Write-MiraLog -EventCode 'IDENTITY_IP_CONFLICT' -ArgumentList $address, $macA, $macB -Target $address
 
-        Warns about two devices that claim the same address and logs it for the scan.
+        Warns about two devices that claim the same address and logs it for the scan. The merge
+        step adds this event code in Phase 5.
 
     .EXAMPLE
         Write-MiraLog -EventCode 'ICMP_COMPLETED' -ArgumentList $alive, $total -Provider 'Icmp' -DurationMs $watch.ElapsedMilliseconds
 
-        Logs the end of the ICMP phase with its duration, shown with -Verbose.
+        Logs the end of the ICMP phase with its duration, shown with -Verbose. The ICMP provider
+        adds this event code in Phase 2.
     #>
     [CmdletBinding()]
     param(

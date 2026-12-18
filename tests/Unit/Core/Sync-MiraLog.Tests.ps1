@@ -129,6 +129,18 @@ Describe 'Sync-MiraLog' {
         (Read-TestLog -Path $log.Path)[0].message | Should-Be "Unknown configuration key Z$([char]0x00FC)rich is ignored."
     }
 
+    It 'writes DEL, C1 controls and format characters as escapes, and the line stays valid JSON' {
+        $log = Open-TestLog
+        $name = "a$([char]0x7F)b$([char]0x9B)c$([char]0x202E)d$([char]0x1b)e"
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @($name) })
+
+        InModuleScope $MiraModuleName { Sync-MiraLog }
+
+        $text = [System.IO.File]::ReadAllText($log.Path)
+        [regex]::IsMatch($text.TrimEnd("`n"), '[\p{Cc}\p{Cf}]') | Should-BeFalse
+        (Read-TestLog -Path $log.Path)[0].message | Should-Be "Unknown configuration key $name is ignored."
+    }
+
     It 'redacts data keys that look like secrets' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x'); Data = @{ Community = 'MIRA-CANARY-sync'; Inner = @{ AuthPassword = 'MIRA-CANARY-inner' } } })
@@ -244,6 +256,16 @@ Describe 'Sync-MiraLog' {
         Should-BeCollection -Actual $messages -Expected @('Unknown configuration key before is ignored.')
     }
 
+    It 'writes the entries before a worker entry with a DurationMs that is not a number, then fails' {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('before') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('bad'); DurationMs = 'abc' })
+
+        { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+
+        @(Read-TestLog -Path $log.Path).Count | Should-Be 1
+    }
+
     It 'refuses an entry of a worker with an exception as an argument' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @([System.InvalidOperationException]::new('MIRA-CANARY-worker')) })
@@ -287,6 +309,29 @@ Describe 'Sync-MiraLog when the file cannot be written' {
         @($warnings).Count | Should-Be 1
         $warnings[0].Message | Should-BeLikeString "MIRA could not write 2 entries to the scan log '$($log.Path)':*"
         $log.Queue.Count | Should-Be 0
+    }
+}
+
+Describe 'Sync-MiraLog when the log file already exists' {
+    AfterEach {
+        InModuleScope $MiraModuleName { Close-MiraLog -WarningAction SilentlyContinue }
+    }
+
+    It 'does not write into a file that was there before the first write of the scan' {
+        $log = Open-TestLog
+        InModuleScope $MiraModuleName -Parameters @{ Folder = (Split-Path -Path $log.Path -Parent) } {
+            param($Folder)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Folder
+        }
+        Set-Content -LiteralPath $log.Path -Value 'planted'
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        $warnings = InModuleScope $MiraModuleName { Sync-MiraLog 3>&1 }
+
+        Get-Content -LiteralPath $log.Path -Raw | Should-Be "planted$([System.Environment]::NewLine)"
+        @($warnings).Count | Should-Be 1
+        $warnings[0].Message | Should-BeLikeString 'MIRA could not write 1 entries to the scan log*'
     }
 }
 
@@ -346,7 +391,7 @@ Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
 
     It 'stops with STORAGE_FOLDER_UNSAFE, not LOG_WRITE_FAILED, when a new log folder is not private' {
         $log = Open-TestLog
-        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('x') })
 
         $result = InModuleScope $MiraModuleName {
             # Another user cannot be simulated here, so the check after create reports what it would.
@@ -360,12 +405,31 @@ Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
             } catch {
                 $_.FullyQualifiedErrorId
             }
-            @($warnings).Count
+            # Only the entry of the worker, shown although the write stopped: no LOG_WRITE_FAILED.
+            @($warnings | ForEach-Object -Process { "$_" })
         }
 
         $result[0] | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
-        $result[1] | Should-Be 0
+        @($result).Count | Should-Be 2
+        $result[1] | Should-BeLikeString 'Unknown configuration key x is ignored.*'
         Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
+    It 'does not follow a symbolic link that was there under the name of the log file' {
+        $log = Open-TestLog
+        InModuleScope $MiraModuleName -Parameters @{ Folder = (Split-Path -Path $log.Path -Parent) } {
+            param($Folder)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Folder
+        }
+        $target = Join-Path -Path $TestDrive -ChildPath ('target-{0:x8}.txt' -f (Get-Random))
+        Set-Content -LiteralPath $target -Value 'kept'
+        $null = New-Item -ItemType SymbolicLink -Path $log.Path -Target $target
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('x') })
+
+        $null = InModuleScope $MiraModuleName { Sync-MiraLog 3>&1 }
+
+        Get-Content -LiteralPath $target -Raw | Should-Be "kept`n"
     }
 
     It 'creates a new log file with mode 600 and its folders with mode 700' {

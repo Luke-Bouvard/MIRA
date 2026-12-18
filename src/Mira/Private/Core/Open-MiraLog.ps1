@@ -1,5 +1,5 @@
 # The log of the running scan, or $null outside a scan. Open-MiraLog sets it, Close-MiraLog clears
-# it. Keys: ScanId, Level, Folder, Path, Queue and WriteFailed.
+# it. Keys: ScanId, Level, Folder, Path, Queue, FileCreated and WriteFailed.
 $script:MiraLog = $null
 
 function Open-MiraLog {
@@ -65,6 +65,7 @@ function Open-MiraLog {
         Folder      = $folder
         Path        = Join-Path -Path $folder -ChildPath "$ScanId.jsonl"
         Queue       = $queue
+        FileCreated = $false
         WriteFailed = $false
     }
     Write-Output -InputObject $queue -NoEnumerate

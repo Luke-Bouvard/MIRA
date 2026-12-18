@@ -106,6 +106,19 @@ Describe 'Remove-MiraExpiredLog on Unix' -Skip:$IsWindows {
         $warnings[0].Message | Should-BeLikeString "MIRA removes no old logs: the folder '$logs' is a symbolic link or belongs to another user.*"
     }
 
+    It 'removes nothing and warns when the logs folder belongs to another user' {
+        $old = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 90)
+
+        $warnings = InModuleScope $MiraModuleName {
+            # Another owner cannot be produced here, so the current user gets another id.
+            Mock Get-MiraCurrentUserId { [long]4242 }
+            Remove-MiraExpiredLog -RetentionDays 30 3>&1
+        }
+
+        Test-Path -LiteralPath $old | Should-BeTrue
+        @($warnings | Where-Object { $_.Message -like 'MIRA removes no old logs:*' }).Count | Should-Be 1
+    }
+
     It 'keeps a symbolic link with the name of an old day, and what it points to' {
         $target = Initialize-TestLogFolder -Name 'elsewhere'
         $link = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath (Get-TestDayName -DaysAgo 90)

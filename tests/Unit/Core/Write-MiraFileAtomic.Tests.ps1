@@ -83,12 +83,17 @@ Describe 'Write-MiraFileAtomic' {
 
     It 'keeps the old file and removes the temp file when the move fails' {
         Set-Content -LiteralPath $target -Value 'old' -NoNewline
-        Mock Move-MiraFile -ModuleName $MiraModuleName { throw [System.IO.IOException]::new('simulated failure between write and move') }
+        $script:tempWritten = $false
+        Mock Move-MiraFile -ModuleName $MiraModuleName {
+            $script:tempWritten = [System.IO.File]::ReadAllText($Path) -eq 'new'
+            throw [System.IO.IOException]::new('simulated failure between write and move')
+        }
 
         {
             InModuleScope $MiraModuleName -Parameters @{ Path = $target } { param($Path) Write-MiraFileAtomic -Path $Path -Content 'new' }
         } | Should-Throw -ExceptionType ([System.IO.IOException]) -ExceptionMessage 'simulated failure between write and move'
 
+        $script:tempWritten | Should-BeTrue
         Get-Content -LiteralPath $target -Raw | Should-Be 'old'
         Should-BeCollection -Actual @((Get-ChildItem -LiteralPath $folder -Force).Name) -Expected @('scan.json')
     }
@@ -145,7 +150,7 @@ Describe 'Write-MiraFileAtomic on Unix' -Skip:$IsWindows {
         $script:target = Join-Path -Path $script:folder -ChildPath 'scan.json'
     }
 
-    It 'creates the temp file with mode 600, before anything is written to it' {
+    It 'creates the temp file with mode 600 and writes the content to it' {
         $script:tempMode = $null
         $script:tempLength = $null
         Mock Move-MiraFile -ModuleName $MiraModuleName {

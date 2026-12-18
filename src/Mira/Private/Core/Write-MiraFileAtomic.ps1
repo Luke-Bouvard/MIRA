@@ -17,7 +17,9 @@ function Write-MiraFileAtomic {
         another one. On Windows it inherits the ACL of its folder.
 
         When the write or the move fails, the function deletes the temp file and throws the original
-        error. The old file stays as it was.
+        error. The old file stays as it was. If the temp file cannot be deleted either, that is
+        written to the verbose stream and the temp file stays behind; it never has the name of the
+        target, so readers of the target never see it.
 
         The folder must exist: create it first with New-MiraDirectory. The function has no -WhatIf
         or -Confirm, because it runs only inside a command the user has already approved, such as

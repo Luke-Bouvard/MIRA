@@ -34,6 +34,7 @@ function Test-MiraFileInUseError {
     [OutputType([bool])]
     param(
         [Parameter(Mandatory)]
+        [ValidateNotNull()]
         [System.Exception] $Exception
     )
 

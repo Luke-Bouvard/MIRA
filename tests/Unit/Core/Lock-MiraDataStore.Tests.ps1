@@ -70,7 +70,7 @@ Describe 'Lock-MiraDataStore' {
         Test-MiraTestFileHeld -Path $lockPath | Should-BeTrue
     }
 
-    It 'fails with SCAN_LOCKED when another program holds mira.lock' {
+    It 'fails with SCAN_LOCKED when another handle holds mira.lock' {
         $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
         $handle = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
         try {
@@ -91,10 +91,14 @@ Describe 'Lock-MiraDataStore' {
 
     It 'fails with SCAN_LOCKED in a second PowerShell process while this one holds the lock' {
         InModuleScope $MiraModuleName { Lock-MiraDataStore }
-        $manifest = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/$MiraModuleName.psd1"
-        $command = "Import-Module -Name '$manifest'; try { & (Get-Module -Name '$MiraModuleName') { Lock-MiraDataStore }; 'locked' } catch { (`$_.FullyQualifiedErrorId -split ',')[0] }"
-
-        $output = & ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) -NoProfile -NonInteractive -Command $command
+        # The manifest path goes to the child through the environment, never into the command text.
+        $env:MIRA_TEST_MANIFEST = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/$MiraModuleName.psd1"
+        $command = 'try { & (Import-Module -Name $env:MIRA_TEST_MANIFEST -PassThru) { Lock-MiraDataStore }; ''locked'' } catch { ($_.FullyQualifiedErrorId -split '','')[0] }'
+        try {
+            $output = & ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) -NoProfile -NonInteractive -Command $command
+        } finally {
+            Remove-Item -Path 'Env:MIRA_TEST_MANIFEST'
+        }
 
         @($output)[-1] | Should-Be 'SCAN_LOCKED'
     }

@@ -112,10 +112,35 @@ function Get-MiraConfiguration {
         }
         $userPath = $resolved
     } else {
-        [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        # The catch stops the function, so a refused MIRA_HOME or a missing drive never gives the defaults.
+        # Join-Path only stops for a missing drive with -ErrorAction Stop.
+        try {
+            [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1' -ErrorAction Stop
+        } catch {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
+        # Not Test-Path: it answers $false for some errors, such as a link to itself. The settings of
+        # the user, such as a lower Scope.MaxAddresses, would then be left out without a word.
+        [bool] $isFolder = $false
+        try {
+            $isFolder = [System.IO.File]::GetAttributes($candidate).HasFlag([System.IO.FileAttributes]::Directory)
             $userPath = $candidate
-        } elseif (Test-Path -LiteralPath $candidate) {
+        } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            Write-Verbose -Message "No configuration file '$candidate': the default settings apply."
+        } catch {
+            [System.Exception] $failure = $_.Exception
+            if ($failure -is [System.Management.Automation.MethodInvocationException] -and $null -ne $failure.InnerException) {
+                $failure = $failure.InnerException
+            }
+            [hashtable] $errorParameters = @{
+                ArgumentList   = @($candidate, $failure.Message)
+                Category       = 'ReadError'
+                TargetObject   = $candidate
+                InnerException = $failure
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileUnreadable' @errorParameters))
+        }
+        if ($isFolder) {
             [hashtable] $errorParameters = @{
                 ArgumentList = $candidate
                 Category     = 'InvalidData'

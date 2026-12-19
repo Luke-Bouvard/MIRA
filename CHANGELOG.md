@@ -45,4 +45,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 * MIRA stops when it cannot find the id of the current user on Linux or macOS, for example without a usable temp folder on macOS. Before, it showed the error and went on: the check of a new folder skipped its owner, and old log folders were removed without knowing whose they were.
 * When MIRA refuses a new folder with `STORAGE_FOLDER_UNSAFE`, the step that needed the folder stops, and the scan log is not written there later in the same scan. Before, the log could still be written there, and the lock file and further folders could be created there when the error was not caught. The folder itself stays, and a later scan treats it as an existing folder.
+* When the data folder cannot be read, for example because the user has no access, MIRA stops with `CONFIG_INVALID` instead of using the default settings. Before, it ignored the user's settings, such as a lower `Scope.MaxAddresses`.
+* When `MIRA_HOME` is not a full path, or is on a drive that does not exist, MIRA stops reading its configuration, opening the scan log and removing old logs. Before, it showed the error and could go on, and it returned the default settings as if nothing was wrong.
 * The PoC 2 record counted 50 varbinds for the core1 walk. It is 40: the other 10 Net-SNMP output lines are end-of-MIB markers.

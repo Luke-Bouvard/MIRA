@@ -69,6 +69,18 @@ Describe 'Remove-MiraExpiredLog' {
         Test-Path -LiteralPath $env:MIRA_HOME | Should-BeFalse
     }
 
+    It 'stops when MIRA_HOME <Cause>, also without a try around the call' -ForEach @(
+        @{ Cause = 'is refused'; Setup = ''; ErrorId = 'CONFIG_INVALID*' }
+        @{ Cause = 'is on a missing drive'; Setup = 'function script:Get-MiraDataRoot { "nodrive:/mira" }; '; ErrorId = 'DriveNotFound*' }
+    ) {
+        $env:MIRA_HOME = 'relative/mira'
+
+        $result = Invoke-MiraInNewProcess -Command ($Setup + 'Remove-MiraExpiredLog -RetentionDays 30; "succeeded: $?"')
+
+        $result.ErrorId | Should-BeLikeString $ErrorId
+        $result.Output | Should-Be 'succeeded: False'
+    }
+
     It 'removes nothing with -WhatIf' {
         $old = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 90)
 

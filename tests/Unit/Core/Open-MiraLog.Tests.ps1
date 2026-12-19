@@ -43,6 +43,21 @@ Describe 'Open-MiraLog' {
         }
     }
 
+    It 'opens no log when MIRA_HOME <Cause>, also without a try around the call' -ForEach @(
+        @{ Cause = 'is refused'; Setup = ''; ErrorId = 'CONFIG_INVALID*' }
+        @{ Cause = 'is on a missing drive'; Setup = 'function script:Get-MiraDataRoot { "nodrive:/mira" }; '; ErrorId = 'DriveNotFound*' }
+    ) {
+        $env:MIRA_HOME = 'relative/mira'
+        try {
+            $result = Invoke-MiraInNewProcess -Command ($Setup + '$queue = Open-MiraLog -ScanId "20261218T101500Z-00000011" -Level "Information"; "queue: $($null -ne $queue), log: $($null -ne $script:MiraLog)"')
+
+            $result.ErrorId | Should-BeLikeString $ErrorId
+            $result.Output | Should-Be 'queue: False, log: False'
+        } finally {
+            $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+        }
+    }
+
     It 'places the log under logs, in a folder named after the date of the scan id' {
         $path = InModuleScope $MiraModuleName {
             $null = Open-MiraLog -ScanId '20261218T101500Z-0000000d' -Level 'Information'

@@ -218,6 +218,18 @@ Describe 'Get-MiraConfiguration' {
         Test-Path -LiteralPath $marker | Should-BeFalse
     }
 
+    It 'returns nothing when MIRA_HOME <Cause>, also without a try around the call' -ForEach @(
+        @{ Cause = 'is refused'; Setup = ''; ErrorId = 'CONFIG_INVALID*' }
+        @{ Cause = 'is on a missing drive'; Setup = 'function script:Get-MiraDataRoot { "nodrive:/mira" }; '; ErrorId = 'DriveNotFound*' }
+    ) {
+        $env:MIRA_HOME = 'relative/mira'
+
+        $result = Invoke-MiraInNewProcess -Command ($Setup + '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"')
+
+        $result.ErrorId | Should-BeLikeString $ErrorId
+        $result.Output | Should-Be 'settings: False'
+    }
+
     It 'returns a new hashtable on every call' {
         $first = Invoke-TestGetConfiguration
         $first['Snmp']['TimeoutMs'] = 1
@@ -225,5 +237,47 @@ Describe 'Get-MiraConfiguration' {
         $second = Invoke-TestGetConfiguration
 
         $second['Snmp']['TimeoutMs'] | Should-Be 2000
+    }
+}
+
+Describe 'Get-MiraConfiguration on Unix' -Skip:$IsWindows {
+    BeforeEach {
+        # A data root with a lower address limit, which the current user cannot open.
+        $locked = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        $env:MIRA_HOME = $locked
+        $null = Initialize-MiraTestFolder -Path $locked -Mode '700'
+        $configPath = Join-Path -Path $env:MIRA_HOME -ChildPath 'mira.config.psd1'
+        Set-Content -LiteralPath $configPath -Value '@{ Scope = @{ MaxAddresses = 16 } }'
+        [System.IO.File]::SetUnixFileMode($locked, [System.IO.UnixFileMode]::None)
+    }
+
+    AfterEach {
+        [System.IO.File]::SetUnixFileMode($locked, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+    }
+
+    It 'fails with CONFIG_INVALID when the data root cannot be read' {
+        $record = Get-TestConfigurationError
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-BeLikeString "*'$configPath' could not be read*denied*"
+        Should-HaveType -Actual $record.Exception.InnerException -Expected ([System.UnauthorizedAccessException])
+    }
+
+    It 'fails with CONFIG_INVALID when the data root is a link to itself' {
+        # Test-Path hides this error, as it hides other errors of the file system.
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'loop'
+        $null = New-Item -ItemType SymbolicLink -Path $env:MIRA_HOME -Target $env:MIRA_HOME
+
+        $record = Get-TestConfigurationError
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-BeLikeString "*could not be read*"
+    }
+
+    It 'returns nothing when the data root cannot be read, also without a try around the call' {
+        $result = Invoke-MiraInNewProcess -Command '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.Output | Should-Be 'settings: False'
     }
 }

@@ -93,7 +93,7 @@ function Get-MiraBuildComponent {
     [string] $fileName = [System.IO.Path]::GetFileName($script:DependencyPath)
     [string] $moduleRoot = [System.IO.Path]::GetFullPath("src/$(Get-MiraBuildModuleName)", $script:RepositoryRoot) + [System.IO.Path]::DirectorySeparatorChar
     $names = [string[]]@($Dependency.Keys | Where-Object -FilterScript { $Dependency[$_] -is [hashtable] -and $Dependency[$_].ContainsKey('Url') })
-    [System.Array]::Sort($names, [System.StringComparer]::Ordinal)
+    [array]::Sort($names, [System.StringComparer]::Ordinal)
     foreach ($name in $names) {
         [hashtable] $entry = $Dependency[$name]
         foreach ($key in $script:ComponentKeys) {
@@ -411,8 +411,8 @@ function Invoke-MiraBuildBuild {
     [string] $publicFolder = Join-Path -Path $source -ChildPath 'Public'
     $publicNames = [string[]]@(Get-ChildItem -LiteralPath $publicFolder -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object -Process { $_.BaseName })
     $exportNames = [string[]]@($manifest.FunctionsToExport | Where-Object -FilterScript { $_ })
-    [System.Array]::Sort($publicNames, [System.StringComparer]::Ordinal)
-    [System.Array]::Sort($exportNames, [System.StringComparer]::Ordinal)
+    [array]::Sort($publicNames, [System.StringComparer]::Ordinal)
+    [array]::Sort($exportNames, [System.StringComparer]::Ordinal)
     if (($publicNames -join "`n") -cne ($exportNames -join "`n")) {
         [string] $onlyManifest = @($exportNames | Where-Object -FilterScript { $_ -cnotin $publicNames }) -join ', '
         [string] $onlyPublic = @($publicNames | Where-Object -FilterScript { $_ -cnotin $exportNames }) -join ', '
@@ -435,7 +435,7 @@ function Invoke-MiraBuildBuild {
                 [pscustomobject]@{ Relative = (Get-MiraBuildRelativePath -Root $source -Path $_.FullName); FullName = $_.FullName }
             })
         $relativeNames = [string[]]@($files | ForEach-Object -Process { $_.Relative })
-        [System.Array]::Sort($relativeNames, [System.StringComparer]::Ordinal)
+        [array]::Sort($relativeNames, [System.StringComparer]::Ordinal)
         foreach ($relative in $relativeNames) {
             [pscustomobject] $file = $files | Where-Object -FilterScript { $_.Relative -ceq $relative }
             $null = $merged.AppendLine().AppendLine("# Source: $relative")
@@ -644,6 +644,7 @@ function Invoke-MiraBuildUnitTest {
     $configuration.CodeCoverage.OutputPath = $coverageFile
     $configuration.CodeCoverage.ReportRoot = $script:RepositoryRoot
     $configuration.Output.Verbosity = 'Normal'
+    # [object], not [Pester.Run]: the build tests replace Invoke-Pester and return an object of their own.
     [object] $result = Invoke-Pester -Configuration $configuration
 
     # Skipped tests were discovered and reached, so they count. Tests in a failed container do not.

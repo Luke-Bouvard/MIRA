@@ -9,7 +9,7 @@
     CompatiblePSEditions = @('Core')
     # lib/SharpSnmpLib.dll is not in Git: run ./build/build.ps1 -Task Fetch before importing.
     RequiredAssemblies   = @('lib/SharpSnmpLib.dll')
-    # FormatsToProcess is added in P1.7, together with Formats/Mira.format.ps1xml.
+    FormatsToProcess     = @('Formats/Mira.format.ps1xml')
     FunctionsToExport    = @()
     CmdletsToExport      = @()
     VariablesToExport    = @()

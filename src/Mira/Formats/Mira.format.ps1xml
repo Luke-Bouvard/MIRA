@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Table views of the Mira.* objects (plan section 4.2: functions return objects, formatting lives here).
+  Columns: decision 2026-12-19 in PROGRESS.md. They fit in 120 characters.
+
+  Texts that come from a device, such as its name, go through a script block that shows control and
+  format characters as \uXXXX, as the log does (plan section 5.10). So a device name with a terminal
+  escape sequence or a right-to-left override cannot drive or reorder the terminal. Format script
+  blocks cannot call private functions of the module, so each one holds the replacement itself.
+-->
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>Mira.Device</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.Device</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>DisplayName</Label>
+            <Width>26</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>PrimaryIp</Label>
+            <Width>15</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Role</Label>
+            <Width>9</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Level</Label>
+            <Width>5</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Model</Label>
+            <Width>20</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>MacAddresses</Label>
+            <Width>20</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Sources</Label>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.DisplayName)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>PrimaryIp</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Role</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Level</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Model)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>$_.MacAddresses -join ', '</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>$_.Sources -join ', '</ScriptBlock>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>Mira.Interface</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.Interface</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>IfIndex</Label>
+            <Width>10</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Name</Label>
+            <Width>24</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Alias</Label>
+            <Width>28</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>AdminStatus</Label>
+            <Width>11</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>OperStatus</Label>
+            <Width>14</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>SpeedMbps</Label>
+            <Width>9</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>MacAddress</Label>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <PropertyName>IfIndex</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Name)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Alias)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>AdminStatus</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>OperStatus</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>SpeedMbps</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>MacAddress</PropertyName>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>Mira.Link</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.Link</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>SourceId</Label>
+            <Width>26</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>SourcePort</Label>
+            <Width>22</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>TargetId</Label>
+            <Width>26</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>TargetPort</Label>
+            <Width>22</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Kind</Label>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.SourceId)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.SourcePort)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.TargetId)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.TargetPort)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Kind</PropertyName>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

@@ -69,6 +69,17 @@ Describe 'Built module in out/' {
         $message | Should-BeLikeString '*Snmp.TimeoutMs must be between 100 and 60000, got 0*'
     }
 
+    It 'loads the format views from its own Formats folder and shows a device as a table' {
+        $device = InModuleScope $MiraModuleName { New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Icmp' -PrimaryIp '198.18.0.1' }
+
+        $formatFile = @((Get-Module -Name $MiraModuleName).ExportedFormatFiles)
+        $text = $device | Out-String -Width 120
+
+        $formatFile.Count | Should-Be 1
+        [System.IO.Path]::GetFullPath($formatFile[0]) | Should-Be ([System.IO.Path]::GetFullPath((Join-Path -Path $builtPath -ChildPath 'Formats/Mira.format.ps1xml')))
+        $text | Should-BeLikeString '*DisplayName*PrimaryIp*Role*Level*Model*MacAddresses*Sources*'
+    }
+
     It 'loads SharpSnmpLib through RequiredAssemblies' {
         $manifestData.RequiredAssemblies | Should-BeCollection -Expected @('lib/SharpSnmpLib.dll')
         $assembly = [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'SharpSnmpLib' }
@@ -117,6 +128,7 @@ Describe 'Built module in out/' {
         @{ RelativePath = 'Data/defaults.psd1' }
         @{ RelativePath = 'Data/events.psd1' }
         @{ RelativePath = 'en-US/Mira.Strings.psd1' }
+        @{ RelativePath = 'Formats/Mira.format.ps1xml' }
         @{ RelativePath = 'Data/report/vendor/vis-network.min.js' }
         @{ RelativePath = 'Data/report/vendor/vis-network.LICENSE-MIT' }
         @{ RelativePath = 'LICENSE' }

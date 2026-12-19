@@ -189,7 +189,7 @@ MIRA/
 
 These rules are enforced by PSScriptAnalyzer where possible and by review otherwise. They follow the PoshCode PowerShell Practice and Style Guide.
 
-§4 targets module code in `src/`. Scripts in `build/` and `lab/` follow only these rules from §4: approved verbs, no aliases or positional parameters, visible types (§4.2), `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
+§4 targets module code in `src/`. Scripts in `build/` and `lab/` follow only these rules from §4: approved verbs, no aliases or positional parameters, visible types and splatting of long calls (§4.2), `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
 
 ### 4.1 Naming
 
@@ -216,9 +216,9 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Return objects, never formatted text. Formatting lives in `Mira.format.ps1xml`.
 * No `Write-Host` anywhere in `src/`. Use `Write-Verbose`, `Write-Information`, `Write-Warning`, `Write-Progress`, `Write-Error`.
 * No aliases, full parameter names, no positional arguments in module code. The same goes for a script block called with `&`: `& $quote -Text $value`.
-* Splat a call that its many parameters make longer than about 120 characters: put the parameters in a typed table, named after what it holds, directly above the call. A short call stays on one line, and so does a call that is long only because of one text or because it is part of a pipeline. Never continue a line with a backtick. Review checks this rule.
-  * `-EventCode`, `-Case` and `-Key` stay on the command, because `tests/Unit/Strings.Tests.ps1` reads them there.
-  * Calls that share parameters can share one table, with what differs on the command.
+* Splat a call with four or more parameters when its line is longer than about 120 characters: put the parameters in a typed table, named after what it holds, directly above the call. A shorter call stays on one line, and so does a call that is long only because of one text or because it is part of a pipeline. Never continue a line with a backtick. Review checks this rule.
+  * A constant `-EventCode`, `-Case` or `-Key` stays on the command, because `tests/Unit/Strings.Tests.ps1` reads it there.
+  * Calls that share parameters can share one table, with what differs on the command. Such a call may stay longer than 120 characters.
 
   ```powershell
   [hashtable] $errorParameters = @{
@@ -531,7 +531,14 @@ function Invoke-MiraWorker {
         process {
             $state.Done++
             if ($state.Done % 32 -eq 0 -or $state.Done -eq $total) {
-                Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Status "$($state.Done) / $total" -PercentComplete ($state.Done / $total * 100)
+                [hashtable] $progressParameters = @{
+                    Id              = 2
+                    ParentId        = 1
+                    Activity        = $Activity
+                    Status          = "$($state.Done) / $total"
+                    PercentComplete = $state.Done / $total * 100
+                }
+                Write-Progress @progressParameters
                 Sync-MiraLog
             }
             $_

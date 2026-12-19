@@ -119,23 +119,28 @@ function Get-MiraConfiguration {
         } catch {
             $PSCmdlet.ThrowTerminatingError($_)
         }
-        # Without -ErrorAction Stop, Test-Path reports a folder it cannot read and answers $false. The
-        # settings of the user, such as a lower Scope.MaxAddresses, would then be left out.
+        # Not Test-Path: it answers $false for some errors, such as a link to itself. The settings of
+        # the user, such as a lower Scope.MaxAddresses, would then be left out without a word.
+        [bool] $isFolder = $false
         try {
-            [bool] $isFile = Test-Path -LiteralPath $candidate -PathType Leaf -ErrorAction Stop
-            [bool] $exists = Test-Path -LiteralPath $candidate -ErrorAction Stop
+            $isFolder = [System.IO.File]::GetAttributes($candidate).HasFlag([System.IO.FileAttributes]::Directory)
+            $userPath = $candidate
+        } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            Write-Verbose -Message "No configuration file '$candidate': the default settings apply."
         } catch {
+            [System.Exception] $failure = $_.Exception
+            if ($failure -is [System.Management.Automation.MethodInvocationException] -and $null -ne $failure.InnerException) {
+                $failure = $failure.InnerException
+            }
             [hashtable] $errorParameters = @{
-                ArgumentList   = @($candidate, $_.Exception.Message)
+                ArgumentList   = @($candidate, $failure.Message)
                 Category       = 'ReadError'
                 TargetObject   = $candidate
-                InnerException = $_.Exception
+                InnerException = $failure
             }
             $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileUnreadable' @errorParameters))
         }
-        if ($isFile) {
-            $userPath = $candidate
-        } elseif ($exists) {
+        if ($isFolder) {
             [hashtable] $errorParameters = @{
                 ArgumentList = $candidate
                 Category     = 'InvalidData'

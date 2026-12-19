@@ -112,9 +112,10 @@ function Get-MiraConfiguration {
         }
         $userPath = $resolved
     } else {
-        # The catch stops the function, so a refused MIRA_HOME never gives the default settings.
+        # The catch stops the function, so a refused MIRA_HOME or a missing drive never gives the defaults.
+        # Join-Path only stops for a missing drive with -ErrorAction Stop.
         try {
-            [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
+            [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1' -ErrorAction Stop
         } catch {
             $PSCmdlet.ThrowTerminatingError($_)
         }

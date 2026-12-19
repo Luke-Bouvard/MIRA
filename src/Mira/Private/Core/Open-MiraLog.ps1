@@ -59,9 +59,16 @@ function Open-MiraLog {
         throw [System.Diagnostics.UnreachableException]::new("The log of scan '$($script:MiraLog.ScanId)' is still open. Close-MiraLog must end it before Open-MiraLog starts another.")
     }
 
-    # The catch stops the function, so a refused MIRA_HOME never opens a log without a folder.
+    # The catch stops the function, so it never returns a queue that no log writes.
+    # Join-Path only stops for a missing drive with -ErrorAction Stop.
     try {
-        [string] $folder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs' -AdditionalChildPath $ScanId.Substring(0, 8)
+        [hashtable] $folderParameters = @{
+            Path                = Get-MiraDataRoot
+            ChildPath           = 'logs'
+            AdditionalChildPath = $ScanId.Substring(0, 8)
+            ErrorAction         = 'Stop'
+        }
+        [string] $folder = Join-Path @folderParameters
     } catch {
         $PSCmdlet.ThrowTerminatingError($_)
     }

@@ -218,12 +218,15 @@ Describe 'Get-MiraConfiguration' {
         Test-Path -LiteralPath $marker | Should-BeFalse
     }
 
-    It 'returns nothing when MIRA_HOME is refused, also without a try around the call' {
+    It 'returns nothing when MIRA_HOME <Cause>, also without a try around the call' -ForEach @(
+        @{ Cause = 'is refused'; Setup = ''; ErrorId = 'CONFIG_INVALID*' }
+        @{ Cause = 'is on a missing drive'; Setup = 'function script:Get-MiraDataRoot { "nodrive:/mira" }; '; ErrorId = 'DriveNotFound*' }
+    ) {
         $env:MIRA_HOME = 'relative/mira'
 
-        $result = Invoke-MiraInNewProcess -Command '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"'
+        $result = Invoke-MiraInNewProcess -Command ($Setup + '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"')
 
-        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.ErrorId | Should-BeLikeString $ErrorId
         $result.Output | Should-Be 'settings: False'
     }
 

@@ -179,6 +179,10 @@
             }
         }
     }
+    ARGUMENT_SCAN_ID      = @{
+        Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
+        Remediation = 'Use an id that Get-MiraScan shows.'
+    }
     TEXT_UNIX_OWNER       = @{
         Message = 'user {0} (uid {1})'
         Cases   = @{

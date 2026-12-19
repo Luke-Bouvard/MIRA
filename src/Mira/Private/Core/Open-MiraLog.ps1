@@ -47,7 +47,7 @@ function Open-MiraLog {
     [OutputType([System.Collections.Concurrent.ConcurrentQueue[hashtable]])]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z', Options = 'None', ErrorMessage = 'ScanId "{0}" is not a scan id such as 20261124T101500Z-1a2b3c4d.')]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
         [string] $ScanId,
 
         [Parameter(Mandatory)]

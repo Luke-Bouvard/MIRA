@@ -218,6 +218,15 @@ Describe 'Get-MiraConfiguration' {
         Test-Path -LiteralPath $marker | Should-BeFalse
     }
 
+    It 'returns nothing when MIRA_HOME is refused, also without a try around the call' {
+        $env:MIRA_HOME = 'relative/mira'
+
+        $result = Invoke-MiraInNewProcess -Command '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.Output | Should-Be 'settings: False'
+    }
+
     It 'returns a new hashtable on every call' {
         $first = Invoke-TestGetConfiguration
         $first['Snmp']['TimeoutMs'] = 1

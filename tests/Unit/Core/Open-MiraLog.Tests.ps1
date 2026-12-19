@@ -43,6 +43,18 @@ Describe 'Open-MiraLog' {
         }
     }
 
+    It 'opens no log when MIRA_HOME is refused, also without a try around the call' {
+        $env:MIRA_HOME = 'relative/mira'
+        try {
+            $result = Invoke-MiraInNewProcess -Command '$queue = Open-MiraLog -ScanId "20261218T101500Z-00000011" -Level "Information"; "queue: $($null -ne $queue), log: $($null -ne $script:MiraLog)"'
+
+            $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+            $result.Output | Should-Be 'queue: False, log: False'
+        } finally {
+            $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+        }
+    }
+
     It 'places the log under logs, in a folder named after the date of the scan id' {
         $path = InModuleScope $MiraModuleName {
             $null = Open-MiraLog -ScanId '20261218T101500Z-0000000d' -Level 'Information'

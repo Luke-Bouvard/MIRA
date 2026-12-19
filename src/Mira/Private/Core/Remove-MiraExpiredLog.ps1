@@ -40,7 +40,12 @@ function Remove-MiraExpiredLog {
         [int] $RetentionDays
     )
 
-    [string] $logsFolder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs'
+    # The catch stops the function, so it never goes on without a data root.
+    try {
+        [string] $logsFolder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs'
+    } catch {
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
     if (-not [System.IO.Directory]::Exists($logsFolder)) {
         return
     }

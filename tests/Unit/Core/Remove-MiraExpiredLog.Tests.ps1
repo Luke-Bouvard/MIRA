@@ -69,6 +69,15 @@ Describe 'Remove-MiraExpiredLog' {
         Test-Path -LiteralPath $env:MIRA_HOME | Should-BeFalse
     }
 
+    It 'stops when MIRA_HOME is refused, also without a try around the call' {
+        $env:MIRA_HOME = 'relative/mira'
+
+        $result = Invoke-MiraInNewProcess -Command 'Remove-MiraExpiredLog -RetentionDays 30; "succeeded: $?"'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.Output | Should-Be 'succeeded: False'
+    }
+
     It 'removes nothing with -WhatIf' {
         $old = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 90)
 

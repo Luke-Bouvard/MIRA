@@ -85,7 +85,12 @@ function Get-MiraConfiguration {
         }
         $userPath = $resolved
     } else {
-        [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
+        # The catch stops the function, so a refused MIRA_HOME never gives the default settings.
+        try {
+            [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
+        } catch {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $userPath = $candidate
         } elseif (Test-Path -LiteralPath $candidate) {

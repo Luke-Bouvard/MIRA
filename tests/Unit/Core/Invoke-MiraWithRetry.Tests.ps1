@@ -127,6 +127,8 @@ Describe 'Invoke-MiraWithRetry' {
 
     It 'retries a non-terminating error only with -ErrorAction Stop' {
         $attempts = InModuleScope $MiraModuleName {
+            # Set here, because GitHub Actions runs pwsh steps with the preference Stop.
+            $ErrorActionPreference = 'Continue'
             $count = @{ Default = 0; Stop = 0 }
             Invoke-MiraWithRetry -RetryCount 1 -BackoffBaseMs 0 -ScriptBlock { $count.Default++; Write-Error -Message 'one target failed' } 2>$null
             try {

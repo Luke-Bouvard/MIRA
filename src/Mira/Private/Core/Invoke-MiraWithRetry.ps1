@@ -9,8 +9,8 @@ function Invoke-MiraWithRetry {
         random jitter, so calls that failed together do not all come back at the same moment.
 
         Every terminating error counts as a failure. A non-terminating error does not, unless the
-        call has -ErrorAction Stop. When the last attempt fails, its error is thrown unchanged.
-        Each retry is written to the verbose stream.
+        call has -ErrorAction Stop or the caller's $ErrorActionPreference is Stop. When the last
+        attempt fails, its error is thrown unchanged. Each retry is written to the verbose stream.
 
         The output of an attempt is returned when the attempt succeeds. Output of a failed attempt
         is dropped, so the caller never gets the same object twice.

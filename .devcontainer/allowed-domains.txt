@@ -52,6 +52,7 @@ www.conventionalcommits.org
 code.claude.com
 json.schemastore.org
 www.iana.org
+www.ieee802.org
 
 # VS Code server and extensions (the Claude Code and PowerShell extensions are downloaded from the
 # publishers' gallery CDN hosts)

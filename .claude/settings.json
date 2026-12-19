@@ -48,6 +48,7 @@
       "Bash(snmpget *)",
       "WebSearch",
       "WebFetch(domain:www.iana.org)",
+      "WebFetch(domain:www.ieee802.org)",
       "WebFetch(domain:learn.microsoft.com)",
       "WebFetch(domain:pester.dev)",
       "WebFetch(domain:raw.githubusercontent.com)",

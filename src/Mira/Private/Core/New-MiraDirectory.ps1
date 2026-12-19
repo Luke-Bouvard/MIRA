@@ -40,11 +40,11 @@ function New-MiraDirectory {
         [string] $Path
     )
 
-    $fullPath = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($Path))
+    [string] $fullPath = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($Path))
 
     # Collect the missing folders from the deepest up, then create them from the top down.
     $missing = [System.Collections.Generic.Stack[string]]::new()
-    $current = $fullPath
+    [string] $current = $fullPath
     while (-not [string]::IsNullOrEmpty($current) -and -not [System.IO.Directory]::Exists($current)) {
         $missing.Push($current)
         $current = [System.IO.Path]::GetDirectoryName($current)
@@ -56,9 +56,9 @@ function New-MiraDirectory {
         return
     }
 
-    $privateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute
+    [System.IO.UnixFileMode] $privateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute
     while ($missing.Count -gt 0) {
-        $folder = $missing.Pop()
+        [string] $folder = $missing.Pop()
         if ($IsWindows) {
             $null = [System.IO.Directory]::CreateDirectory($folder)
         } else {

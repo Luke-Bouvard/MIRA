@@ -60,10 +60,10 @@ function Write-MiraFileAtomic {
         [switch] $ByteOrderMark
     )
 
-    $fullPath = [System.IO.Path]::GetFullPath($Path)
-    $folder = [System.IO.Path]::GetDirectoryName($fullPath)
-    $tempName = '{0}.{1}.tmp' -f [System.IO.Path]::GetFileName($fullPath), [System.IO.Path]::GetRandomFileName().Replace('.', '')
-    $tempPath = [System.IO.Path]::Join($folder, $tempName)
+    [string] $fullPath = [System.IO.Path]::GetFullPath($Path)
+    [string] $folder = [System.IO.Path]::GetDirectoryName($fullPath)
+    [string] $tempName = '{0}.{1}.tmp' -f [System.IO.Path]::GetFileName($fullPath), [System.IO.Path]::GetRandomFileName().Replace('.', '')
+    [string] $tempPath = [System.IO.Path]::Join($folder, $tempName)
 
     $options = [System.IO.FileStreamOptions]::new()
     $options.Mode = [System.IO.FileMode]::CreateNew
@@ -74,15 +74,15 @@ function Write-MiraFileAtomic {
     }
     $encoding = [System.Text.UTF8Encoding]::new($ByteOrderMark.IsPresent)
 
-    $created = $false
-    $moved = $false
+    [bool] $created = $false
+    [bool] $moved = $false
     try {
         $stream = [System.IO.FileStream]::new($tempPath, $options)
         $created = $true
         try {
-            $preamble = $encoding.GetPreamble()
+            [byte[]] $preamble = $encoding.GetPreamble()
             $stream.Write($preamble, 0, $preamble.Length)
-            $bytes = $encoding.GetBytes($Content)
+            [byte[]] $bytes = $encoding.GetBytes($Content)
             $stream.Write($bytes, 0, $bytes.Length)
             # On the disk before the move, so a power cut cannot leave an empty file under the target name.
             $stream.Flush($true)

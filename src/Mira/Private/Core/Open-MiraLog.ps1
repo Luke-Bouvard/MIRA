@@ -1,7 +1,7 @@
 # The log of the running scan, or $null outside a scan. Open-MiraLog sets it, Close-MiraLog clears
 # it. Keys: ScanId, Level, Folder, Path, Queue, Writer (the open StreamWriter of the file, or $null)
 # and WriteFailed.
-$script:MiraLog = $null
+[hashtable] $script:MiraLog = $null
 
 function Open-MiraLog {
     <#
@@ -59,7 +59,7 @@ function Open-MiraLog {
         throw [System.Diagnostics.UnreachableException]::new("The log of scan '$($script:MiraLog.ScanId)' is still open. Close-MiraLog must end it before Open-MiraLog starts another.")
     }
 
-    $folder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs' -AdditionalChildPath $ScanId.Substring(0, 8)
+    [string] $folder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs' -AdditionalChildPath $ScanId.Substring(0, 8)
     $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
     $script:MiraLog = @{
         ScanId      = $ScanId

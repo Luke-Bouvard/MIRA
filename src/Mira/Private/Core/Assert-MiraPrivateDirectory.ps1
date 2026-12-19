@@ -34,7 +34,7 @@ function Assert-MiraPrivateDirectory {
         [string] $Path
     )
 
-    $stat = (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).UnixStat
+    [object] $stat = (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).UnixStat
     $issues = [System.Collections.Generic.List[string]]::new()
     if ("$($stat.ItemType)" -ne 'Directory') {
         $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'NotFolder' -ArgumentList "$($stat.ItemType)"))
@@ -49,7 +49,7 @@ function Assert-MiraPrivateDirectory {
         }
     }
     if ($issues.Count -gt 0) {
-        $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
         $PSCmdlet.ThrowTerminatingError($record)
     }
 }

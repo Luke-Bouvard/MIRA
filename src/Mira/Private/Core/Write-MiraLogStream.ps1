@@ -71,20 +71,20 @@ function Write-MiraLogStream {
 
     # Control and format characters in text, such as a device name with a terminal escape sequence
     # or a right-to-left override, are shown as \uXXXX, so they cannot drive or reorder the terminal.
-    $escape = { param($Text) [regex]::Replace($Text, '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] }) }
+    [scriptblock] $escape = { param([string] $Text) [regex]::Replace($Text, '[\p{Cc}\p{Cf}]', { param([System.Text.RegularExpressions.Match] $match) '\u{0:X4}' -f [int]$match.Value[0] }) }
     $ArgumentList = [object[]]@(
         foreach ($argument in @($ArgumentList)) {
             if ($argument -is [string]) {
-                & $escape $argument
+                & $escape -Text $argument
             } else {
                 $argument
             }
         }
     )
     if (-not [string]::IsNullOrEmpty($Target)) {
-        $Target = & $escape $Target
+        $Target = & $escape -Text $Target
     }
-    $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
+    [hashtable] $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
     if ($PSBoundParameters.ContainsKey('Case')) {
         $textParameters['Case'] = $Case
     }
@@ -97,12 +97,12 @@ function Write-MiraLogStream {
             Write-Verbose -Message (Get-MiraString @textParameters)
         }
         'Warning' {
-            $message = Get-MiraString @textParameters
-            $sentence = if ($message -match '[.!?]\z') { $message } else { "$message." }
+            [string] $message = Get-MiraString @textParameters
+            [string] $sentence = if ($message -match '[.!?]\z') { $message } else { "$message." }
             Write-Warning -Message "$sentence $(Get-MiraString @textParameters -Part Remediation)"
         }
         'Error' {
-            $recordParameters = @{ EventCode = $EventCode; ArgumentList = $ArgumentList }
+            [hashtable] $recordParameters = @{ EventCode = $EventCode; ArgumentList = $ArgumentList }
             if ($PSBoundParameters.ContainsKey('Case')) {
                 $recordParameters['Case'] = $Case
             }

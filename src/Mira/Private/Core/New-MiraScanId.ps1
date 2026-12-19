@@ -32,11 +32,11 @@ function New-MiraScanId {
     [OutputType([string])]
     param(
         [Parameter()]
-        [System.DateTimeOffset] $StartedAt = [System.DateTimeOffset]::UtcNow
+        [datetimeoffset] $StartedAt = [datetimeoffset]::UtcNow
     )
 
     # The invariant culture: some cultures use another calendar, with another year.
-    $stamp = $StartedAt.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
-    $suffix = [System.Security.Cryptography.RandomNumberGenerator]::GetHexString(8, $true)
+    [string] $stamp = $StartedAt.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    [string] $suffix = [System.Security.Cryptography.RandomNumberGenerator]::GetHexString(8, $true)
     "$stamp-$suffix"
 }

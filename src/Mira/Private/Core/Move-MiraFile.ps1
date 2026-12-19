@@ -59,16 +59,16 @@ function Move-MiraFile {
         [int] $RetryDelayMs = 50
     )
 
-    for ($attempt = 1; ; $attempt++) {
+    for ([int] $attempt = 1; ; $attempt++) {
         try {
             [System.IO.File]::Move($Path, $Destination, $true)
             return
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            $failure = $_.Exception
+            [System.Exception] $failure = $_.Exception
             if ($failure -is [System.Management.Automation.MethodInvocationException] -and $null -ne $failure.InnerException) {
                 $failure = $failure.InnerException
             }
-            $inUse = $failure -is [System.UnauthorizedAccessException] -or (Test-MiraFileInUseError -Exception $failure)
+            [bool] $inUse = $failure -is [System.UnauthorizedAccessException] -or (Test-MiraFileInUseError -Exception $failure)
             if (-not ($IsWindows -and $inUse -and $attempt -lt $AttemptCount)) {
                 throw
             }

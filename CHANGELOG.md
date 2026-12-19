@@ -37,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 * `Analyze` accepts aligned `=` signs in multi-line hashtables (`IgnoreAssignmentOperatorInsideHashTable` in `PSUseConsistentWhitespace`). Operator spacing is still checked everywhere else.
 * `Analyze` also checks the proof of concept scripts in `poc/`, with the same rules as module and test code.
+* Module and build code shows the type of every variable and parameter, and names every argument. Text that can be `$null` stays untyped, with the reason in a comment. A build test checks this in `src/`, `build/` and `lab/`.
+* A device object refuses a negative round trip time, as it already did for a negative uptime.
 
 ### Fixed
 

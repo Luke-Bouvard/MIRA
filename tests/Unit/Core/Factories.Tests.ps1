@@ -226,6 +226,7 @@ Describe 'New-MiraDevice' {
         @{ Reason = 'a primary IP that is no address'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; PrimaryIp = 'host' }; Expected = '*is not an IPv4 address*' }
         @{ Reason = 'an IP address that is no address'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; IpAddress = '198.18.10.5', 'host' }; Expected = '*is not an IPv4 address*' }
         @{ Reason = 'a negative uptime'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Snmp'; UptimeSeconds = -1 }; Expected = '*UptimeSeconds*negative*' }
+        @{ Reason = 'a negative round trip time'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; RoundTripMs = -1 }; Expected = '*RoundTripMs*negative*' }
         @{ Reason = 'text as event code'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; EventCode = 'it failed' }; Expected = '*is not an event code*' }
         @{ Reason = 'a date as last seen'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; LastSeen = [datetime]::new(2026, 12, 19, 10, 15, 0, [System.DateTimeKind]::Utc) }; Expected = '*is not an ISO 8601 UTC time*' }
         @{ Reason = 'a device without aliases'; Parameters = @{ Alias = @(); Source = 'Icmp' }; Expected = '*Alias*' }

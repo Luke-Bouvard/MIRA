@@ -245,7 +245,11 @@ function New-MiraDevice {
     if ($null -ne $UptimeSeconds -and $UptimeSeconds -lt 0) {
         throw [System.Diagnostics.UnreachableException]::new("UptimeSeconds $UptimeSeconds is negative.")
     }
+    if ($null -ne $RoundTripMs -and $RoundTripMs -lt 0) {
+        throw [System.Diagnostics.UnreachableException]::new("RoundTripMs $RoundTripMs is negative.")
+    }
 
+    # Untyped: $null means there is no name, and [string] would turn it into empty text.
     $displayName = if ($Name) { $Name } elseif ($PrimaryIp) { $PrimaryIp } else { $null }
     [pscustomobject]@{
         PSTypeName       = 'Mira.Device'

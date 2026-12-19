@@ -58,42 +58,42 @@ function Sync-MiraLog {
     [CmdletBinding()]
     param()
 
-    $log = $script:MiraLog
+    [hashtable] $log = $script:MiraLog
     if ($null -eq $log) {
         return
     }
 
-    $ranks = @{ Debug = 0; Information = 1; Warning = 2; Error = 3 }
-    $levels = @('Debug', 'Information', 'Warning', 'Error')
-    $minimumRank = $ranks[$log.Level]
-    $now = [datetime]::UtcNow
+    [hashtable] $ranks = @{ Debug = 0; Information = 1; Warning = 2; Error = 3 }
+    [string[]] $levels = @('Debug', 'Information', 'Warning', 'Error')
+    [int] $minimumRank = $ranks[$log.Level]
+    [datetime] $now = [datetime]::UtcNow
     $lines = [System.Collections.Generic.List[string]]::new()
     $mirrors = [System.Collections.Generic.List[hashtable]]::new()
 
     # A MIRA bug in one entry stops the drain, but the lines taken before it are still written.
-    $bug = $null
-    $entry = $null
+    [System.Exception] $bug = $null
+    [hashtable] $entry = $null
     try {
         while ($log.Queue.TryDequeue([ref]$entry)) {
-            $eventCode = $entry['EventCode']
+            [object] $eventCode = $entry['EventCode']
             if ($eventCode -isnot [string] -or -not $script:MiraEventCatalog.ContainsKey($eventCode)) {
                 throw [System.Diagnostics.UnreachableException]::new("A log entry has the event code '$eventCode', which is not in Data/events.psd1.")
             }
-            $level = if ($null -ne $entry['Level']) { $entry['Level'] } else { $script:MiraEventCatalog[$eventCode] }
+            [object] $level = if ($null -ne $entry['Level']) { $entry['Level'] } else { $script:MiraEventCatalog[$eventCode] }
             if ($level -cnotin $levels) {
                 throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has the level '$level'. Levels are Debug, Information, Warning and Error.")
             }
-            $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
+            [object[]] $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
             Assert-MiraLogArgument -ArgumentList $arguments -EventCode $eventCode
 
-            $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
+            [hashtable] $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
             if ($null -ne $entry['Case']) {
                 $textParameters['Case'] = [string]$entry['Case']
             }
-            $message = Get-MiraString @textParameters
+            [string] $message = Get-MiraString @textParameters
 
             if (-not $entry['Mirrored']) {
-                $mirror = @{ Level = $level; EventCode = $eventCode; ArgumentList = $arguments }
+                [hashtable] $mirror = @{ Level = $level; EventCode = $eventCode; ArgumentList = $arguments }
                 if ($null -ne $entry['Case']) {
                     $mirror['Case'] = [string]$entry['Case']
                 }
@@ -107,8 +107,8 @@ function Sync-MiraLog {
                 continue
             }
 
-            $stamp = $entry['Timestamp']
-            $time = if ($null -eq $stamp) {
+            [object] $stamp = $entry['Timestamp']
+            [datetime] $time = if ($null -eq $stamp) {
                 $now
             } elseif ($stamp -is [datetimeoffset]) {
                 $stamp.UtcDateTime
@@ -132,7 +132,7 @@ function Sync-MiraLog {
                 $record['provider'] = [string]$entry['Provider']
             }
             if ($null -ne $entry['DurationMs']) {
-                $duration = $entry['DurationMs']
+                [object] $duration = $entry['DurationMs']
                 if (-not ($duration -is [int] -or $duration -is [long]) -or $duration -lt 0) {
                     throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has DurationMs '$duration', not a whole number of 0 or more.")
                 }
@@ -147,8 +147,8 @@ function Sync-MiraLog {
             # Compressed JSON escapes line breaks and the other controls below U+0020, so every entry
             # stays one line. DEL, the C1 controls and format characters such as U+202E are escaped
             # here, so cat or tail on the file shows them as text. Outside strings JSON has none.
-            $json = ConvertTo-Json -InputObject $record -Compress -Depth 12
-            $lines.Add([regex]::Replace($json, '[\p{Cc}\p{Cf}]', { param($match) '\u{0:x4}' -f [int]$match.Value[0] }))
+            [string] $json = ConvertTo-Json -InputObject $record -Compress -Depth 12
+            $lines.Add([regex]::Replace($json, '[\p{Cc}\p{Cf}]', { param([System.Text.RegularExpressions.Match] $match) '\u{0:x4}' -f [int]$match.Value[0] }))
         }
     } catch [System.Diagnostics.UnreachableException] {
         $bug = $_.Exception
@@ -159,7 +159,7 @@ function Sync-MiraLog {
         if ($lines.Count -gt 0 -and $log.WriteFailed) {
             Write-Verbose -Message "Dropped $($lines.Count) log entries: writing the scan log '$($log.Path)' failed earlier in this scan."
         } elseif ($lines.Count -gt 0) {
-            $stream = $null
+            [System.IO.FileStream] $stream = $null
             try {
                 if ($null -eq $log.Writer) {
                     if (-not [System.IO.Directory]::Exists($log.Folder)) {

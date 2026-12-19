@@ -46,17 +46,17 @@ function Merge-MiraConfiguration {
         [System.Collections.IDictionary] $Override
     )
 
-    $result = @{}
+    [hashtable] $result = @{}
     foreach ($key in $Default.Keys) {
-        $defaultValue = $Default[$key]
-        $hasOverride = $Override.Contains($key)
-        $overrideValue = if ($hasOverride) { $Override[$key] } else { $null }
+        [object] $defaultValue = $Default[$key]
+        [bool] $hasOverride = $Override.Contains($key)
+        [object] $overrideValue = if ($hasOverride) { $Override[$key] } else { $null }
 
         if ($defaultValue -is [System.Collections.IDictionary]) {
-            $section = if ($overrideValue -is [System.Collections.IDictionary]) { $overrideValue } else { @{} }
+            [System.Collections.IDictionary] $section = if ($overrideValue -is [System.Collections.IDictionary]) { $overrideValue } else { @{} }
             $result[$key] = Merge-MiraConfiguration -Default $defaultValue -Override $section
         } elseif ($defaultValue -is [array]) {
-            $source = if ($hasOverride) { $overrideValue } else { $defaultValue }
+            [object] $source = if ($hasOverride) { $overrideValue } else { $defaultValue }
             # A new array, so the result shares no list with the inputs.
             $result[$key] = [object[]]@(foreach ($entry in @($source)) { $entry })
         } elseif ($hasOverride) {

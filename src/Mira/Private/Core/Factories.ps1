@@ -242,6 +242,10 @@ function New-MiraDevice {
         }
     }
 
+    if ($null -ne $UptimeSeconds -and $UptimeSeconds -lt 0) {
+        throw [System.Diagnostics.UnreachableException]::new("UptimeSeconds $UptimeSeconds is negative.")
+    }
+
     $displayName = if ($Name) { $Name } elseif ($PrimaryIp) { $PrimaryIp } else { $null }
     [pscustomobject]@{
         PSTypeName       = 'Mira.Device'
@@ -301,7 +305,8 @@ function New-MiraInterface {
         The ifAlias.
 
     .PARAMETER Type
-        The ifType number, such as 6 for Ethernet.
+        The ifType number, such as 6 for Ethernet. A number and not a name, because IANA keeps adding
+        types. An unfamiliar number is stored as it is.
 
     .PARAMETER MacAddress
         The MAC address, as 12 lowercase hexadecimal characters.
@@ -364,6 +369,14 @@ function New-MiraInterface {
         [ValidateSet('Up', 'Down', 'Testing', 'Unknown', 'Dormant', 'NotPresent', 'LowerLayerDown', '', IgnoreCase = $false)]
         [string] $OperStatus
     )
+
+    # Not ValidateRange: it refuses an explicit $null, which means unknown.
+    if ($null -ne $Type -and $Type -lt 1) {
+        throw [System.Diagnostics.UnreachableException]::new("Type $Type is below 1, so it is no ifType.")
+    }
+    if ($null -ne $SpeedMbps -and $SpeedMbps -lt 0) {
+        throw [System.Diagnostics.UnreachableException]::new("SpeedMbps $SpeedMbps is negative.")
+    }
 
     [pscustomobject]@{
         PSTypeName  = 'Mira.Interface'

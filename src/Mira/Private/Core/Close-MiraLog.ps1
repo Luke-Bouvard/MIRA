@@ -35,8 +35,8 @@ function Close-MiraLog {
         Sync-MiraLog
     } finally {
         # Always runs, so the file is closed and the next scan can open its own log.
-        $writer = $script:MiraLog.Writer
-        $path = $script:MiraLog.Path
+        [System.IO.StreamWriter] $writer = $script:MiraLog.Writer
+        [string] $path = $script:MiraLog.Path
         $script:MiraLog = $null
         if ($null -ne $writer) {
             try {

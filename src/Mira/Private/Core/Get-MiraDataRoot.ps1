@@ -40,9 +40,9 @@ function Get-MiraDataRoot {
     [OutputType([string])]
     param()
 
-    $customHome = $env:MIRA_HOME
+    [string] $customHome = $env:MIRA_HOME
     if ([string]::IsNullOrEmpty($customHome)) {
-        $localData = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData)
+        [string] $localData = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData)
         if ([string]::IsNullOrEmpty($localData)) {
             $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NoLocalDataFolder' -Category ObjectNotFound))
         }
@@ -50,18 +50,25 @@ function Get-MiraDataRoot {
     }
 
     if (-not [System.IO.Path]::IsPathFullyQualified($customHome)) {
-        $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'HomeNotFullPath' -ArgumentList $customHome -Category InvalidArgument -TargetObject $customHome -ExceptionType ([System.ArgumentException])
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'HomeNotFullPath' -ArgumentList $customHome -Category InvalidArgument -TargetObject $customHome -ExceptionType ([System.ArgumentException])
         $PSCmdlet.ThrowTerminatingError($record)
     }
-    $root = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($customHome))
+    [string] $root = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($customHome))
 
     if (-not $IsWindows -and -not $script:MiraDataRootChecked.Contains($root) -and [System.IO.Directory]::Exists($root)) {
         $issues = [System.Collections.Generic.List[string]]::new()
-        $currentUserId = Get-MiraCurrentUserId
+        # Stop when the id is unknown. Outside a try, PowerShell would go on after the error with the
+        # id 0 of a [long] without a value, and that is root.
+        try {
+            [long] $currentUserId = Get-MiraCurrentUserId
+        } catch {
+            # Every type: an error that no catch matches would let the function go on too.
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
         # Follow a chain of links one hop at a time: the owner of any link in it can re-point it.
         # Directory.Exists succeeded, so the chain ends in a folder within the kernel's 40-link limit.
-        $current = $root
-        $stat = (Get-Item -LiteralPath $current -Force -ErrorAction Stop).UnixStat
+        [string] $current = $root
+        [object] $stat = (Get-Item -LiteralPath $current -Force -ErrorAction Stop).UnixStat
         while ("$($stat.ItemType)" -eq 'SymbolicLink') {
             if ($stat.UserId -ne $currentUserId) {
                 $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'LinkOtherOwner' -ArgumentList $current, (Format-MiraUnixOwner -Stat $stat)))
@@ -73,7 +80,7 @@ function Get-MiraDataRoot {
             $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)))
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)
-        $octalMode = [System.Convert]::ToString([int]$mode, 8)
+        [string] $octalMode = [System.Convert]::ToString([int]$mode, 8)
         if (($mode -band [System.IO.UnixFileMode]'GroupRead, OtherRead') -ne 0) {
             $issues.Add((Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Case 'OthersCanRead' -ArgumentList $octalMode))
         }
@@ -84,8 +91,8 @@ function Get-MiraDataRoot {
         $null = $script:MiraDataRootChecked.Add($root)
         if ($issues.Count -gt 0) {
             # STORAGE_ROOT_EXPOSED: Write-MiraLog (P1.4) will log it and mirror it to the warning stream.
-            $warningText = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -ArgumentList $root, ($issues -join '; ')
-            $remediation = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Part Remediation
+            [string] $warningText = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -ArgumentList $root, ($issues -join '; ')
+            [string] $remediation = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Part Remediation
             Write-Warning -Message "$warningText $remediation"
         }
     }

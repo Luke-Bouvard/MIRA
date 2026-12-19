@@ -40,22 +40,29 @@ function Remove-MiraExpiredLog {
         [int] $RetentionDays
     )
 
-    $logsFolder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs'
+    [string] $logsFolder = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'logs'
     if (-not [System.IO.Directory]::Exists($logsFolder)) {
         return
     }
     # Read without following a link: Get-Item returns the link itself.
-    $logsItem = Get-Item -LiteralPath $logsFolder -Force -ErrorAction Stop
-    $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    [System.IO.DirectoryInfo] $logsItem = Get-Item -LiteralPath $logsFolder -Force -ErrorAction Stop
+    # Stop when the current user is unknown. Outside a try, PowerShell would go on after the error
+    # and remove folders that may belong to another user.
+    try {
+        [bool] $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    } catch {
+        # Every type: an error that no catch matches would let the function go on too.
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
     if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
         Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
         return
     }
 
-    $oldestKept = [datetime]::UtcNow.Date.AddDays(-$RetentionDays)
-    $folders = $logsItem.GetDirectories() | Sort-Object -Property Name
+    [datetime] $oldestKept = [datetime]::UtcNow.Date.AddDays(-$RetentionDays)
+    [System.IO.DirectoryInfo[]] $folders = $logsItem.GetDirectories() | Sort-Object -Property Name
     foreach ($folder in $folders) {
-        $day = [datetime]::MinValue
+        [datetime] $day = [datetime]::MinValue
         if ($folder.Name -cnotmatch '\A[0-9]{8}\z' -or
             -not [datetime]::TryParseExact($folder.Name, 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$day)) {
             continue

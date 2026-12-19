@@ -100,9 +100,9 @@ function Test-MiraConfiguration {
     # Quotes text from the file for a message: control characters become '?', so no escape
     # sequence reaches the terminal, and long text is cut to 40 characters. \p{C} also matches
     # surrogate halves, so an emoji becomes '??' and the cut can never split one.
-    $quote = {
+    [scriptblock] $quote = {
         param([string] $Text)
-        $clean = [System.Text.RegularExpressions.Regex]::Replace($Text, '\p{C}', '?')
+        [string] $clean = [regex]::Replace($Text, '\p{C}', '?')
         if ($clean.Length -gt 40) {
             $clean = $clean.Substring(0, 40) + '...'
         }
@@ -111,12 +111,12 @@ function Test-MiraConfiguration {
 
     # Describes a value of the wrong type. Text is named only by its type: a secret put in the
     # wrong place, such as a community, must not show up in the error or in a log.
-    $describe = {
+    [scriptblock] $describe = {
         param([AllowNull()] [object] $Value)
         if ($null -eq $Value) {
             return Get-MiraString -Key 'CONFIG_INVALID' -Case 'ValueNull'
         }
-        $typeName = $Value.GetType().Name
+        [string] $typeName = $Value.GetType().Name
         if ($Value -is [string]) {
             return Get-MiraString -Key 'CONFIG_INVALID' -Case 'ValueText' -ArgumentList $typeName
         }
@@ -133,41 +133,41 @@ function Test-MiraConfiguration {
         Get-MiraString -Key 'CONFIG_INVALID' -Case 'ValueOther' -ArgumentList $typeName
     }
 
-    $valid = $true
+    [bool] $valid = $true
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $pending.Enqueue(@{ Prefix = ''; Section = $Configuration })
 
     while ($pending.Count -gt 0) {
-        $item = $pending.Dequeue()
+        [hashtable] $item = $pending.Dequeue()
         foreach ($key in @($item.Section.Keys)) {
-            $userPath = $item.Prefix + $key
-            $rule = $null
+            [string] $userPath = $item.Prefix + $key
+            [hashtable] $rule = $null
             if (-not $script:MiraConfigurationRule.TryGetValue($userPath, [ref]$rule)) {
                 # CONFIG_UNKNOWN_KEY: Write-MiraLog (P1.4) will log it and mirror it to the warning stream.
-                $warningText = if ($Source) {
-                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -Case 'InFile' -ArgumentList (& $quote $userPath), $Source
+                [string] $warningText = if ($Source) {
+                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -Case 'InFile' -ArgumentList (& $quote -Text $userPath), $Source
                 } else {
-                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -ArgumentList (& $quote $userPath)
+                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -ArgumentList (& $quote -Text $userPath)
                 }
                 Write-Warning -Message "$warningText $(Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -Part Remediation)"
                 continue
             }
 
-            $path = $rule.Path
-            $value = $item.Section[$key]
+            [string] $path = $rule.Path
+            [object] $value = $item.Section[$key]
             # The CONFIG_INVALID error record when the value breaks the rule.
-            $problem = $null
+            [System.Management.Automation.ErrorRecord] $problem = $null
             switch ($rule.Kind) {
                 'Section' {
                     if ($value -is [System.Collections.IDictionary]) {
                         $pending.Enqueue(@{ Prefix = "$path."; Section = $value })
                     } else {
-                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotSection' -ArgumentList $path, (& $describe $value) -Category InvalidData -TargetObject $path
+                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotSection' -ArgumentList $path, (& $describe -Value $value) -Category InvalidData -TargetObject $path
                     }
                 }
                 'Integer' {
                     if ($value -isnot [int] -and $value -isnot [long]) {
-                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotInteger' -ArgumentList $path, (& $describe $value) -Category InvalidData -TargetObject $path
+                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotInteger' -ArgumentList $path, (& $describe -Value $value) -Category InvalidData -TargetObject $path
                     } elseif ($value -lt $rule.Minimum -or $value -gt $rule.Maximum) {
                         $problem = if ($rule.Minimum -eq $rule.Maximum) {
                             New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'IntegerNotExact' -ArgumentList $path, "$($rule.Minimum)", "$value" -Category InvalidData -TargetObject $path
@@ -178,17 +178,17 @@ function Test-MiraConfiguration {
                 }
                 'Boolean' {
                     if ($value -isnot [bool]) {
-                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotBoolean' -ArgumentList $path, (& $describe $value) -Category InvalidData -TargetObject $path
+                        $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotBoolean' -ArgumentList $path, (& $describe -Value $value) -Category InvalidData -TargetObject $path
                     }
                 }
                 'Choice' {
                     if ($value -isnot [string] -or $rule.Values -notcontains $value) {
-                        $shown = if ($value -is [string]) { & $quote $value } else { & $describe $value }
+                        [string] $shown = if ($value -is [string]) { & $quote -Text $value } else { & $describe -Value $value }
                         $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotChoice' -ArgumentList $path, ($rule.Values -join ', '), $shown -Category InvalidData -TargetObject $path
                     }
                 }
                 'ChoiceList' {
-                    $entries = @($value)
+                    [object[]] $entries = @($value)
                     if ($entries.Count -eq 0) {
                         $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'ChoiceListEmpty' -ArgumentList $path, ($rule.Values -join ', ') -Category InvalidData -TargetObject $path
                         break
@@ -196,12 +196,12 @@ function Test-MiraConfiguration {
                     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                     foreach ($entry in $entries) {
                         if ($entry -isnot [string] -or $rule.Values -notcontains $entry) {
-                            $shown = if ($entry -is [string]) { & $quote $entry } else { & $describe $entry }
+                            [string] $shown = if ($entry -is [string]) { & $quote -Text $entry } else { & $describe -Value $entry }
                             $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'ChoiceListInvalid' -ArgumentList $path, ($rule.Values -join ', '), $shown -Category InvalidData -TargetObject $path
                             break
                         }
                         if (-not $seen.Add($entry)) {
-                            $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'ChoiceListRepeated' -ArgumentList $path, (& $quote $entry) -Category InvalidData -TargetObject $path
+                            $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'ChoiceListRepeated' -ArgumentList $path, (& $quote -Text $entry) -Category InvalidData -TargetObject $path
                             break
                         }
                     }
@@ -209,7 +209,7 @@ function Test-MiraConfiguration {
                 'NameList' {
                     foreach ($entry in @($value)) {
                         if ($entry -isnot [string] -or [string]::IsNullOrWhiteSpace($entry)) {
-                            $shown = if ($entry -is [string]) { & $quote $entry } else { & $describe $entry }
+                            [string] $shown = if ($entry -is [string]) { & $quote -Text $entry } else { & $describe -Value $entry }
                             $problem = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NameListInvalid' -ArgumentList $path, $shown -Category InvalidData -TargetObject $path
                             break
                         }

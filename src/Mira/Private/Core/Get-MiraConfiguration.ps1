@@ -44,14 +44,14 @@ function Get-MiraConfiguration {
     )
 
     # Reads a data file, or stops with CONFIG_INVALID and the reason it cannot be read.
-    $read = {
+    [scriptblock] $read = {
         param([string] $Path)
         try {
             Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop
         } catch [System.InvalidOperationException] {
-            $parseErrors = $null
+            [System.Management.Automation.Language.ParseError[]] $parseErrors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$parseErrors)
-            $reason = if (@($parseErrors).Count -gt 0) {
+            [string] $reason = if (@($parseErrors).Count -gt 0) {
                 # Only the place and the parser's error id: the parser message quotes the bad token,
                 # which may be a secret typed in the wrong place, or hold control characters.
                 Get-MiraString -Key 'CONFIG_INVALID' -Case 'FileSyntaxError' -ArgumentList $parseErrors[0].ErrorId, $parseErrors[0].Extent.StartLineNumber, $parseErrors[0].Extent.StartColumnNumber
@@ -68,12 +68,13 @@ function Get-MiraConfiguration {
         }
     }
 
-    $moduleBase = $ExecutionContext.SessionState.Module.ModuleBase
-    $defaults = & $read (Join-Path -Path $moduleBase -ChildPath 'Data' -AdditionalChildPath 'defaults.psd1')
+    [string] $moduleBase = $ExecutionContext.SessionState.Module.ModuleBase
+    [hashtable] $defaults = & $read -Path (Join-Path -Path $moduleBase -ChildPath 'Data' -AdditionalChildPath 'defaults.psd1')
 
+    # Untyped: $null means there is no user file, and [string] would turn it into empty text.
     $userPath = $null
     if ($PSBoundParameters.ContainsKey('ConfigPath')) {
-        $resolved = $null
+        [string] $resolved = ''
         try {
             $resolved = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ConfigPath)
         } catch [System.Management.Automation.ProviderNotFoundException], [System.Management.Automation.DriveNotFoundException], [System.NotSupportedException] {
@@ -84,7 +85,7 @@ function Get-MiraConfiguration {
         }
         $userPath = $resolved
     } else {
-        $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
+        [string] $candidate = Join-Path -Path (Get-MiraDataRoot) -ChildPath 'mira.config.psd1'
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $userPath = $candidate
         } elseif (Test-Path -LiteralPath $candidate) {
@@ -96,11 +97,11 @@ function Get-MiraConfiguration {
         return Merge-MiraConfiguration -Default $defaults -Override @{}
     }
 
-    $settings = & $read $userPath
-    $configErrors = $null
+    [hashtable] $settings = & $read -Path $userPath
+    [System.Collections.ArrayList] $configErrors = $null
     $null = Test-MiraConfiguration -Configuration $settings -Source $userPath -ErrorAction SilentlyContinue -ErrorVariable configErrors
     if (@($configErrors).Count -gt 0) {
-        $problems = @($configErrors | ForEach-Object -Process { $_.Exception.Message }) -join '; '
+        [string] $problems = @($configErrors | ForEach-Object -Process { $_.Exception.Message }) -join '; '
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'SettingsInvalid' -ArgumentList $userPath, $problems -Category InvalidData -TargetObject $userPath))
     }
 

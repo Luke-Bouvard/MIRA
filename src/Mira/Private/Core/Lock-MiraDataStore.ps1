@@ -1,6 +1,6 @@
 # The lock this session holds on the data store, or $null. Lock-MiraDataStore sets it,
 # Unlock-MiraDataStore clears it. Keys: Path (of mira.lock) and Stream (the open FileStream).
-$script:MiraDataStoreLock = $null
+[hashtable] $script:MiraDataStoreLock = $null
 
 function Lock-MiraDataStore {
     <#
@@ -40,13 +40,13 @@ function Lock-MiraDataStore {
     param()
 
     if ($null -ne $script:MiraDataStoreLock) {
-        $held = $script:MiraDataStoreLock.Path
+        [string] $held = $script:MiraDataStoreLock.Path
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SCAN_LOCKED' -ArgumentList $held -Category ResourceBusy -TargetObject $held -ExceptionType ([System.IO.IOException])))
     }
 
     # Plan section 5.7: create the root, then check it again before the first write.
     New-MiraDirectory -Path (Get-MiraDataRoot) -Confirm:$false
-    $path = [System.IO.Path]::Join((Get-MiraDataRoot), 'mira.lock')
+    [string] $path = [System.IO.Path]::Join((Get-MiraDataRoot), 'mira.lock')
 
     $options = [System.IO.FileStreamOptions]::new()
     $options.Mode = [System.IO.FileMode]::OpenOrCreate
@@ -58,7 +58,7 @@ function Lock-MiraDataStore {
     try {
         $stream = [System.IO.FileStream]::new($path, $options)
     } catch [System.IO.IOException] {
-        $failure = $_.Exception
+        [System.Exception] $failure = $_.Exception
         if ($failure -is [System.Management.Automation.MethodInvocationException] -and $null -ne $failure.InnerException) {
             $failure = $failure.InnerException
         }

@@ -189,7 +189,7 @@ MIRA/
 
 These rules are enforced by PSScriptAnalyzer where possible and by review otherwise. They follow the PoshCode PowerShell Practice and Style Guide.
 
-§4 targets module code in `src/`. Scripts in `build/` and `lab/` follow only these rules from §4: approved verbs, no aliases or positional parameters, `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
+§4 targets module code in `src/`. Scripts in `build/` and `lab/` follow only these rules from §4: approved verbs, no aliases or positional parameters, visible types (§4.2), `-LiteralPath` for data paths, `Join-Path` or `[System.IO.Path]` APIs, lists instead of `+=`, `@(...).Count`, validated script parameters, script help, and narrow `catch` blocks that never swallow. The module conventions (`New-MiraErrorRecord`, event codes, `ThrowTerminatingError`, `ShouldProcess` beyond what the analyzer requires, help for every helper function) do not apply to them. A script may set `$ErrorActionPreference = 'Stop'` at the top. `[CmdletBinding()]` and `[OutputType()]` are allowed there, not required.
 
 ### 4.1 Naming
 
@@ -215,7 +215,14 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Use `begin/process/end` for pipeline input. Collect into `[System.Collections.Generic.List[object]]`, never `$array += $item`.
 * Return objects, never formatted text. Formatting lives in `Mira.format.ps1xml`.
 * No `Write-Host` anywhere in `src/`. Use `Write-Verbose`, `Write-Information`, `Write-Warning`, `Write-Progress`, `Write-Error`.
-* No aliases, full parameter names, no positional arguments in module code.
+* No aliases, full parameter names, no positional arguments in module code. The same goes for a script block called with `&`: `& $quote -Text $value`.
+* Make every type visible, once. `tests/Build/ExplicitTypes.Tests.ps1` checks in `src/`, `build/` and `lab/` that a type or a reason is there, how types are spelled, and that arguments are named. Review checks the rest: whether the type or the reason is right.
+  * Every parameter has a type, also in script blocks. One that must receive a `[ref]` as it is stays untyped, with an `# Untyped:` reason: every type, also `[object]`, replaces the reference with its value.
+  * The first assignment of a variable declares its type: `[string] $path = Join-Path -Path $folder -ChildPath 'scan.json'`. When the right side already names the type, as a cast or a `::new()` call does, the left side does not repeat it. PowerShell has no place for the type of a `foreach` variable.
+  * A type on a variable converts the value, it does not check it: `[string]` turns `$null` into empty text and joins a list into one text, and `[int]` rounds 2.7 to 3. Text that can be `$null` for "unknown" therefore stays untyped, with the reason on the line above: `# Untyped: $null means there is no name.` A number that can be unknown is `[System.Nullable[int]]` or `[System.Nullable[long]]`.
+  * A number or a `[bool]` reads as 0 or `$false` when the call that sets it fails. `ThrowTerminatingError` stops only the function that calls it: without a `try` around the call, the caller goes on with the next statement. So a value that a security check depends on, such as the user id 0 of root, is set inside a `try` with a `catch` for every type that stops the function: an error that no `catch` matches lets the function go on too.
+  * `[object]` is only for a value that can have several types, such as one the code checks with `-is`, and for types internal to PowerShell, such as that of `UnixStat`. Any other use has a comment with the reason.
+  * One spelling per type. These go by their short name: `[string]`, `[char]`, `[byte]`, `[int]`, `[long]`, `[double]`, `[decimal]`, `[bool]`, `[object]`, `[enum]`, `[array]`, `[type]`, `[guid]`, `[datetime]`, `[datetimeoffset]`, `[timespan]`, `[version]`, `[uri]`, `[math]`, `[regex]`, `[hashtable]`, `[scriptblock]`, `[switch]`, `[pscustomobject]`, `[ref]` and `[ordered]`. Other .NET types get their full name with `System.`, and types of a library keep their own name, such as `[PesterConfiguration]`. Attributes are not covered. Exception: `-is` needs `[System.Management.Automation.PSCustomObject]`, because `[pscustomobject]` stands for `PSObject` there and matches other wrapped values too.
 * Use `$null = ...` instead of `| Out-Null` in hot paths.
 * Use `[string]::Replace()` or `.Replace()` for literal replacement. Use `-replace` only for real regex work (its replacement string treats `$1` specially).
 * Use `-LiteralPath` for paths that come from data.
@@ -295,7 +302,7 @@ function Get-MiraDevice {
     )
 
     process {
-        $snapshot = Read-MiraSnapshot -ScanId $ScanId
+        [pscustomobject] $snapshot = Read-MiraSnapshot -ScanId $ScanId
         foreach ($device in $snapshot.Devices) {
             if ($device.DisplayName -like $Name) {
                 $device
@@ -500,14 +507,14 @@ function Invoke-MiraWorker {
         [string] $Activity = $Name
     )
 
-    $total = $InputObject.Count
+    [int] $total = $InputObject.Count
     if ($total -eq 0) {
         return
     }
 
     # Counts results as they stream in, so progress and log flushing happen during the run.
-    $state = @{ Done = 0 }
-    $track = {
+    [hashtable] $state = @{ Done = 0 }
+    [scriptblock] $track = {
         process {
             $state.Done++
             if ($state.Done % 32 -eq 0 -or $state.Done -eq $total) {
@@ -519,14 +526,14 @@ function Invoke-MiraWorker {
     }
 
     if ($script:MiraConfig.Parallel) {
-        $workerText = $script:MiraWorkers[$Name].ToString()
+        [string] $workerText = $script:MiraWorkers[$Name].ToString()
         $InputObject | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
-            $worker = [scriptblock]::Create($using:workerText)
+            [scriptblock] $worker = [scriptblock]::Create($using:workerText)
             & $worker -Item $_
         } | & $track
     }
     else {
-        $worker = $script:MiraWorkers[$Name]
+        [scriptblock] $worker = $script:MiraWorkers[$Name]
         $InputObject | ForEach-Object -Process { & $worker -Item $_ } | & $track
     }
 
@@ -542,8 +549,8 @@ ICMP worker for the `Ping` method, per item:
 
     $ping = [System.Net.NetworkInformation.Ping]::new()
     try {
-        $reply = $ping.Send($Item.Address, $Item.TimeoutMs)
-        $alive = $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success
+        [System.Net.NetworkInformation.PingReply] $reply = $ping.Send($Item.Address, $Item.TimeoutMs)
+        [bool] $alive = $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success
         [pscustomobject]@{
             Address     = $Item.Address
             Alive       = $alive
@@ -674,8 +681,8 @@ ICMP worker for the `Ping` method, per item:
 * **Content Security Policy**: `default-src 'none'; script-src 'sha256-<vis>' 'sha256-<app>'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`. Hashes are computed at render time:
 
   ```powershell
-  $bytes = [System.Text.Encoding]::UTF8.GetBytes($scriptText)
-  $hash = [Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($bytes))
+  [byte[]] $bytes = [System.Text.Encoding]::UTF8.GetBytes($scriptText)
+  [string] $hash = [System.Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($bytes))
   ```
 
   The hash is computed over the exact text placed between `<script>` and `</script>` after all replacements, as UTF-8 without BOM; any later change to that text breaks the hash, which a test checks. Line endings in both scripts are converted to LF (CRLF first, then a lone CR) before they are hashed and embedded: the HTML parser does the same before the browser hashes a script, so a `report.js` checked out with CRLF on Windows would otherwise be blocked (PoC 4). A unit test embeds a `report.js` with CRLF and one with a lone CR and checks that the CSP holds the hash of the LF text. The `application/json` data block is not executed, so it needs no hash. The report therefore cannot load or send anything over the network, even if injection slipped through. PoC 4 confirmed that vis-network 10.1.5 runs under this policy in Firefox and Chrome: it uses no `eval`, its one `Function` constructor call (a core-js fallback) never runs in a browser, it injects its CSS through a `<style>` element and it loads nothing (`docs/poc/04-report.md`).
@@ -1046,9 +1053,9 @@ Dev loader `src/Mira/Mira.psm1`:
 Set-StrictMode -Version 3.0
 
 foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
-    $folderPath = Join-Path -Path $PSScriptRoot -ChildPath $folder
+    [string] $folderPath = Join-Path -Path $PSScriptRoot -ChildPath $folder
     if (Test-Path -LiteralPath $folderPath) {
-        $files = Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File -Recurse | Sort-Object -Property FullName
+        [System.IO.FileInfo[]] $files = Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File -Recurse | Sort-Object -Property FullName
         foreach ($file in $files) {
             . $file.FullName
         }

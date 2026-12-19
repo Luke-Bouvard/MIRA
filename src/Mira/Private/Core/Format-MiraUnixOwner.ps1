@@ -33,8 +33,8 @@ function Format-MiraUnixOwner {
         [object] $Stat
     )
 
-    $id = "$($Stat.UserId)"
-    $name = "$($Stat.GetUserName())"
+    [string] $id = "$($Stat.UserId)"
+    [string] $name = "$($Stat.GetUserName())"
     if ([string]::IsNullOrWhiteSpace($name) -or $name -eq $id) {
         return Get-MiraString -Key 'TEXT_UNIX_OWNER' -Case 'UidOnly' -ArgumentList $id
     }

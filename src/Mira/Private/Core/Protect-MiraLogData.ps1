@@ -42,12 +42,13 @@ function Protect-MiraLogData {
         [System.Collections.IDictionary] $Data
     )
 
-    $secretKey = '(?i)pass|secret|community|token|key|credential'
-    $maxDepth = 8
+    [string] $secretKey = '(?i)pass|secret|community|token|key|credential'
+    [int] $maxDepth = 8
 
     # Copies one value. A list comes back wrapped in a one-item array, so the caller's assignment
     # keeps it as an array, also with one item or none.
-    $copy = {
+    [scriptblock] $copy = {
+        # Untyped: a type, also [object], replaces a [ref] with the value it points to.
         param($Value, [int] $Depth)
 
         if ($null -eq $Value -or $Value -is [string] -or $Value.GetType().IsPrimitive -or $Value -is [decimal] -or $Value -is [enum] -or
@@ -62,7 +63,7 @@ function Protect-MiraLogData {
         if ($Value -is [System.Exception]) {
             return '{0}: {1}' -f $Value.GetType().FullName, $Value.Message
         }
-        $type = $Value.GetType()
+        [type] $type = $Value.GetType()
         # One pair of a dictionary, as enumerating a hashtable gives: a section with Key and Value.
         if ($Value -is [System.Collections.DictionaryEntry] -or ($type.IsGenericType -and $type.GetGenericTypeDefinition() -eq [System.Collections.Generic.KeyValuePair`2])) {
             $pairKey = [string]$Value.Key
@@ -71,11 +72,11 @@ function Protect-MiraLogData {
             }
             return [ordered]@{
                 Key   = $pairKey
-                Value = if ($pairKey -match $secretKey) { '[redacted]' } else { & $copy $Value.Value ($Depth + 1) }
+                Value = if ($pairKey -match $secretKey) { '[redacted]' } else { & $copy -Value $Value.Value -Depth ($Depth + 1) }
             }
         }
-        $isSection = $Value -is [System.Collections.IDictionary] -or $Value -is [System.Management.Automation.PSCustomObject]
-        $isList = -not $isSection -and $Value -is [System.Collections.IEnumerable]
+        [bool] $isSection = $Value -is [System.Collections.IDictionary] -or $Value -is [System.Management.Automation.PSCustomObject]
+        [bool] $isList = -not $isSection -and $Value -is [System.Collections.IEnumerable]
         if (-not $isSection -and -not $isList) {
             # The type name only: ToString() or the properties of an unknown object may hold secrets.
             return $type.FullName
@@ -87,7 +88,7 @@ function Protect-MiraLogData {
         if ($isList) {
             $items = [System.Collections.Generic.List[object]]::new()
             foreach ($item in $Value) {
-                $items.Add((& $copy $item ($Depth + 1)))
+                $items.Add((& $copy -Value $item -Depth ($Depth + 1)))
             }
             return , $items.ToArray()
         }
@@ -96,15 +97,15 @@ function Protect-MiraLogData {
         if ($Value -is [System.Collections.IDictionary]) {
             foreach ($key in $Value.Keys) {
                 $name = [string]$key
-                $section[$name] = if ($name -match $secretKey) { '[redacted]' } else { & $copy $Value[$key] ($Depth + 1) }
+                $section[$name] = if ($name -match $secretKey) { '[redacted]' } else { & $copy -Value $Value[$key] -Depth ($Depth + 1) }
             }
         } else {
             foreach ($property in $Value.PSObject.Properties) {
-                $section[$property.Name] = if ($property.Name -match $secretKey) { '[redacted]' } else { & $copy $property.Value ($Depth + 1) }
+                $section[$property.Name] = if ($property.Name -match $secretKey) { '[redacted]' } else { & $copy -Value $property.Value -Depth ($Depth + 1) }
             }
         }
         $section
     }
 
-    & $copy $Data 0
+    & $copy -Value $Data -Depth 0
 }

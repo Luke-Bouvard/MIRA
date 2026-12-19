@@ -41,7 +41,7 @@ function Test-MiraFileInUseError {
     if ($Exception.GetType() -ne [System.IO.IOException]) {
         return $false
     }
-    $codes = if ($IsWindows) {
+    [int[]] $codes = if ($IsWindows) {
         @([int]0x80070020, [int]0x80070021)
     } elseif ($IsMacOS) {
         @(35)

@@ -64,15 +64,15 @@ function Get-MiraString {
         [object[]] $ArgumentList = @()
     )
 
-    $entry = $script:MiraStrings[$Key]
+    [object] $entry = $script:MiraStrings[$Key]
     if ($entry -isnot [System.Collections.IDictionary]) {
         throw [System.Diagnostics.UnreachableException]::new("Mira.Strings.psd1 has no entry '$Key'.")
     }
 
-    $text = $null
+    [object] $text = $null
     if ($PSBoundParameters.ContainsKey('Case')) {
-        $cases = $entry['Cases']
-        $caseEntry = if ($cases -is [System.Collections.IDictionary]) { $cases[$Case] } else { $null }
+        [object] $cases = $entry['Cases']
+        [object] $caseEntry = if ($cases -is [System.Collections.IDictionary]) { $cases[$Case] } else { $null }
         if ($caseEntry -isnot [System.Collections.IDictionary]) {
             throw [System.Diagnostics.UnreachableException]::new("Mira.Strings.psd1 entry '$Key' has no case '$Case'.")
         }
@@ -84,7 +84,7 @@ function Get-MiraString {
         $text = $entry[$Part]
     }
     # Names the text in the messages below, for example 'CONFIG_INVALID' case 'FileNotFound'.
-    $place = if ($PSBoundParameters.ContainsKey('Case')) { "'$Key' case '$Case'" } else { "'$Key'" }
+    [string] $place = if ($PSBoundParameters.ContainsKey('Case')) { "'$Key' case '$Case'" } else { "'$Key'" }
     if ($text -isnot [string]) {
         throw [System.Diagnostics.UnreachableException]::new("Mira.Strings.psd1 entry $place has no $Part.")
     }

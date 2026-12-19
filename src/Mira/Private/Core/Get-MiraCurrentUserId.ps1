@@ -1,7 +1,7 @@
 # The effective user id of this process, read once per session.
-$script:MiraCurrentUserId = $null
+[System.Nullable[long]] $script:MiraCurrentUserId = $null
 # Linux reports the user ids of the process here. Tests point it elsewhere to reach the macOS route.
-$script:MiraProcStatusPath = '/proc/self/status'
+[string] $script:MiraProcStatusPath = '/proc/self/status'
 
 function Get-MiraCurrentUserId {
     <#
@@ -52,9 +52,9 @@ function Get-MiraCurrentUserId {
     }
 
     try {
-        $probe = [System.IO.Directory]::CreateTempSubdirectory('mira-uid-')
+        [System.IO.DirectoryInfo] $probe = [System.IO.Directory]::CreateTempSubdirectory('mira-uid-')
     } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-        $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'TempFolderUnavailable' -ArgumentList ([System.IO.Path]::GetTempPath()) -Category ResourceUnavailable -InnerException $_.Exception
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'TempFolderUnavailable' -ArgumentList ([System.IO.Path]::GetTempPath()) -Category ResourceUnavailable -InnerException $_.Exception
         $PSCmdlet.ThrowTerminatingError($record)
     }
     try {

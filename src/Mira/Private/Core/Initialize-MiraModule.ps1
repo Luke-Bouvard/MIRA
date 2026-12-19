@@ -1,6 +1,6 @@
 # The event catalog (code to default level) and the user-facing texts, loaded by Initialize-MiraModule.
-$script:MiraEventCatalog = @{}
-$script:MiraStrings = @{}
+[hashtable] $script:MiraEventCatalog = @{}
+[hashtable] $script:MiraStrings = @{}
 
 function Initialize-MiraModule {
     <#
@@ -40,11 +40,11 @@ function Initialize-MiraModule {
         [string] $ModuleBase = $ExecutionContext.SessionState.Module.ModuleBase
     )
 
-    $catalog = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $ModuleBase -ChildPath 'Data' -AdditionalChildPath 'events.psd1') -ErrorAction Stop
+    [hashtable] $catalog = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $ModuleBase -ChildPath 'Data' -AdditionalChildPath 'events.psd1') -ErrorAction Stop
 
     # Import-LocalizedData looks in the folders of the current UI culture and its parent cultures.
     # The plan (section 5.10) asks for an explicit retry with en-US when that finds no file.
-    $strings = $null
+    [hashtable] $strings = $null
     try {
         Import-LocalizedData -BindingVariable strings -BaseDirectory $ModuleBase -FileName 'Mira.Strings.psd1' -ErrorAction Stop
     } catch [System.Management.Automation.PSInvalidOperationException] {

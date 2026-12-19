@@ -94,26 +94,26 @@ function Write-MiraLog {
         [System.Collections.IDictionary] $Data
     )
 
-    $timestamp = [datetime]::UtcNow
+    [datetime] $timestamp = [datetime]::UtcNow
     if (-not $script:MiraEventCatalog.ContainsKey($EventCode)) {
         throw [System.Diagnostics.UnreachableException]::new("Event code '$EventCode' is not in Data/events.psd1.")
     }
     if (-not $PSBoundParameters.ContainsKey('Level')) {
         $Level = $script:MiraEventCatalog[$EventCode]
     }
-    $arguments = if ($null -eq $ArgumentList) { [object[]]@() } else { [object[]]$ArgumentList }
+    [object[]] $arguments = if ($null -eq $ArgumentList) { [object[]]@() } else { [object[]]$ArgumentList }
     Assert-MiraLogArgument -ArgumentList $arguments -EventCode $EventCode
 
-    $textParameters = @{ Key = $EventCode; ArgumentList = $arguments }
+    [hashtable] $textParameters = @{ Key = $EventCode; ArgumentList = $arguments }
     if ($PSBoundParameters.ContainsKey('Case')) {
         $textParameters['Case'] = $Case
     }
     # Checks the code, case and arguments before the entry is queued: Sync-MiraLog builds the same text.
     $null = Get-MiraString @textParameters
 
-    $log = $script:MiraLog
+    [hashtable] $log = $script:MiraLog
     if ($null -ne $log) {
-        $entry = @{
+        [hashtable] $entry = @{
             Timestamp = $timestamp
             Level     = $Level
             EventCode = $EventCode
@@ -133,7 +133,7 @@ function Write-MiraLog {
     }
 
     # Mirrored after queueing, so an error that -ErrorAction Stop turns into an exception is logged too.
-    $streamParameters = @{ Level = $Level; EventCode = $EventCode; ArgumentList = $arguments }
+    [hashtable] $streamParameters = @{ Level = $Level; EventCode = $EventCode; ArgumentList = $arguments }
     foreach ($name in @('Case', 'Target')) {
         if ($PSBoundParameters.ContainsKey($name)) {
             $streamParameters[$name] = $PSBoundParameters[$name]

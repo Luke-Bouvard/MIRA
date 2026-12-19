@@ -95,20 +95,20 @@ function New-MiraErrorRecord {
         throw [System.Diagnostics.UnreachableException]::new("Event code '$EventCode' is not in Data/events.psd1.")
     }
 
-    $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
+    [hashtable] $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
     if ($PSBoundParameters.ContainsKey('Case')) {
         $textParameters['Case'] = $Case
     }
-    $message = Get-MiraString @textParameters -Part Message
-    $remediation = Get-MiraString @textParameters -Part Remediation
+    [string] $message = Get-MiraString @textParameters -Part Message
+    [string] $remediation = Get-MiraString @textParameters -Part Remediation
 
     # Without an inner exception the one-argument constructor: a $null second argument would be
     # ambiguous for types such as ArgumentException, which also take (message, paramName).
-    $constructorArguments = if ($null -eq $InnerException) { [object[]]@($message) } else { [object[]]@($message, $InnerException) }
-    $exception = [System.Activator]::CreateInstance($ExceptionType, $constructorArguments)
+    [object[]] $constructorArguments = if ($null -eq $InnerException) { [object[]]@($message) } else { [object[]]@($message, $InnerException) }
+    [System.Exception] $exception = [System.Activator]::CreateInstance($ExceptionType, $constructorArguments)
     $record = [System.Management.Automation.ErrorRecord]::new($exception, $EventCode, $Category, $TargetObject)
     # Case messages that are also parts of a longer message have no closing period of their own.
-    $sentence = if ($message -match '[.!?]\z') { $message } else { "$message." }
+    [string] $sentence = if ($message -match '[.!?]\z') { $message } else { "$message." }
     $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("$sentence $remediation")
     $record.ErrorDetails.RecommendedAction = $remediation
     $record

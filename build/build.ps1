@@ -61,15 +61,15 @@ if (-not $PSBoundParameters.ContainsKey('InformationAction')) {
     $InformationPreference = 'Continue'
 }
 
-$script:RepositoryRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..'))
-$script:DependencyPath = [System.IO.Path]::GetFullPath($DependencyFile)
-$script:CacheFolder = [System.IO.Path]::GetFullPath($CachePath)
-$script:ComponentKeys = @('Package', 'Version', 'Url', 'Sha256', 'Extract', 'License', 'TargetPath')
+[string] $script:RepositoryRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..'))
+[string] $script:DependencyPath = [System.IO.Path]::GetFullPath($DependencyFile)
+[string] $script:CacheFolder = [System.IO.Path]::GetFullPath($CachePath)
+[string[]] $script:ComponentKeys = @('Package', 'Version', 'Url', 'Sha256', 'Extract', 'License', 'TargetPath')
 # Plan section 7.5: the line coverage target and the core folders it applies to, under src/<module>.
 # Worker script blocks live in Private/Workers, outside the gate: they run in other runspaces,
 # which the coverage tracer does not see (PoC 6).
-$script:CoverageTarget = 80
-$script:CoverageFolders = @('Private/Scope', 'Private/Identity', 'Private/Diff', 'Private/Topology', 'Private/Snmp', 'Providers')
+[int] $script:CoverageTarget = 80
+[string[]] $script:CoverageFolders = @('Private/Scope', 'Private/Identity', 'Private/Diff', 'Private/Topology', 'Private/Snmp', 'Providers')
 
 function Get-MiraBuildDependency {
     # Reads the dependency file once.
@@ -90,12 +90,12 @@ function Get-MiraBuildComponent {
     [OutputType([pscustomobject])]
     param([hashtable] $Dependency)
 
-    $fileName = [System.IO.Path]::GetFileName($script:DependencyPath)
-    $moduleRoot = [System.IO.Path]::GetFullPath("src/$(Get-MiraBuildModuleName)", $script:RepositoryRoot) + [System.IO.Path]::DirectorySeparatorChar
-    $names = [string[]]@($Dependency.Keys | Where-Object { $Dependency[$_] -is [hashtable] -and $Dependency[$_].ContainsKey('Url') })
-    [System.Array]::Sort($names, [System.StringComparer]::Ordinal)
+    [string] $fileName = [System.IO.Path]::GetFileName($script:DependencyPath)
+    [string] $moduleRoot = [System.IO.Path]::GetFullPath("src/$(Get-MiraBuildModuleName)", $script:RepositoryRoot) + [System.IO.Path]::DirectorySeparatorChar
+    $names = [string[]]@($Dependency.Keys | Where-Object -FilterScript { $Dependency[$_] -is [hashtable] -and $Dependency[$_].ContainsKey('Url') })
+    [array]::Sort($names, [System.StringComparer]::Ordinal)
     foreach ($name in $names) {
-        $entry = $Dependency[$name]
+        [hashtable] $entry = $Dependency[$name]
         foreach ($key in $script:ComponentKeys) {
             if (-not $entry.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string]$entry[$key])) {
                 throw "${fileName}: entry '$name' has no value for $key."
@@ -107,15 +107,15 @@ function Get-MiraBuildComponent {
         if ([string]$entry.Package -notmatch '^[A-Za-z0-9._-]+$') {
             throw "${fileName}: entry '$name' has Package '$($entry.Package)'. Use only letters, digits, '.', '_' and '-'."
         }
-        $url = [string]$entry.Url -f $entry.Version
+        [string] $url = [string]$entry.Url -f $entry.Version
         if (-not $url.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "${fileName}: entry '$name' has Url '$url'. Only https:// downloads are allowed."
         }
-        $urlFileName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+        [string] $urlFileName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
         if ($urlFileName -notmatch '^[A-Za-z0-9._-]+$' -or $urlFileName -in @('.', '..')) {
             throw "${fileName}: entry '$name' has Url '$url', which does not end in a file name."
         }
-        $targetPath = [System.IO.Path]::GetFullPath([string]$entry.TargetPath, $script:RepositoryRoot)
+        [string] $targetPath = [System.IO.Path]::GetFullPath([string]$entry.TargetPath, $script:RepositoryRoot)
         if (-not $targetPath.StartsWith($moduleRoot, [System.StringComparison]::Ordinal)) {
             throw "${fileName}: entry '$name' has TargetPath '$($entry.TargetPath)'. It must be a file under $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $moduleRoot)/."
         }
@@ -123,7 +123,7 @@ function Get-MiraBuildComponent {
         # Archive entry name -> destination: the file to extract, then its license texts next to it.
         $entries = [ordered]@{}
         $entries[[string]$entry.Extract] = $targetPath
-        $licenseFiles = if ($entry.ContainsKey('LicenseFiles')) { @($entry.LicenseFiles) } else { @() }
+        [string[]] $licenseFiles = if ($entry.ContainsKey('LicenseFiles')) { @($entry.LicenseFiles) } else { @() }
         foreach ($license in $licenseFiles) {
             $entries[[string]$license] = Join-Path -Path ([System.IO.Path]::GetDirectoryName($targetPath)) -ChildPath "$($entry.Package).$([System.IO.Path]::GetFileName([string]$license))"
         }
@@ -165,9 +165,9 @@ function Get-MiraBuildCachedArchive {
     [OutputType([string])]
     param([pscustomobject] $Component)
 
-    $cached = Join-Path -Path $script:CacheFolder -ChildPath $Component.FileName
+    [string] $cached = Join-Path -Path $script:CacheFolder -ChildPath $Component.FileName
     if (-not (Test-Path -LiteralPath $cached -PathType Leaf)) { return $null }
-    $actual = Get-MiraBuildFileHash -Path $cached
+    [string] $actual = Get-MiraBuildFileHash -Path $cached
     if ($actual -ne $Component.Sha256) {
         throw (Get-MiraBuildMismatchMessage -Component $Component -Actual $actual -Remedy "The cached file $cached does not match: delete it to download it again.")
     }
@@ -180,8 +180,8 @@ function Get-MiraBuildModuleName {
     [OutputType([string])]
     param()
 
-    $source = Join-Path -Path $script:RepositoryRoot -ChildPath 'src'
-    $found = @(Get-ChildItem -LiteralPath $source -Directory | Where-Object {
+    [string] $source = Join-Path -Path $script:RepositoryRoot -ChildPath 'src'
+    [System.IO.DirectoryInfo[]] $found = @(Get-ChildItem -LiteralPath $source -Directory | Where-Object -FilterScript {
             Test-Path -LiteralPath (Join-Path -Path $_.FullName -ChildPath "$($_.Name).psd1") -PathType Leaf
         })
     if ($found.Count -ne 1) {
@@ -196,7 +196,7 @@ function Import-MiraBuildDevModule {
     param([string] $Name)
 
     $version = [string](Get-MiraBuildDependency).DevModules[$Name]
-    if (-not (Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -eq [version]$version })) {
+    if (-not (Get-Module -ListAvailable -Name $Name | Where-Object -FilterScript { $_.Version -eq [version]$version })) {
         throw "$Name $version is not installed. Run ./build/build.ps1 -Task Bootstrap first."
     }
     Import-Module -Name $Name -RequiredVersion $version -Force -ErrorAction Stop
@@ -217,7 +217,7 @@ function Expand-MiraBuildArchive {
     [CmdletBinding()]
     param([string] $Path, [System.Collections.Specialized.OrderedDictionary] $Entry, [string] $Label)
 
-    $temporary = @{}
+    [hashtable] $temporary = @{}
     foreach ($name in $Entry.Keys) {
         $null = New-Item -ItemType Directory -Path ([System.IO.Path]::GetDirectoryName($Entry[$name])) -Force
         $temporary[$name] = "$($Entry[$name]).partial"
@@ -225,13 +225,13 @@ function Expand-MiraBuildArchive {
     try {
         if ($Path.EndsWith('.tgz') -or $Path.EndsWith('.tar.gz')) {
             Add-Type -AssemblyName System.Formats.Tar
-            $file = [System.IO.File]::OpenRead($Path)
+            [System.IO.FileStream] $file = [System.IO.File]::OpenRead($Path)
             $gzip = [System.IO.Compression.GZipStream]::new($file, [System.IO.Compression.CompressionMode]::Decompress)
             $reader = [System.Formats.Tar.TarReader]::new($gzip)
             try {
-                while ($null -ne ($item = $reader.GetNextEntry())) {
-                    if ($Entry.Contains($item.Name) -and $item.EntryType -in @('RegularFile', 'V7RegularFile')) {
-                        $item.ExtractToFile($temporary[$item.Name], $true)
+                while ($null -ne ([System.Formats.Tar.TarEntry] $tarEntry = $reader.GetNextEntry())) {
+                    if ($Entry.Contains($tarEntry.Name) -and $tarEntry.EntryType -in @('RegularFile', 'V7RegularFile')) {
+                        $tarEntry.ExtractToFile($temporary[$tarEntry.Name], $true)
                     }
                 }
             } finally {
@@ -241,21 +241,21 @@ function Expand-MiraBuildArchive {
             }
         } else {
             Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.ZipFile
-            $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
+            [System.IO.Compression.ZipArchive] $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
             try {
                 foreach ($name in $Entry.Keys) {
-                    $item = $zip.GetEntry($name)
-                    if ($null -ne $item) {
-                        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($item, $temporary[$name], $true)
+                    [System.IO.Compression.ZipArchiveEntry] $zipEntry = $zip.GetEntry($name)
+                    if ($null -ne $zipEntry) {
+                        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zipEntry, $temporary[$name], $true)
                     }
                 }
             } finally {
                 $zip.Dispose()
             }
         }
-        $missing = @($Entry.Keys | Where-Object { -not (Test-Path -LiteralPath $temporary[$_] -PathType Leaf) })
+        [string[]] $missing = @($Entry.Keys | Where-Object -FilterScript { -not (Test-Path -LiteralPath $temporary[$_] -PathType Leaf) })
         if ($missing.Count -gt 0) {
-            throw "$Label has no entry $(($missing | ForEach-Object { "'$_'" }) -join ', '). Check Extract and LicenseFiles in $([System.IO.Path]::GetFileName($script:DependencyPath))."
+            throw "$Label has no entry $(($missing | ForEach-Object -Process { "'$_'" }) -join ', '). Check Extract and LicenseFiles in $([System.IO.Path]::GetFileName($script:DependencyPath))."
         }
         foreach ($name in $Entry.Keys) {
             Move-Item -LiteralPath $temporary[$name] -Destination $Entry[$name] -Force
@@ -271,10 +271,10 @@ function Invoke-MiraBuildBootstrap {
     [CmdletBinding()]
     param()
 
-    $modules = (Get-MiraBuildDependency).DevModules
+    [hashtable] $modules = (Get-MiraBuildDependency).DevModules
     foreach ($name in @($modules.Keys | Sort-Object)) {
         $version = [string]$modules[$name]
-        if (Get-Module -ListAvailable -Name $name | Where-Object { $_.Version -eq [version]$version }) {
+        if (Get-Module -ListAvailable -Name $name | Where-Object -FilterScript { $_.Version -eq [version]$version }) {
             Write-Information -MessageData "$name $version is already installed."
             continue
         }
@@ -287,10 +287,10 @@ function Invoke-MiraBuildFetch {
     [CmdletBinding()]
     param()
 
-    $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
+    [pscustomobject[]] $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
     foreach ($component in $components) {
-        $label = "$($component.FileName) for $($component.Package) $($component.Version)"
-        $cached = Get-MiraBuildCachedArchive -Component $component
+        [string] $label = "$($component.FileName) for $($component.Package) $($component.Version)"
+        [string] $cached = Get-MiraBuildCachedArchive -Component $component
         if ($cached) {
             Write-Information -MessageData "Using cached $label (SHA-256 verified)."
         } else {
@@ -299,11 +299,11 @@ function Invoke-MiraBuildFetch {
             }
             $null = New-Item -ItemType Directory -Path $script:CacheFolder -Force
             $cached = Join-Path -Path $script:CacheFolder -ChildPath $component.FileName
-            $partial = "$cached.partial"
+            [string] $partial = "$cached.partial"
             Write-Information -MessageData "Downloading $label from $($component.Url)."
             try {
                 Invoke-WebRequest -Uri $component.Url -OutFile $partial -MaximumRedirection 5 -ErrorAction Stop
-                $actual = Get-MiraBuildFileHash -Path $partial
+                [string] $actual = Get-MiraBuildFileHash -Path $partial
                 if ($actual -ne $component.Sha256) {
                     throw (Get-MiraBuildMismatchMessage -Component $component -Actual $actual -Remedy 'The download was deleted.')
                 }
@@ -329,24 +329,24 @@ function Test-MiraBuildFetchedFile {
 
     $allowed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $folders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $scratch = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "mira-build-$([guid]::NewGuid().ToString('n'))"
+    [string] $scratch = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "mira-build-$([guid]::NewGuid().ToString('n'))"
     try {
         foreach ($item in $Component) {
-            $label = "$($item.FileName) for $($item.Package) $($item.Version)"
-            $cached = Get-MiraBuildCachedArchive -Component $item
+            [string] $label = "$($item.FileName) for $($item.Package) $($item.Version)"
+            [string] $cached = Get-MiraBuildCachedArchive -Component $item
             if (-not $cached) {
                 throw "Build: $label is not in the cache ($script:CacheFolder), so the fetched files cannot be checked. Run ./build/build.ps1 -Task Fetch first."
             }
             # Extract the same entries again into a scratch folder and compare them with the fetched files.
             $fresh = [ordered]@{}
-            $index = 0
+            [int] $index = 0
             foreach ($name in $item.Entries.Keys) {
                 $fresh[$name] = Join-Path -Path $scratch -ChildPath "$($item.Name)/$index"
                 $index++
             }
             Expand-MiraBuildArchive -Path $cached -Entry $fresh -Label "Build: $label"
             foreach ($name in $item.Entries.Keys) {
-                $fetched = $item.Entries[$name]
+                [string] $fetched = $item.Entries[$name]
                 $null = $allowed.Add($fetched)
                 $null = $folders.Add([System.IO.Path]::GetDirectoryName($fetched))
                 if ((Get-MiraBuildFileHash -Path $fetched) -ne (Get-MiraBuildFileHash -Path $fresh[$name])) {
@@ -357,9 +357,9 @@ function Test-MiraBuildFetchedFile {
     } finally {
         if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
     }
-    $dependencyName = [System.IO.Path]::GetFileName($script:DependencyPath)
+    [string] $dependencyName = [System.IO.Path]::GetFileName($script:DependencyPath)
     foreach ($folder in $folders) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force | Where-Object { $_.Name -ne '.gitkeep' })) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force | Where-Object -FilterScript { $_.Name -ne '.gitkeep' })) {
             if (-not $allowed.Contains($file.FullName)) {
                 throw "Build: $(Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $file.FullName) is not named in $dependencyName, so it would ship unchecked. Delete it."
             }
@@ -373,8 +373,8 @@ function Copy-MiraBuildTree {
     param([string] $Source, [string] $Destination)
 
     if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return }
-    foreach ($file in @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force | Where-Object { $_.Name -ne '.gitkeep' })) {
-        $target = Join-Path -Path $Destination -ChildPath ([System.IO.Path]::GetRelativePath($Source, $file.FullName))
+    foreach ($file in @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force | Where-Object -FilterScript { $_.Name -ne '.gitkeep' })) {
+        [string] $target = Join-Path -Path $Destination -ChildPath ([System.IO.Path]::GetRelativePath($Source, $file.FullName))
         $null = New-Item -ItemType Directory -Path ([System.IO.Path]::GetDirectoryName($target)) -Force
         Copy-Item -LiteralPath $file.FullName -Destination $target -Force
     }
@@ -384,14 +384,14 @@ function Invoke-MiraBuildBuild {
     [CmdletBinding()]
     param()
 
-    $moduleName = Get-MiraBuildModuleName
-    $source = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$moduleName"
-    $output = Join-Path -Path $script:RepositoryRoot -ChildPath "out/$moduleName"
-    $manifestPath = Join-Path -Path $source -ChildPath "$moduleName.psd1"
-    $manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
+    [string] $moduleName = Get-MiraBuildModuleName
+    [string] $source = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$moduleName"
+    [string] $output = Join-Path -Path $script:RepositoryRoot -ChildPath "out/$moduleName"
+    [string] $manifestPath = Join-Path -Path $source -ChildPath "$moduleName.psd1"
+    [hashtable] $manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
 
     # Fetched components and required assemblies must be present and unchanged before anything is written.
-    $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
+    [pscustomobject[]] $components = @(Get-MiraBuildComponent -Dependency (Get-MiraBuildDependency))
     foreach ($component in $components) {
         foreach ($fetched in $component.Entries.Values) {
             if (-not (Test-Path -LiteralPath $fetched -PathType Leaf)) {
@@ -400,7 +400,7 @@ function Invoke-MiraBuildBuild {
         }
     }
     if ($components.Count -gt 0) { Test-MiraBuildFetchedFile -Component $components }
-    $assemblies = if ($manifest.ContainsKey('RequiredAssemblies')) { @($manifest.RequiredAssemblies) } else { @() }
+    [string[]] $assemblies = if ($manifest.ContainsKey('RequiredAssemblies')) { @($manifest.RequiredAssemblies) } else { @() }
     foreach ($assembly in $assemblies) {
         if (-not (Test-Path -LiteralPath (Join-Path -Path $source -ChildPath $assembly) -PathType Leaf)) {
             throw "Build: RequiredAssemblies entry '$assembly' is missing in src/$moduleName. Run ./build/build.ps1 -Task Fetch first."
@@ -408,14 +408,14 @@ function Invoke-MiraBuildBuild {
     }
 
     # FunctionsToExport must list exactly the files in Public/ (plan section 8.1).
-    $publicFolder = Join-Path -Path $source -ChildPath 'Public'
-    $publicNames = [string[]]@(Get-ChildItem -LiteralPath $publicFolder -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName })
-    $exportNames = [string[]]@($manifest.FunctionsToExport | Where-Object { $_ })
-    [System.Array]::Sort($publicNames, [System.StringComparer]::Ordinal)
-    [System.Array]::Sort($exportNames, [System.StringComparer]::Ordinal)
+    [string] $publicFolder = Join-Path -Path $source -ChildPath 'Public'
+    $publicNames = [string[]]@(Get-ChildItem -LiteralPath $publicFolder -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object -Process { $_.BaseName })
+    $exportNames = [string[]]@($manifest.FunctionsToExport | Where-Object -FilterScript { $_ })
+    [array]::Sort($publicNames, [System.StringComparer]::Ordinal)
+    [array]::Sort($exportNames, [System.StringComparer]::Ordinal)
     if (($publicNames -join "`n") -cne ($exportNames -join "`n")) {
-        $onlyManifest = @($exportNames | Where-Object { $_ -cnotin $publicNames }) -join ', '
-        $onlyPublic = @($publicNames | Where-Object { $_ -cnotin $exportNames }) -join ', '
+        [string] $onlyManifest = @($exportNames | Where-Object -FilterScript { $_ -cnotin $publicNames }) -join ', '
+        [string] $onlyPublic = @($publicNames | Where-Object -FilterScript { $_ -cnotin $exportNames }) -join ', '
         throw "Build: FunctionsToExport in $moduleName.psd1 does not match the files in Public/. Only in the manifest: [$onlyManifest]. Only in Public/: [$onlyPublic]."
     }
 
@@ -429,21 +429,21 @@ function Invoke-MiraBuildBuild {
     $merged = [System.Text.StringBuilder]::new()
     $null = $merged.AppendLine('Set-StrictMode -Version 3.0')
     foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
-        $folderPath = Join-Path -Path $source -ChildPath $folder
+        [string] $folderPath = Join-Path -Path $source -ChildPath $folder
         if (-not (Test-Path -LiteralPath $folderPath -PathType Container)) { continue }
-        $files = @(Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File -Recurse | ForEach-Object {
+        [pscustomobject[]] $files = @(Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File -Recurse | ForEach-Object -Process {
                 [pscustomobject]@{ Relative = (Get-MiraBuildRelativePath -Root $source -Path $_.FullName); FullName = $_.FullName }
             })
-        $relativeNames = [string[]]@($files | ForEach-Object { $_.Relative })
-        [System.Array]::Sort($relativeNames, [System.StringComparer]::Ordinal)
+        $relativeNames = [string[]]@($files | ForEach-Object -Process { $_.Relative })
+        [array]::Sort($relativeNames, [System.StringComparer]::Ordinal)
         foreach ($relative in $relativeNames) {
-            $file = $files | Where-Object { $_.Relative -ceq $relative }
+            [pscustomobject] $file = $files | Where-Object -FilterScript { $_.Relative -ceq $relative }
             $null = $merged.AppendLine().AppendLine("# Source: $relative")
             $null = $merged.AppendLine([System.IO.File]::ReadAllText($file.FullName).TrimEnd())
         }
     }
     $null = $merged.AppendLine().AppendLine('Initialize-MiraModule')
-    $rootModule = Join-Path -Path $output -ChildPath "$moduleName.psm1"
+    [string] $rootModule = Join-Path -Path $output -ChildPath "$moduleName.psm1"
     [System.IO.File]::WriteAllText($rootModule, $merged.ToString().Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
 
     Copy-Item -LiteralPath $manifestPath -Destination $output
@@ -462,10 +462,10 @@ function Invoke-MiraBuildAnalyze {
     param()
 
     Import-MiraBuildDevModule -Name PSScriptAnalyzer
-    $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
-    $fileSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
+    [string] $settingsPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
+    [hashtable] $fileSettings = Import-PowerShellDataFile -LiteralPath $settingsPath
     $targetPaths = [string[]]@(foreach ($target in @('src', 'tests', 'build', 'lab', 'poc')) {
-            $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
+            [string] $targetPath = Join-Path -Path $script:RepositoryRoot -ChildPath $target
             if (Test-Path -LiteralPath $targetPath -PathType Container) { $targetPath }
         })
 
@@ -475,21 +475,21 @@ function Invoke-MiraBuildAnalyze {
     # rules, so it runs alone first and the second pass runs every other rule. The other crash path,
     # Export-ModuleMember, is kept out of the analyzed scripts (tests/Build/Analyze.Tests.ps1).
     # Remove both workarounds once a PSScriptAnalyzer release contains its pull requests 2206 and 2304.
-    $casingSettings = @{
+    [hashtable] $casingSettings = @{
         Severity     = $fileSettings.Severity
         IncludeRules = @('PSUseCorrectCasing')
         Rules        = @{ PSUseCorrectCasing = $fileSettings.Rules.PSUseCorrectCasing }
     }
-    $otherSettings = $fileSettings.Clone()
+    [hashtable] $otherSettings = $fileSettings.Clone()
     $otherSettings.ExcludeRules = @('PSUseCorrectCasing')
     # Build and lab scripts may write to the host; module, test and PoC code may not (plan section 8.1).
-    $scriptSettings = $fileSettings.Clone()
+    [hashtable] $scriptSettings = $fileSettings.Clone()
     $scriptSettings.ExcludeRules = @('PSUseCorrectCasing', 'PSAvoidUsingWriteHost')
 
-    $passes = @(
+    [object[]] $passes = @(
         foreach ($targetPath in $targetPaths) { , @($targetPath, $casingSettings) }
         foreach ($targetPath in $targetPaths) {
-            $target = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $targetPath
+            [string] $target = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $targetPath
             , @($targetPath, $(if ($target -in @('build', 'lab')) { $scriptSettings } else { $otherSettings }))
         }
     )
@@ -500,10 +500,10 @@ function Invoke-MiraBuildAnalyze {
         }
     }
     foreach ($finding in $results) {
-        $where = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $finding.ScriptPath
+        [string] $where = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $finding.ScriptPath
         Write-Information -MessageData "$($finding.Severity) $($finding.RuleName) ${where}:$($finding.Line) $($finding.Message)"
     }
-    $blocking = @($results | Where-Object { [string]$_.Severity -in @('Error', 'Warning', 'ParseError') })
+    [object[]] $blocking = @($results | Where-Object -FilterScript { [string]$_.Severity -in @('Error', 'Warning', 'ParseError') })
     if ($blocking.Count -gt 0) {
         throw "Analyze: $($blocking.Count) findings with severity Error or Warning."
     }
@@ -517,7 +517,7 @@ function Format-MiraBuildPercent {
     [OutputType([string])]
     param([int] $Covered, [int] $Valid)
 
-    ([math]::Floor($Covered * 1000.0 / $Valid) / 10).ToString('0.0', [cultureinfo]::InvariantCulture)
+    ([math]::Floor($Covered * 1000.0 / $Valid) / 10).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Measure-MiraBuildCoverage {
@@ -531,20 +531,20 @@ function Measure-MiraBuildCoverage {
     )
 
     $problems = [System.Collections.Generic.List[string]]::new()
-    $reportName = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $CoverageFile
+    [string] $reportName = Get-MiraBuildRelativePath -Root $script:RepositoryRoot -Path $CoverageFile
     if (-not (Test-Path -LiteralPath $CoverageFile -PathType Leaf)) {
         $problems.Add("$reportName was not written")
         return [pscustomobject]@{ Problems = $problems.ToArray(); Message = $null }
     }
 
     # Pester writes only a byte order mark when no script was analyzed (PoC 6). ReadAllText drops it.
-    $classes = @()
+    [System.Xml.XmlElement[]] $classes = @()
     if ([System.IO.File]::ReadAllText($CoverageFile).Trim().Length -gt 0) {
         # The report names a DTD file. Never resolve or load it.
         $settings = [System.Xml.XmlReaderSettings]::new()
         $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
         $settings.XmlResolver = $null
-        $reader = [System.Xml.XmlReader]::Create($CoverageFile, $settings)
+        [System.Xml.XmlReader] $reader = [System.Xml.XmlReader]::Create($CoverageFile, $settings)
         try {
             $document = [System.Xml.XmlDocument]::new()
             $document.Load($reader)
@@ -557,43 +557,43 @@ function Measure-MiraBuildCoverage {
         }
     }
 
-    $corePrefixes = @($script:CoverageFolders | ForEach-Object { "src/$ModuleName/$_/" })
-    $core = @{ Covered = 0; Valid = 0 }
-    $module = @{ Covered = 0; Valid = 0 }
+    [string[]] $corePrefixes = @($script:CoverageFolders | ForEach-Object -Process { "src/$ModuleName/$_/" })
+    [hashtable] $core = @{ Covered = 0; Valid = 0 }
+    [hashtable] $module = @{ Covered = 0; Valid = 0 }
     foreach ($class in $classes) {
-        $fileName = $class.GetAttribute('filename')
-        $lines = @($class.SelectNodes('lines/line'))
-        $covered = @($lines | Where-Object { [int]$_.GetAttribute('hits') -gt 0 }).Count
+        [string] $fileName = $class.GetAttribute('filename')
+        [System.Xml.XmlElement[]] $lines = @($class.SelectNodes('lines/line'))
+        [int] $covered = @($lines | Where-Object -FilterScript { [int]$_.GetAttribute('hits') -gt 0 }).Count
         $module.Covered += $covered
         $module.Valid += $lines.Count
-        if (@($corePrefixes | Where-Object { $fileName.StartsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0) {
+        if (@($corePrefixes | Where-Object -FilterScript { $fileName.StartsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0) {
             $core.Covered += $covered
             $core.Valid += $lines.Count
         }
     }
 
-    $moduleSource = [System.IO.Path]::Combine($script:RepositoryRoot, 'src', $ModuleName)
-    $coreScripts = @(foreach ($folder in $script:CoverageFolders) {
-            $path = [System.IO.Path]::Combine($moduleSource, $folder)
+    [string] $moduleSource = [System.IO.Path]::Combine($script:RepositoryRoot, 'src', $ModuleName)
+    [System.IO.FileInfo[]] $coreScripts = @(foreach ($folder in $script:CoverageFolders) {
+            [string] $path = [System.IO.Path]::Combine($moduleSource, $folder)
             if (Test-Path -LiteralPath $path -PathType Container) {
                 Get-ChildItem -LiteralPath $path -Filter '*.ps1' -File -Recurse
             }
         })
 
-    $target = $script:CoverageTarget
+    [int] $target = $script:CoverageTarget
     if ($core.Valid -gt 0) {
-        $corePercent = Format-MiraBuildPercent -Covered $core.Covered -Valid $core.Valid
-        $coreText = "core paths $corePercent % ($($core.Covered) of $($core.Valid) lines, target $target %)"
+        [string] $corePercent = Format-MiraBuildPercent -Covered $core.Covered -Valid $core.Valid
+        [string] $coreText = "core paths $corePercent % ($($core.Covered) of $($core.Valid) lines, target $target %)"
         if ($core.Covered * 100 -lt $target * $core.Valid) {
             $problems.Add("line coverage of the core paths is $corePercent % ($($core.Covered) of $($core.Valid) lines), below the target of $target % (plan section 7.5)")
         }
     } elseif ($coreScripts.Count -gt 0) {
-        $coreText = 'core paths without lines'
+        [string] $coreText = 'core paths without lines'
         $problems.Add("$reportName has no lines for the $($coreScripts.Count) scripts under the core paths; check CodeCoverage.Path")
     } else {
-        $coreText = "core paths hold no script yet, so the $target % gate has nothing to check"
+        [string] $coreText = "core paths hold no script yet, so the $target % gate has nothing to check"
     }
-    $moduleText = if ($module.Valid -gt 0) {
+    [string] $moduleText = if ($module.Valid -gt 0) {
         "whole module $(Format-MiraBuildPercent -Covered $module.Covered -Valid $module.Valid) % ($($module.Covered) of $($module.Valid) lines)"
     } else {
         'whole module without lines'
@@ -610,26 +610,26 @@ function Invoke-MiraBuildUnitTest {
 
     Import-MiraBuildDevModule -Name Pester
     $paths = [string[]]@(foreach ($folder in @('tests/Unit', 'tests/Contract', 'tests/Build')) {
-            $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder
+            [string] $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder
             if (Test-Path -LiteralPath $path -PathType Container) { $path }
         })
-    $resultsFolder = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results')
+    [string] $resultsFolder = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results')
     $null = New-Item -ItemType Directory -Path $resultsFolder -Force
     # A report left by an earlier run must never pass the gate.
-    $coverageFile = [System.IO.Path]::Combine($resultsFolder, 'coverage.xml')
+    [string] $coverageFile = [System.IO.Path]::Combine($resultsFolder, 'coverage.xml')
     if (Test-Path -LiteralPath $coverageFile) {
         Remove-Item -LiteralPath $coverageFile -Force
     }
-    $moduleName = Get-MiraBuildModuleName
+    [string] $moduleName = Get-MiraBuildModuleName
 
-    $countFile = Join-Path -Path $script:RepositoryRoot -ChildPath 'tests/expected-test-count.txt'
-    $countText = if (Test-Path -LiteralPath $countFile -PathType Leaf) { [System.IO.File]::ReadAllText($countFile) } else { '' }
+    [string] $countFile = Join-Path -Path $script:RepositoryRoot -ChildPath 'tests/expected-test-count.txt'
+    [string] $countText = if (Test-Path -LiteralPath $countFile -PathType Leaf) { [System.IO.File]::ReadAllText($countFile) } else { '' }
     if ($countText -notmatch '^\s*(\d+)\s*$') {
         throw 'UnitTest: tests/expected-test-count.txt must exist and hold one number (plan section 7.3).'
     }
     $expectedCount = [int]$Matches[1]
 
-    $configuration = New-PesterConfiguration
+    [PesterConfiguration] $configuration = New-PesterConfiguration
     $configuration.Run.Path = $paths
     $configuration.Run.PassThru = $true
     $configuration.TestResult.Enabled = $true
@@ -644,15 +644,16 @@ function Invoke-MiraBuildUnitTest {
     $configuration.CodeCoverage.OutputPath = $coverageFile
     $configuration.CodeCoverage.ReportRoot = $script:RepositoryRoot
     $configuration.Output.Verbosity = 'Normal'
-    $result = Invoke-Pester -Configuration $configuration
+    # [object], not [Pester.Run]: the build tests replace Invoke-Pester and return an object of their own.
+    [object] $result = Invoke-Pester -Configuration $configuration
 
     # Skipped tests were discovered and reached, so they count. Tests in a failed container do not.
-    $executedCount = $result.TotalCount - $result.NotRunCount
+    [int] $executedCount = $result.TotalCount - $result.NotRunCount
     $problems = [System.Collections.Generic.List[string]]::new()
     if ($result.Result -ne 'Passed') { $problems.Add("result is $($result.Result) ($($result.FailedCount) failed tests)") }
     if ($result.FailedContainersCount -gt 0) { $problems.Add("$($result.FailedContainersCount) test files or blocks failed to run") }
     if ($executedCount -lt $expectedCount) { $problems.Add("$executedCount tests ran, tests/expected-test-count.txt expects at least $expectedCount") }
-    $coverage = Measure-MiraBuildCoverage -CoverageFile $coverageFile -ModuleName $moduleName
+    [pscustomobject] $coverage = Measure-MiraBuildCoverage -CoverageFile $coverageFile -ModuleName $moduleName
     foreach ($problem in $coverage.Problems) {
         $problems.Add($problem)
     }

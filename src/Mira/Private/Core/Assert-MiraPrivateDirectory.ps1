@@ -34,12 +34,20 @@ function Assert-MiraPrivateDirectory {
         [string] $Path
     )
 
-    $stat = (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).UnixStat
+    [object] $stat = (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).UnixStat
     $issues = [System.Collections.Generic.List[string]]::new()
     if ("$($stat.ItemType)" -ne 'Directory') {
         $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'NotFolder' -ArgumentList "$($stat.ItemType)"))
     } else {
-        if ($stat.UserId -ne (Get-MiraCurrentUserId)) {
+        # Stop when the current user is unknown. Outside a try, PowerShell would go on after the error
+        # and skip the owner check.
+        try {
+            [long] $currentUserId = Get-MiraCurrentUserId
+        } catch {
+            # Every type: an error that no catch matches would let the function go on too.
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
+        if ($stat.UserId -ne $currentUserId) {
             $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)))
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)
@@ -49,7 +57,7 @@ function Assert-MiraPrivateDirectory {
         }
     }
     if ($issues.Count -gt 0) {
-        $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
         $PSCmdlet.ThrowTerminatingError($record)
     }
 }

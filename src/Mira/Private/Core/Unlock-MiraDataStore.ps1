@@ -25,7 +25,7 @@ function Unlock-MiraDataStore {
     [CmdletBinding()]
     param()
 
-    $held = $script:MiraDataStoreLock
+    [hashtable] $held = $script:MiraDataStoreLock
     if ($null -eq $held) {
         return
     }

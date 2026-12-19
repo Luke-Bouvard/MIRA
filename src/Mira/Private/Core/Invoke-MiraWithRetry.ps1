@@ -57,14 +57,14 @@ function Invoke-MiraWithRetry {
         [int] $BackoffBaseMs
     )
 
-    $attemptCount = 1 + $RetryCount
-    $completed = $false
-    for ($attempt = 1; ; $attempt++) {
+    [int] $attemptCount = 1 + $RetryCount
+    [bool] $completed = $false
+    for ([int] $attempt = 1; ; $attempt++) {
         try {
             # A stray break or continue in the script block ends this inner loop, not the retry loop.
             do {
                 # Collected first: output that went straight to the caller could not be taken back.
-                $output = @(& $ScriptBlock)
+                [object[]] $output = @(& $ScriptBlock)
                 $completed = $true
             } while ($false)
             break
@@ -73,7 +73,7 @@ function Invoke-MiraWithRetry {
                 throw
             }
             # Get-Random never returns the maximum itself.
-            $delayMs = ($BackoffBaseMs -shl ($attempt - 1)) + (Get-Random -Minimum 0 -Maximum 101)
+            [int] $delayMs = ($BackoffBaseMs -shl ($attempt - 1)) + (Get-Random -Minimum 0 -Maximum 101)
             # Only the type: the message may hold text from a device. The last error is thrown in full.
             Write-Verbose -Message "Attempt $attempt of $attemptCount failed with $($_.Exception.GetType().Name). Trying again in $delayMs ms."
             Start-Sleep -Milliseconds $delayMs

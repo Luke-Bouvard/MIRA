@@ -60,11 +60,28 @@ function Get-MiraConfiguration {
             } else {
                 Get-MiraString -Key 'CONFIG_INVALID' -Case 'FileNotConstant'
             }
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotDataFile' -ArgumentList $Path, $reason -Category InvalidData -TargetObject $Path))
+            [hashtable] $errorParameters = @{
+                ArgumentList = @($Path, $reason)
+                Category     = 'InvalidData'
+                TargetObject = $Path
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotDataFile' @errorParameters))
         } catch [System.ArgumentException] {
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFoundOrUnreadable' -ArgumentList $Path, $_.Exception.Message -Category ReadError -TargetObject $Path -InnerException $_.Exception))
+            [hashtable] $errorParameters = @{
+                ArgumentList   = @($Path, $_.Exception.Message)
+                Category       = 'ReadError'
+                TargetObject   = $Path
+                InnerException = $_.Exception
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFoundOrUnreadable' @errorParameters))
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileUnreadable' -ArgumentList $Path, $_.Exception.Message -Category ReadError -TargetObject $Path -InnerException $_.Exception))
+            [hashtable] $errorParameters = @{
+                ArgumentList   = @($Path, $_.Exception.Message)
+                Category       = 'ReadError'
+                TargetObject   = $Path
+                InnerException = $_.Exception
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileUnreadable' @errorParameters))
         }
     }
 
@@ -78,10 +95,20 @@ function Get-MiraConfiguration {
         try {
             $resolved = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ConfigPath)
         } catch [System.Management.Automation.ProviderNotFoundException], [System.Management.Automation.DriveNotFoundException], [System.NotSupportedException] {
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotInFileSystem' -ArgumentList $ConfigPath -Category ObjectNotFound -TargetObject $ConfigPath))
+            [hashtable] $errorParameters = @{
+                ArgumentList = $ConfigPath
+                Category     = 'ObjectNotFound'
+                TargetObject = $ConfigPath
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotInFileSystem' @errorParameters))
         }
         if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' -ArgumentList $resolved -Category ObjectNotFound -TargetObject $resolved))
+            [hashtable] $errorParameters = @{
+                ArgumentList = $resolved
+                Category     = 'ObjectNotFound'
+                TargetObject = $resolved
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' @errorParameters))
         }
         $userPath = $resolved
     } else {
@@ -94,7 +121,12 @@ function Get-MiraConfiguration {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $userPath = $candidate
         } elseif (Test-Path -LiteralPath $candidate) {
-            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileIsFolder' -ArgumentList $candidate -Category InvalidData -TargetObject $candidate))
+            [hashtable] $errorParameters = @{
+                ArgumentList = $candidate
+                Category     = 'InvalidData'
+                TargetObject = $candidate
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileIsFolder' @errorParameters))
         }
     }
 
@@ -104,10 +136,21 @@ function Get-MiraConfiguration {
 
     [hashtable] $settings = & $read -Path $userPath
     [System.Collections.ArrayList] $configErrors = $null
-    $null = Test-MiraConfiguration -Configuration $settings -Source $userPath -ErrorAction SilentlyContinue -ErrorVariable configErrors
+    [hashtable] $testParameters = @{
+        Configuration = $settings
+        Source        = $userPath
+        ErrorAction   = 'SilentlyContinue'
+        ErrorVariable = 'configErrors'
+    }
+    $null = Test-MiraConfiguration @testParameters
     if (@($configErrors).Count -gt 0) {
         [string] $problems = @($configErrors | ForEach-Object -Process { $_.Exception.Message }) -join '; '
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'SettingsInvalid' -ArgumentList $userPath, $problems -Category InvalidData -TargetObject $userPath))
+        [hashtable] $errorParameters = @{
+            ArgumentList = @($userPath, $problems)
+            Category     = 'InvalidData'
+            TargetObject = $userPath
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'SettingsInvalid' @errorParameters))
     }
 
     Merge-MiraConfiguration -Default $defaults -Override $settings

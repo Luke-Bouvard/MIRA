@@ -45,11 +45,17 @@ function Initialize-MiraModule {
     # Import-LocalizedData looks in the folders of the current UI culture and its parent cultures.
     # The plan (section 5.10) asks for an explicit retry with en-US when that finds no file.
     [hashtable] $strings = $null
+    [hashtable] $stringsParameters = @{
+        BindingVariable = 'strings'
+        BaseDirectory   = $ModuleBase
+        FileName        = 'Mira.Strings.psd1'
+        ErrorAction     = 'Stop'
+    }
     try {
-        Import-LocalizedData -BindingVariable strings -BaseDirectory $ModuleBase -FileName 'Mira.Strings.psd1' -ErrorAction Stop
+        Import-LocalizedData @stringsParameters
     } catch [System.Management.Automation.PSInvalidOperationException] {
         Write-Verbose -Message "No Mira.Strings.psd1 for UI culture '$([System.Globalization.CultureInfo]::CurrentUICulture.Name)': $($_.Exception.Message) Loading en-US."
-        Import-LocalizedData -BindingVariable strings -BaseDirectory $ModuleBase -FileName 'Mira.Strings.psd1' -UICulture 'en-US' -ErrorAction Stop
+        Import-LocalizedData @stringsParameters -UICulture 'en-US'
     }
 
     $script:MiraEventCatalog = $catalog

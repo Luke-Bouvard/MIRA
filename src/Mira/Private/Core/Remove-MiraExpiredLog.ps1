@@ -60,7 +60,11 @@ function Remove-MiraExpiredLog {
         $PSCmdlet.ThrowTerminatingError($_)
     }
     if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
-        Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
+        [hashtable] $logParameters = @{
+            ArgumentList = $logsFolder
+            Target       = $logsFolder
+        }
+        Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -Case 'LogsFolderNotOwn' @logParameters
         return
     }
 

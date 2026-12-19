@@ -50,7 +50,13 @@ function Get-MiraDataRoot {
     }
 
     if (-not [System.IO.Path]::IsPathFullyQualified($customHome)) {
-        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'HomeNotFullPath' -ArgumentList $customHome -Category InvalidArgument -TargetObject $customHome -ExceptionType ([System.ArgumentException])
+        [hashtable] $errorParameters = @{
+            ArgumentList  = $customHome
+            Category      = 'InvalidArgument'
+            TargetObject  = $customHome
+            ExceptionType = [System.ArgumentException]
+        }
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'HomeNotFullPath' @errorParameters
         $PSCmdlet.ThrowTerminatingError($record)
     }
     [string] $root = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($customHome))

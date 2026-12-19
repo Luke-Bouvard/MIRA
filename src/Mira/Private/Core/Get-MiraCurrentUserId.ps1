@@ -54,7 +54,12 @@ function Get-MiraCurrentUserId {
     try {
         [System.IO.DirectoryInfo] $probe = [System.IO.Directory]::CreateTempSubdirectory('mira-uid-')
     } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'TempFolderUnavailable' -ArgumentList ([System.IO.Path]::GetTempPath()) -Category ResourceUnavailable -InnerException $_.Exception
+        [hashtable] $errorParameters = @{
+            ArgumentList   = [System.IO.Path]::GetTempPath()
+            Category       = 'ResourceUnavailable'
+            InnerException = $_.Exception
+        }
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'TempFolderUnavailable' @errorParameters
         $PSCmdlet.ThrowTerminatingError($record)
     }
     try {

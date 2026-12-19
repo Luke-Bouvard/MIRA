@@ -47,12 +47,22 @@ function New-MiraErrorRecord {
         The exception that caused this error, kept as the InnerException.
 
     .EXAMPLE
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' -ArgumentList $path -Category ObjectNotFound -TargetObject $path))
+        [hashtable] $errorParameters = @{
+            ArgumentList = $path
+            Category     = 'ObjectNotFound'
+            TargetObject = $path
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' @errorParameters))
 
         Stops the calling function with the CONFIG_INVALID error for a missing configuration file.
 
     .EXAMPLE
-        Write-Error -ErrorRecord (New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotInteger' -ArgumentList 'Snmp.Port', 'text (String)' -Category InvalidData -TargetObject 'Snmp.Port')
+        [hashtable] $errorParameters = @{
+            ArgumentList = @('Snmp.Port', 'text (String)')
+            Category     = 'InvalidData'
+            TargetObject = 'Snmp.Port'
+        }
+        Write-Error -ErrorRecord (New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'NotInteger' @errorParameters)
 
         Writes a non-terminating CONFIG_INVALID error for one configuration key and goes on.
 

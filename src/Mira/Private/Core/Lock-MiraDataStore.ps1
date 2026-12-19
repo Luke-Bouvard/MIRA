@@ -45,8 +45,13 @@ function Lock-MiraDataStore {
     }
 
     # Plan section 5.7: create the root, then check it again before the first write.
-    New-MiraDirectory -Path (Get-MiraDataRoot) -Confirm:$false
-    [string] $path = [System.IO.Path]::Join((Get-MiraDataRoot), 'mira.lock')
+    # The catch stops the function, so it never takes the lock in a folder that was refused.
+    try {
+        New-MiraDirectory -Path (Get-MiraDataRoot) -Confirm:$false
+        [string] $path = [System.IO.Path]::Join((Get-MiraDataRoot), 'mira.lock')
+    } catch {
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
 
     $options = [System.IO.FileStreamOptions]::new()
     $options.Mode = [System.IO.FileMode]::OpenOrCreate

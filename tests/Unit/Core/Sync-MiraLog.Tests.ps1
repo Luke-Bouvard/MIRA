@@ -347,6 +347,29 @@ Describe 'Sync-MiraLog when the file cannot be written' {
         $log.Queue.Count | Should-Be 0
     }
 
+    It 'warns once with LOG_WRITE_FAILED and goes on when the log folder cannot be created' {
+        $sharedHome = $env:MIRA_HOME
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ('blocked-{0:x8}' -f (Get-Random))
+        try {
+            $log = Open-TestLog
+            InModuleScope $MiraModuleName { New-MiraDirectory -Path (Get-MiraDataRoot) }
+            Set-Content -LiteralPath (Join-Path -Path $env:MIRA_HOME -ChildPath 'logs') -Value 'a file in the way'
+
+            $warnings = InModuleScope $MiraModuleName -Parameters @{ Queue = $log.Queue } {
+                param($Queue)
+                $Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+                Sync-MiraLog 3>&1
+                $Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+                Sync-MiraLog 3>&1
+            }
+        } finally {
+            $env:MIRA_HOME = $sharedHome
+        }
+
+        @($warnings).Count | Should-Be 1
+        $warnings[0].Message | Should-BeLikeString "MIRA could not write 1 entries to the scan log '$($log.Path)':*"
+    }
+
     It 'writes nothing more for the rest of the scan after a failed write, also when the cause is gone' {
         $log = Open-TestLog
         InModuleScope $MiraModuleName -Parameters @{ Path = $log.Path } {
@@ -465,6 +488,28 @@ Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
         $result[0] | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
         @($result).Count | Should-Be 2
         $result[1] | Should-BeLikeString 'Unknown configuration key x is ignored.*'
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
+    It 'never writes the log in a folder that it refused, also not in a later sync' {
+        $log = Open-TestLog
+        InModuleScope $MiraModuleName -Parameters @{ Logs = (Split-Path -Path (Split-Path -Path $log.Path -Parent) -Parent) } {
+            param($Logs)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Logs
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+
+        $errorId = InModuleScope $MiraModuleName {
+            # Another id for the current user, so the new date folder seems to belong to someone else.
+            Mock Get-MiraCurrentUserId { [long]2147480000 }
+            try { Sync-MiraLog 3>$null } catch { $_.FullyQualifiedErrorId }
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+        InModuleScope $MiraModuleName { Close-MiraLog }
+
+        $errorId | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
+        Test-Path -LiteralPath (Split-Path -Path $log.Path -Parent) | Should-BeTrue
         Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 

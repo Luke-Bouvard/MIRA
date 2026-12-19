@@ -36,6 +36,8 @@ function Sync-MiraLog {
 
         A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE. The entries
         of workers taken from the queue are shown in the streams first.
+        After this, or any other error before the file is open, the file is not opened again in this
+        scan: a later sync would find the refused folder in place and write in it.
 
         An entry with an event code that is not in the catalog, a level the log does not know, a
         case the strings file does not have, or an argument that is an exception or a secret
@@ -162,6 +164,9 @@ function Sync-MiraLog {
             [System.IO.FileStream] $stream = $null
             try {
                 if ($null -eq $log.Writer) {
+                    # Failed until the file is open. A later sync finds a refused folder in place and
+                    # would not check it again, so it must not try to open the file there.
+                    $log.WriteFailed = $true
                     if (-not [System.IO.Directory]::Exists($log.Folder)) {
                         # Plan section 5.7: create the root, then check it again before the first write.
                         # The scan that runs this sync has asked already: no second prompt under -Confirm.
@@ -183,6 +188,7 @@ function Sync-MiraLog {
                     $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
                     $writer.NewLine = "`n"
                     $log.Writer = $writer
+                    $log.WriteFailed = $false
                     $stream = $null
                 }
                 foreach ($line in $lines) {

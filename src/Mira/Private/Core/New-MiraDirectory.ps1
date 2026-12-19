@@ -59,12 +59,18 @@ function New-MiraDirectory {
     [System.IO.UnixFileMode] $privateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute
     while ($missing.Count -gt 0) {
         [string] $folder = $missing.Pop()
-        if ($IsWindows) {
-            $null = [System.IO.Directory]::CreateDirectory($folder)
-        } else {
-            $null = [System.IO.Directory]::CreateDirectory($folder, $privateMode)
-            # CreateDirectory also succeeds when another user created the folder or a link first.
-            Assert-MiraPrivateDirectory -Path $folder
+        # Without this try, and without one in the caller, PowerShell would show the error and go on
+        # with the next level, inside a folder that was just refused.
+        try {
+            if ($IsWindows) {
+                $null = [System.IO.Directory]::CreateDirectory($folder)
+            } else {
+                $null = [System.IO.Directory]::CreateDirectory($folder, $privateMode)
+                # CreateDirectory also succeeds when another user created the folder or a link first.
+                Assert-MiraPrivateDirectory -Path $folder
+            }
+        } catch {
+            $PSCmdlet.ThrowTerminatingError($_)
         }
     }
 }

@@ -211,4 +211,13 @@ Describe 'Lock-MiraDataStore on Unix' -Skip:$IsWindows {
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'STORAGE_FOLDER_UNSAFE'
         Test-Path -LiteralPath $lockPath | Should-BeFalse
     }
+
+    It 'takes no lock in a new data root that it refuses, also without a try around the call' {
+        # Another id for the current user, so the new data root seems to belong to someone else.
+        $result = Invoke-MiraInNewProcess -Command 'function script:Get-MiraCurrentUserId { [long]2147480000 }; Lock-MiraDataStore; "held: $($null -ne $script:MiraDataStoreLock)"'
+
+        $result.ErrorId | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
+        $result.Output | Should-BeLikeString '*held: False'
+        Test-Path -LiteralPath $lockPath | Should-BeFalse
+    }
 }

@@ -1,0 +1,529 @@
+# The factory functions of plan sections 4.3 and 5.3. Every Mira.* object is made here, so every
+# property always exists: strict mode 3.0 throws on a property that does not. An unknown value is
+# $null, and an unknown list is an empty array.
+#
+# Two PowerShell traps shape the code below:
+# * A [string] parameter turns $null into '', so empty text is stored as $null.
+# * An if statement or a function that returns one item hands over the item, not an array (PoC 5).
+#   Array parameters turn it back into an array, and [string[]]@(...) and [object[]]@(...) keep it
+#   one. The foreach inside copies the items and drops $null and empty ones.
+
+function New-MiraDevice {
+    <#
+    .SYNOPSIS
+        Builds a Mira.Device object with every property of plan section 5.3.
+
+    .DESCRIPTION
+        Providers build partial devices with what they know, and Merge-MiraDevice builds the merged
+        device. Values that are not given, $null or empty text are stored as $null, and lists that
+        are not given as empty arrays.
+
+        DisplayName is the name, or the primary IP when there is no name.
+
+        The function does not sort, deduplicate or derive anything else: the identity code does
+        that (plan section 5.4).
+
+    .PARAMETER Alias
+        The typed identifiers of the device: chassis:<subtype>:<value>, basemac:<mac>, mac:<mac> or
+        ip:<address>. At least one.
+
+    .PARAMETER Source
+        What found the device: Icmp, Arp, Snmp, RouterArp or Lldp. At least one.
+
+    .PARAMETER Id
+        The stable identity key. Partial devices have none: Merge-MiraDevice chooses it.
+
+    .PARAMETER Name
+        The sysName, or the name an LLDP neighbor reports.
+
+    .PARAMETER PrimaryIp
+        The address that stands for the device.
+
+    .PARAMETER IpAddress
+        Every address of the device.
+
+    .PARAMETER MacAddress
+        Every MAC address of the device, as 12 lowercase hexadecimal characters.
+
+    .PARAMETER ChassisId
+        The normalized LLDP chassis id.
+
+    .PARAMETER ChassisIdSubtype
+        The LLDP subtype of the chassis id, such as 4 for a MAC address.
+
+    .PARAMETER SysObjectId
+        The sysObjectID.
+
+    .PARAMETER Description
+        The sysDescr.
+
+    .PARAMETER Model
+        The model of the chassis.
+
+    .PARAMETER SerialNumber
+        The serial number of the chassis.
+
+    .PARAMETER Location
+        The sysLocation.
+
+    .PARAMETER Contact
+        The sysContact.
+
+    .PARAMETER UptimeSeconds
+        The sysUpTime in seconds.
+
+    .PARAMETER Role
+        Router, Switch, Host, Unmanaged or Unknown. The default is Unknown.
+
+    .PARAMETER Capability
+        The capabilities from sysServices and LLDP.
+
+    .PARAMETER Interface
+        The interfaces, as Mira.Interface objects.
+
+    .PARAMETER LldpNeighbor
+        The raw LLDP neighbor entries.
+
+    .PARAMETER Level
+        The topology level, 0 for the core.
+
+    .PARAMETER LevelName
+        Core, Distribution, Access or Endpoint.
+
+    .PARAMETER IcmpReachable
+        The device answered a ping.
+
+    .PARAMETER SnmpReachable
+        The device answered SNMP.
+
+    .PARAMETER SnmpVersion
+        The SNMP version that worked: V2c or V3.
+
+    .PARAMETER RoundTripMs
+        The round trip time of the ping in milliseconds.
+
+    .PARAMETER VendorProfile
+        The name of the vendor profile used.
+
+    .PARAMETER EventCode
+        The event codes that hit this device in this scan, for the Errors property.
+
+    .PARAMETER LastSeen
+        When the device was seen, in ISO 8601 UTC.
+
+    .EXAMPLE
+        New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' -PrimaryIp '198.18.10.5' -IpAddress '198.18.10.5' -IcmpReachable -RoundTripMs 2
+
+        Builds the partial device of a host that answered a ping.
+
+    .EXAMPLE
+        New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9123456' -Source 'Arp' -IpAddress '198.18.10.5' -MacAddress '00a0c9123456'
+
+        Builds the partial device of an ARP entry.
+
+    .OUTPUTS
+        Mira.Device
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Device')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A(?:(?:chassis:[0-9]+|basemac|mac|ip):)(?s:.+)\z', Options = 'None', ErrorMessage = 'Alias "{0}" is not a typed alias such as ip:198.18.10.5 or mac:00a0c9123456.')]
+        [string[]] $Alias,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Icmp', 'Arp', 'Snmp', 'RouterArp', 'Lldp', IgnoreCase = $false)]
+        [string[]] $Source,
+
+        [Parameter()]
+        [string] $Id,
+
+        [Parameter()]
+        [string] $Name,
+
+        [Parameter()]
+        [string] $PrimaryIp,
+
+        [Parameter()]
+        [string[]] $IpAddress,
+
+        [Parameter()]
+        [string[]] $MacAddress,
+
+        [Parameter()]
+        [string] $ChassisId,
+
+        [Parameter()]
+        [System.Nullable[int]] $ChassisIdSubtype,
+
+        [Parameter()]
+        [string] $SysObjectId,
+
+        [Parameter()]
+        [string] $Description,
+
+        [Parameter()]
+        [string] $Model,
+
+        [Parameter()]
+        [string] $SerialNumber,
+
+        [Parameter()]
+        [string] $Location,
+
+        [Parameter()]
+        [string] $Contact,
+
+        [Parameter()]
+        [System.Nullable[long]] $UptimeSeconds,
+
+        [Parameter()]
+        [ValidateSet('Router', 'Switch', 'Host', 'Unmanaged', 'Unknown', IgnoreCase = $false)]
+        [string] $Role = 'Unknown',
+
+        [Parameter()]
+        [string[]] $Capability,
+
+        [Parameter()]
+        [PSTypeName('Mira.Interface')]
+        [object[]] $Interface,
+
+        [Parameter()]
+        [object[]] $LldpNeighbor,
+
+        [Parameter()]
+        [System.Nullable[int]] $Level,
+
+        [Parameter()]
+        [ValidateSet('Core', 'Distribution', 'Access', 'Endpoint', '', IgnoreCase = $false)]
+        [string] $LevelName,
+
+        [Parameter()]
+        [switch] $IcmpReachable,
+
+        [Parameter()]
+        [switch] $SnmpReachable,
+
+        [Parameter()]
+        [ValidateSet('V2c', 'V3', '', IgnoreCase = $false)]
+        [string] $SnmpVersion,
+
+        [Parameter()]
+        [System.Nullable[int]] $RoundTripMs,
+
+        [Parameter()]
+        [string] $VendorProfile,
+
+        [Parameter()]
+        [string[]] $EventCode,
+
+        [Parameter()]
+        [string] $LastSeen
+    )
+
+    # Not a validation attribute: those refuse $null, and an empty list that an if statement hands
+    # over is $null.
+    foreach ($item in $MacAddress) {
+        if ($item -and $item -cnotmatch '\A[0-9a-f]{12}\z') {
+            throw [System.Diagnostics.UnreachableException]::new("MacAddress '$item' is not a normalized MAC address such as 00a0c9123456.")
+        }
+    }
+
+    $displayName = if ($Name) { $Name } elseif ($PrimaryIp) { $PrimaryIp } else { $null }
+    [pscustomobject]@{
+        PSTypeName       = 'Mira.Device'
+        Id               = $Id ? $Id : $null
+        Aliases          = [string[]]@($Alias)
+        DisplayName      = $displayName
+        Name             = $Name ? $Name : $null
+        PrimaryIp        = $PrimaryIp ? $PrimaryIp : $null
+        IpAddresses      = [string[]]@(foreach ($item in $IpAddress) { if ($item) { $item } })
+        MacAddresses     = [string[]]@(foreach ($item in $MacAddress) { if ($item) { $item } })
+        ChassisId        = $ChassisId ? $ChassisId : $null
+        ChassisIdSubtype = $ChassisIdSubtype
+        SysObjectId      = $SysObjectId ? $SysObjectId : $null
+        Description      = $Description ? $Description : $null
+        Model            = $Model ? $Model : $null
+        SerialNumber     = $SerialNumber ? $SerialNumber : $null
+        Location         = $Location ? $Location : $null
+        Contact          = $Contact ? $Contact : $null
+        UptimeSeconds    = $UptimeSeconds
+        Role             = $Role
+        Capabilities     = [string[]]@(foreach ($item in $Capability) { if ($item) { $item } })
+        Interfaces       = [object[]]@(foreach ($item in $Interface) { if ($null -ne $item) { $item } })
+        LldpNeighbors    = [object[]]@(foreach ($item in $LldpNeighbor) { if ($null -ne $item) { $item } })
+        Level            = $Level
+        LevelName        = $LevelName ? $LevelName : $null
+        Reachability     = [pscustomobject]@{
+            Icmp        = [bool]$IcmpReachable
+            Snmp        = [bool]$SnmpReachable
+            SnmpVersion = $SnmpVersion ? $SnmpVersion : $null
+            RoundTripMs = $RoundTripMs
+        }
+        VendorProfile    = $VendorProfile ? $VendorProfile : $null
+        Sources          = [string[]]@($Source)
+        Errors           = [string[]]@(foreach ($item in $EventCode) { if ($item) { $item } })
+        LastSeen         = $LastSeen ? $LastSeen : $null
+    }
+}
+
+function New-MiraInterface {
+    <#
+    .SYNOPSIS
+        Builds a Mira.Interface object with every property of plan section 5.3.
+
+    .DESCRIPTION
+        Values that are not given, $null or empty text are stored as $null.
+
+    .PARAMETER IfIndex
+        The ifIndex.
+
+    .PARAMETER Name
+        The ifName.
+
+    .PARAMETER Description
+        The ifDescr.
+
+    .PARAMETER Alias
+        The ifAlias.
+
+    .PARAMETER Type
+        The ifType number, such as 6 for Ethernet.
+
+    .PARAMETER MacAddress
+        The MAC address, as 12 lowercase hexadecimal characters.
+
+    .PARAMETER SpeedMbps
+        The ifHighSpeed.
+
+    .PARAMETER AdminStatus
+        The name of the ifAdminStatus: Up, Down or Testing.
+
+    .PARAMETER OperStatus
+        The name of the ifOperStatus: Up, Down, Testing, Unknown, Dormant, NotPresent or
+        LowerLayerDown.
+
+    .EXAMPLE
+        New-MiraInterface -IfIndex 3 -Name 'Gi1/0/3' -Type 6 -SpeedMbps 1000 -AdminStatus 'Up' -OperStatus 'Down'
+
+        Builds an Ethernet port that is enabled and has no link.
+
+    .EXAMPLE
+        New-MiraInterface -IfIndex 1
+
+        Builds an interface of which only the index is known.
+
+    .OUTPUTS
+        Mira.Interface
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Interface')]
+    param(
+        [Parameter(Mandatory)]
+        [int] $IfIndex,
+
+        [Parameter()]
+        [string] $Name,
+
+        [Parameter()]
+        [string] $Description,
+
+        [Parameter()]
+        [string] $Alias,
+
+        [Parameter()]
+        [System.Nullable[int]] $Type,
+
+        [Parameter()]
+        [ValidatePattern('\A(?:[0-9a-f]{12})?\z', Options = 'None', ErrorMessage = 'MacAddress "{0}" is not a normalized MAC address such as 00a0c9123456.')]
+        [string] $MacAddress,
+
+        [Parameter()]
+        [System.Nullable[long]] $SpeedMbps,
+
+        [Parameter()]
+        [ValidateSet('Up', 'Down', 'Testing', '', IgnoreCase = $false)]
+        [string] $AdminStatus,
+
+        [Parameter()]
+        [ValidateSet('Up', 'Down', 'Testing', 'Unknown', 'Dormant', 'NotPresent', 'LowerLayerDown', '', IgnoreCase = $false)]
+        [string] $OperStatus
+    )
+
+    [pscustomobject]@{
+        PSTypeName  = 'Mira.Interface'
+        IfIndex     = $IfIndex
+        Name        = $Name ? $Name : $null
+        Description = $Description ? $Description : $null
+        Alias       = $Alias ? $Alias : $null
+        Type        = $Type
+        MacAddress  = $MacAddress ? $MacAddress : $null
+        SpeedMbps   = $SpeedMbps
+        AdminStatus = $AdminStatus ? $AdminStatus : $null
+        OperStatus  = $OperStatus ? $OperStatus : $null
+    }
+}
+
+function New-MiraLink {
+    <#
+    .SYNOPSIS
+        Builds a Mira.Link object with every property of plan section 5.3.
+
+    .DESCRIPTION
+        The function does not order the two ends or derive the id: New-MiraTopology does that (plan
+        section 5.5). A port that is not given or empty is stored as $null.
+
+    .PARAMETER Id
+        The link key.
+
+    .PARAMETER SourceId
+        The id of the device at one end.
+
+    .PARAMETER SourcePort
+        The port at that end.
+
+    .PARAMETER TargetId
+        The id of the device or subnet at the other end.
+
+    .PARAMETER TargetPort
+        The port at the other end.
+
+    .PARAMETER Kind
+        Lldp for a link between two devices, Subnet for a link to a subnet node.
+
+    .PARAMETER Discovered
+        What the link was learned from.
+
+    .EXAMPLE
+        New-MiraLink -Id $key -SourceId $core.Id -SourcePort 'Gi1/0/1' -TargetId $access.Id -TargetPort 'Te1/1/1' -Kind 'Lldp' -Discovered 'Lldp'
+
+        Builds the link between two switches.
+
+    .EXAMPLE
+        New-MiraLink -Id $key -SourceId $router.Id -TargetId 'subnet:198.18.10.0/24' -Kind 'Subnet'
+
+        Builds the link between a router and a subnet it owns.
+
+    .OUTPUTS
+        Mira.Link
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Link')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $Id,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $SourceId,
+
+        [Parameter()]
+        [string] $SourcePort,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $TargetId,
+
+        [Parameter()]
+        [string] $TargetPort,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Lldp', 'Subnet', IgnoreCase = $false)]
+        [string] $Kind,
+
+        [Parameter()]
+        [string] $Discovered
+    )
+
+    [pscustomobject]@{
+        PSTypeName = 'Mira.Link'
+        Id         = $Id
+        SourceId   = $SourceId
+        SourcePort = $SourcePort ? $SourcePort : $null
+        TargetId   = $TargetId
+        TargetPort = $TargetPort ? $TargetPort : $null
+        Kind       = $Kind
+        Discovered = $Discovered ? $Discovered : $null
+    }
+}
+
+function New-MiraScanContext {
+    <#
+    .SYNOPSIS
+        Builds the Mira.ScanContext object that a scan passes to every provider.
+
+    .DESCRIPTION
+        The context holds what providers need (plan section 5.6): ScanId, Config, Credentials,
+        LogQueue and Scope. The function only builds the object: the scan makes the id with
+        New-MiraScanId and opens the log with Open-MiraLog (decision 2026-12-19).
+
+        The context lives in memory for one scan. It is never written to a file, because it holds
+        the credentials.
+
+    .PARAMETER ScanId
+        The id of the scan, such as 20261124T101500Z-1a2b3c4d.
+
+    .PARAMETER Config
+        The effective configuration from Get-MiraConfiguration.
+
+    .PARAMETER LogQueue
+        The queue that Open-MiraLog returned. Providers put it in every work item.
+
+    .PARAMETER SnmpCredential
+        The Mira.SnmpCredential objects, in the order to try them. Without them the scan has no
+        SNMP.
+
+    .PARAMETER Scope
+        The resolved scope for Test-MiraTargetInScope. The scan resolves it after it builds the
+        context, so it usually sets the Scope property later. Until then it is $null.
+
+    .EXAMPLE
+        $context = New-MiraScanContext -ScanId $scanId -Config $config -LogQueue $queue -SnmpCredential $SnmpCredential
+
+        Builds the context of a scan with SNMP. The scan sets $context.Scope once it is resolved.
+
+    .EXAMPLE
+        New-MiraScanContext -ScanId '20261124T101500Z-1a2b3c4d' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+
+        Builds a context without credentials, for example for a provider test.
+
+    .OUTPUTS
+        Mira.ScanContext
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.ScanContext')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z', Options = 'None', ErrorMessage = 'ScanId "{0}" is not a scan id such as 20261124T101500Z-1a2b3c4d.')]
+        [string] $ScanId,
+
+        [Parameter(Mandatory)]
+        [hashtable] $Config,
+
+        # A new queue is empty, and a mandatory parameter refuses an empty collection without this.
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Concurrent.ConcurrentQueue[hashtable]] $LogQueue,
+
+        [Parameter()]
+        [PSTypeName('Mira.SnmpCredential')]
+        [pscustomobject[]] $SnmpCredential,
+
+        [Parameter()]
+        [object] $Scope
+    )
+
+    [pscustomobject]@{
+        PSTypeName  = 'Mira.ScanContext'
+        ScanId      = $ScanId
+        Config      = $Config
+        Credentials = [object[]]@(foreach ($item in $SnmpCredential) { if ($null -ne $item) { $item } })
+        LogQueue    = $LogQueue
+        Scope       = $Scope
+    }
+}

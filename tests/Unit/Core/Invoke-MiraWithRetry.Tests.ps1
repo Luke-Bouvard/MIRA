@@ -71,7 +71,7 @@ Describe 'Invoke-MiraWithRetry' {
         $result = Invoke-RetryScenario -FailureCount 100 -RetryCount $RetryCount -BackoffBaseMs 0
 
         $result.StartedAt.Count | Should-Be (1 + $RetryCount)
-        $result.Failure.Exception | Should-HaveType ([System.TimeoutException])
+        $result.Failure.Exception.GetType().FullName | Should-Be 'System.TimeoutException'
         $result.Failure.Exception.Message | Should-Be "failure $(1 + $RetryCount)"
         $result.Output.Count | Should-Be 0
         $result.Verbose.Count | Should-Be $RetryCount
@@ -139,6 +139,30 @@ Describe 'Invoke-MiraWithRetry' {
 
         $attempts.Default | Should-Be 1
         $attempts.Stop | Should-Be 2
+    }
+
+    It 'stops after one attempt when the script block uses <Keyword> outside a loop of its own' -ForEach @(
+        @{ Keyword = 'break' }
+        @{ Keyword = 'continue' }
+    ) {
+        $result = InModuleScope $MiraModuleName -Parameters @{ Keyword = $Keyword } {
+            param($Keyword)
+            $state = @{ Keyword = $Keyword; Attempts = 0; Failure = $null }
+            try {
+                Invoke-MiraWithRetry -RetryCount 2 -BackoffBaseMs 0 -ScriptBlock {
+                    $state.Attempts++
+                    # Ends the test if the keyword ever reaches the retry loop again.
+                    if ($state.Attempts -gt 5) { throw 'The attempt limit does not hold.' }
+                    if ($state.Keyword -eq 'break') { break } else { continue }
+                }
+            } catch {
+                $state.Failure = $_.Exception.GetType().FullName
+            }
+            $state
+        }
+
+        $result.Attempts | Should-Be 1
+        $result.Failure | Should-Be 'System.Diagnostics.UnreachableException'
     }
 
     It 'returns <Name> as the script block wrote it' -ForEach @(

@@ -21,7 +21,8 @@ function Invoke-MiraWithRetry {
         Parallel workers cannot call module functions, so they hold their own copy of this logic.
 
     .PARAMETER ScriptBlock
-        The work to do. It must be safe to run more than once.
+        The work to do. It must be safe to run more than once. To leave it early, use return: break
+        and continue outside a loop of its own are an error.
 
     .PARAMETER RetryCount
         How many times to try again after the first attempt. 0 means a single attempt.
@@ -57,10 +58,15 @@ function Invoke-MiraWithRetry {
     )
 
     $attemptCount = 1 + $RetryCount
+    $completed = $false
     for ($attempt = 1; ; $attempt++) {
         try {
-            # Collected first: output that went straight to the caller could not be taken back.
-            $output = @(& $ScriptBlock)
+            # A stray break or continue in the script block ends this inner loop, not the retry loop.
+            do {
+                # Collected first: output that went straight to the caller could not be taken back.
+                $output = @(& $ScriptBlock)
+                $completed = $true
+            } while ($false)
             break
         } catch {
             if ($attempt -ge $attemptCount) {
@@ -72,6 +78,9 @@ function Invoke-MiraWithRetry {
             Write-Verbose -Message "Attempt $attempt of $attemptCount failed with $($_.Exception.GetType().Name). Trying again in $delayMs ms."
             Start-Sleep -Milliseconds $delayMs
         }
+    }
+    if (-not $completed) {
+        throw [System.Diagnostics.UnreachableException]::new('The script block of Invoke-MiraWithRetry used break or continue outside a loop of its own. Use return instead.')
     }
     $output
 }

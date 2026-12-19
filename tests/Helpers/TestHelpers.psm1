@@ -104,6 +104,33 @@ function Get-MiraTestErrorMessage {
     $null
 }
 
+function Invoke-MiraWithoutUserId {
+    <#
+    .SYNOPSIS
+        Runs one module command in a new process where MIRA cannot find the id of the current user.
+    .DESCRIPTION
+        Pester runs every test inside a try block, and there an error always stops the command. At a
+        prompt without a try, PowerShell shows the error and goes on with the next statement. Only a
+        separate process shows what the module does then. It has no /proc/self/status and no temp
+        folder, so Get-MiraCurrentUserId fails. Returns Output, the text of the command, and ErrorId.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)] [string] $Command)
+
+    $name = Get-MiraTestModuleName
+    $manifest = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$name/$name.psd1"
+    $code = @"
+`$ErrorActionPreference = 'Continue'
+Import-Module -Name '$manifest'
+`$env:TMPDIR = '/nonexistent-mira-test'
+`$output = & (Get-Module -Name '$name') { `$script:MiraProcStatusPath = '/nonexistent-mira-test'; $Command } 2>`$null 3>&1
+[pscustomobject]@{ Output = "`$output"; ErrorId = "`$(`$Error[0].FullyQualifiedErrorId)" } | ConvertTo-Json -Compress
+"@
+    $json = & ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -Command $code
+    "$json" | ConvertFrom-Json
+}
+
 function Initialize-MiraTestFolder {
     <#
     .SYNOPSIS

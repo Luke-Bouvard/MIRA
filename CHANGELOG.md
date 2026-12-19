@@ -42,4 +42,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+* MIRA stops when it cannot find the id of the current user on Linux or macOS, for example without a usable temp folder on macOS. Before, it showed the error and went on: the check of a new folder skipped its owner, and old log folders were removed without knowing whose they were.
 * The PoC 2 record counted 50 varbinds for the core1 walk. It is 40: the other 10 Net-SNMP output lines are end-of-MIB markers.

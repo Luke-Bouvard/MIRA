@@ -54,6 +54,16 @@ Describe 'Protect-MiraLogData' {
         $result['Item']['PrivacyPassword'] | Should-Be '[redacted]'
     }
 
+    It 'writes the type name of a reference, not what it points to' {
+        $result = InModuleScope $MiraModuleName {
+            $text = 'MIRA-CANARY-reference'
+            Protect-MiraLogData -Data @{ Plain = [ref]$text; List = @(1, [ref]$text); Item = [pscustomobject]@{ Inner = [ref]$text } }
+        }
+
+        $result['Plain'] | Should-BeLikeString 'System.Management.Automation.PSReference*'
+        ConvertTo-Json -InputObject $result -Depth 5 | Should-NotBeLikeString '*MIRA-CANARY*'
+    }
+
     It 'redacts a whole section under a matching key' {
         $result = InModuleScope $MiraModuleName {
             Protect-MiraLogData -Data @{ Credential = @{ Name = 'lab-v2c'; Community = 'MIRA-CANARY-section' } }

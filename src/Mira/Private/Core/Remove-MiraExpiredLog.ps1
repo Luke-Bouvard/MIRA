@@ -46,7 +46,13 @@ function Remove-MiraExpiredLog {
     }
     # Read without following a link: Get-Item returns the link itself.
     [System.IO.DirectoryInfo] $logsItem = Get-Item -LiteralPath $logsFolder -Force -ErrorAction Stop
-    [bool] $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    # Stop when the current user is unknown. Outside a try, PowerShell would go on after the error
+    # and remove folders that may belong to another user.
+    try {
+        [bool] $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    } catch [System.InvalidOperationException] {
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
     if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
         Write-MiraLog -EventCode 'LOG_PRUNE_FAILED' -Case 'LogsFolderNotOwn' -ArgumentList $logsFolder -Target $logsFolder
         return

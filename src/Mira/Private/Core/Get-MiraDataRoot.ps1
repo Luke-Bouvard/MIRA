@@ -57,7 +57,13 @@ function Get-MiraDataRoot {
 
     if (-not $IsWindows -and -not $script:MiraDataRootChecked.Contains($root) -and [System.IO.Directory]::Exists($root)) {
         $issues = [System.Collections.Generic.List[string]]::new()
-        [long] $currentUserId = Get-MiraCurrentUserId
+        # Stop when the id is unknown. Outside a try, PowerShell would go on after the error with the
+        # id 0 of a [long] without a value, and that is root.
+        try {
+            [long] $currentUserId = Get-MiraCurrentUserId
+        } catch [System.InvalidOperationException] {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
         # Follow a chain of links one hop at a time: the owner of any link in it can re-point it.
         # Directory.Exists succeeded, so the chain ends in a folder within the kernel's 40-link limit.
         [string] $current = $root

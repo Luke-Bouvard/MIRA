@@ -119,6 +119,16 @@ Describe 'Remove-MiraExpiredLog on Unix' -Skip:$IsWindows {
         @($warnings | Where-Object { $_.Message -like 'MIRA removes no old logs:*' }).Count | Should-Be 1
     }
 
+    It 'removes nothing when the current user is unknown' {
+        $old = Initialize-TestLogFolder -Name (Get-TestDayName -DaysAgo 90)
+
+        # The path was checked before, as in a session that has already used the data root.
+        $result = Invoke-MiraWithoutUserId -Command '$null = $script:MiraDataRootChecked.Add($env:MIRA_HOME); Remove-MiraExpiredLog -RetentionDays 30'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        Test-Path -LiteralPath $old | Should-BeTrue
+    }
+
     It 'keeps a symbolic link with the name of an old day, and what it points to' {
         $target = Initialize-TestLogFolder -Name 'elsewhere'
         $link = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath (Get-TestDayName -DaysAgo 90)

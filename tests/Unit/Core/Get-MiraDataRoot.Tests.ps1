@@ -179,6 +179,15 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$first' belongs to*"
         "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$middle' belongs to*"
     }
+
+    It 'stops when the current user is unknown, so a folder of root never counts as their own' {
+        $env:MIRA_HOME = '/usr'
+
+        $result = Invoke-MiraWithoutUserId -Command 'Get-MiraDataRoot'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.Output | Should-Be ''
+    }
 }
 
 Describe 'Get-MiraDataRoot on Windows' -Skip:(-not $IsWindows) {

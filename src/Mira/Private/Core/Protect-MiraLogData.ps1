@@ -48,7 +48,8 @@ function Protect-MiraLogData {
     # Copies one value. A list comes back wrapped in a one-item array, so the caller's assignment
     # keeps it as an array, also with one item or none.
     [scriptblock] $copy = {
-        param([object] $Value, [int] $Depth)
+        # Untyped: a type, also [object], replaces a [ref] with the value it points to.
+        param($Value, [int] $Depth)
 
         if ($null -eq $Value -or $Value -is [string] -or $Value.GetType().IsPrimitive -or $Value -is [decimal] -or $Value -is [enum] -or
             $Value -is [datetime] -or $Value -is [datetimeoffset] -or $Value -is [timespan] -or $Value -is [guid]) {

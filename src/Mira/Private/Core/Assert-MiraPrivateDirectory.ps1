@@ -39,7 +39,14 @@ function Assert-MiraPrivateDirectory {
     if ("$($stat.ItemType)" -ne 'Directory') {
         $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'NotFolder' -ArgumentList "$($stat.ItemType)"))
     } else {
-        if ($stat.UserId -ne (Get-MiraCurrentUserId)) {
+        # Stop when the current user is unknown. Outside a try, PowerShell would go on after the error
+        # and skip the owner check.
+        try {
+            [long] $currentUserId = Get-MiraCurrentUserId
+        } catch [System.InvalidOperationException] {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
+        if ($stat.UserId -ne $currentUserId) {
             $issues.Add((Get-MiraString -Key 'STORAGE_FOLDER_UNSAFE' -Case 'OtherOwner' -ArgumentList (Format-MiraUnixOwner -Stat $stat)))
         }
         $mode = [System.IO.UnixFileMode]($stat.Mode -band 0x1FF)

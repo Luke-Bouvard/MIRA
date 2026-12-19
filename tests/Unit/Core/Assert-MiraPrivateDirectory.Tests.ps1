@@ -64,4 +64,12 @@ Describe 'Assert-MiraPrivateDirectory' -Skip:$IsWindows {
         ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'STORAGE_FOLDER_UNSAFE'
         $record.Exception.Message | Should-BeLikeString '*SymbolicLink, not a folder*'
     }
+
+    It 'stops when the current user is unknown, instead of checking only the mode' {
+        $folder = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'unknown-user') -Mode '755'
+
+        $result = Invoke-MiraWithoutUserId -Command "Assert-MiraPrivateDirectory -Path '$folder'"
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+    }
 }

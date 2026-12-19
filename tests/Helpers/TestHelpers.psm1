@@ -111,23 +111,37 @@ function Invoke-MiraWithoutUserId {
     .DESCRIPTION
         Pester runs every test inside a try block, and there an error always stops the command. At a
         prompt without a try, PowerShell shows the error and goes on with the next statement. Only a
-        separate process shows what the module does then. It has no /proc/self/status and no temp
-        folder, so Get-MiraCurrentUserId fails. Returns Output, the text of the command, and ErrorId.
+        separate process shows what the module does then. Get-MiraCurrentUserId fails there with the
+        CONFIG_INVALID error of MIRA (NoTempFolder: no /proc/self/status and no temp folder) or with an
+        error of .NET (UnreadableStatus: a status file with mode 000, which only root can read).
+        Returns Output, the text of the command, and ErrorId.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([Parameter(Mandatory)] [string] $Command)
+    param(
+        [Parameter(Mandatory)] [string] $Command,
+        [Parameter(Mandatory)] [ValidateSet('NoTempFolder', 'UnreadableStatus')] [string] $Failure
+    )
 
     $name = Get-MiraTestModuleName
     $manifest = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$name/$name.psd1"
+    $statusPath = '/nonexistent-mira-test'
+    if ($Failure -eq 'UnreadableStatus') {
+        $statusPath = [System.IO.Path]::GetTempFileName()
+        [System.IO.File]::SetUnixFileMode($statusPath, [System.IO.UnixFileMode]::None)
+    }
     $code = @"
 `$ErrorActionPreference = 'Continue'
 Import-Module -Name '$manifest'
 `$env:TMPDIR = '/nonexistent-mira-test'
-`$output = & (Get-Module -Name '$name') { `$script:MiraProcStatusPath = '/nonexistent-mira-test'; $Command } 2>`$null 3>&1
+`$output = & (Get-Module -Name '$name') { `$script:MiraProcStatusPath = '$statusPath'; $Command } 2>`$null 3>&1
 [pscustomobject]@{ Output = "`$output"; ErrorId = "`$(`$Error[0].FullyQualifiedErrorId)" } | ConvertTo-Json -Compress
 "@
-    $json = & ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -Command $code
+    try {
+        $json = & ([System.Environment]::ProcessPath) -NoProfile -NonInteractive -Command $code
+    } finally {
+        if ($Failure -eq 'UnreadableStatus') { [System.IO.File]::Delete($statusPath) }
+    }
     "$json" | ConvertFrom-Json
 }
 

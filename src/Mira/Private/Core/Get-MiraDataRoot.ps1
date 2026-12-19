@@ -61,7 +61,8 @@ function Get-MiraDataRoot {
         # id 0 of a [long] without a value, and that is root.
         try {
             [long] $currentUserId = Get-MiraCurrentUserId
-        } catch [System.InvalidOperationException] {
+        } catch {
+            # Every type: an error that no catch matches would let the function go on too.
             $PSCmdlet.ThrowTerminatingError($_)
         }
         # Follow a chain of links one hop at a time: the owner of any link in it can re-point it.

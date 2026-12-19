@@ -50,7 +50,8 @@ function Remove-MiraExpiredLog {
     # and remove folders that may belong to another user.
     try {
         [bool] $foreign = -not $IsWindows -and $logsItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
-    } catch [System.InvalidOperationException] {
+    } catch {
+        # Every type: an error that no catch matches would let the function go on too.
         $PSCmdlet.ThrowTerminatingError($_)
     }
     if ($null -ne $logsItem.LinkTarget -or $logsItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {

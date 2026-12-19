@@ -180,12 +180,15 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$middle' belongs to*"
     }
 
-    It 'stops when the current user is unknown, so a folder of root never counts as their own' {
+    It 'stops when the current user is unknown (<Failure>), so a folder of root never counts as their own' -ForEach @(
+        @{ Failure = 'NoTempFolder' }
+        @{ Failure = 'UnreadableStatus' }
+    ) {
         $env:MIRA_HOME = '/usr'
 
-        $result = Invoke-MiraWithoutUserId -Command 'Get-MiraDataRoot'
+        $result = Invoke-MiraWithoutUserId -Command 'Get-MiraDataRoot' -Failure $Failure
 
-        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.ErrorId | Should-NotBe ''
         $result.Output | Should-Be ''
     }
 }

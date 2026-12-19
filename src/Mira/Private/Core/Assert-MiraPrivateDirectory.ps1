@@ -43,7 +43,8 @@ function Assert-MiraPrivateDirectory {
         # and skip the owner check.
         try {
             [long] $currentUserId = Get-MiraCurrentUserId
-        } catch [System.InvalidOperationException] {
+        } catch {
+            # Every type: an error that no catch matches would let the function go on too.
             $PSCmdlet.ThrowTerminatingError($_)
         }
         if ($stat.UserId -ne $currentUserId) {

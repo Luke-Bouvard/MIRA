@@ -72,7 +72,7 @@ if (Test-Path -LiteralPath $buildScript) {
     $tasks = if ($declared.Count -gt 0) { @($wanted | Where-Object { $_ -in $declared }) } else { @($wanted) }
     if ($tasks.Count -gt 0) {
         Invoke-Step -Name "build.ps1 -Task $($tasks -join ', ')" -Action {
-            Invoke-Pwsh -CommandText "& ./build/build.ps1 -Task $($tasks -join ', ')"
+            Invoke-Pwsh -CommandText "`$ErrorActionPreference = 'Stop'; & ./build/build.ps1 -Task $($tasks -join ', ')"
         }
     }
 } else {

@@ -468,6 +468,28 @@ Describe 'Sync-MiraLog on Unix' -Skip:$IsWindows {
         Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 
+    It 'never writes the log in a folder that it refused, also not in a later sync' {
+        $log = Open-TestLog
+        InModuleScope $MiraModuleName -Parameters @{ Logs = (Split-Path -Path (Split-Path -Path $log.Path -Parent) -Parent) } {
+            param($Logs)
+            New-MiraDirectory -Path (Get-MiraDataRoot)
+            New-MiraDirectory -Path $Logs
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })
+
+        $errorId = InModuleScope $MiraModuleName {
+            # Another id for the current user, so the new date folder seems to belong to someone else.
+            Mock Get-MiraCurrentUserId { [long]2147480000 }
+            try { Sync-MiraLog 3>$null } catch { $_.FullyQualifiedErrorId }
+        }
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('second') })
+        InModuleScope $MiraModuleName { Close-MiraLog }
+
+        $errorId | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
+        Test-Path -LiteralPath (Split-Path -Path $log.Path -Parent) | Should-BeTrue
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
     It 'keeps writing to the file it created when another file takes its name' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Debug'; Arguments = @('first') })

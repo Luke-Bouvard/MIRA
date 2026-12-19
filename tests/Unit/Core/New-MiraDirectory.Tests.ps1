@@ -137,6 +137,16 @@ Describe 'New-MiraDirectory on Unix' -Skip:$IsWindows {
         $record.Exception.Message | Should-BeLikeString "*'$path'*belongs to user*"
     }
 
+    It 'creates nothing in a folder that it refuses, also without a try around the call' {
+        $refused = Join-Path -Path $TestDrive -ChildPath 'refused'
+
+        # Another id for the current user, so every new folder seems to belong to someone else.
+        $result = Invoke-MiraInNewProcess -Command "function script:Get-MiraCurrentUserId { [long]2147480000 }; New-MiraDirectory -Path '$refused/one/two'"
+
+        $result.ErrorId | Should-BeLikeString 'STORAGE_FOLDER_UNSAFE*'
+        @(Get-ChildItem -LiteralPath $refused -Force).Count | Should-Be 0
+    }
+
     It 'accepts a new folder under a setgid parent and keeps it private' {
         $parent = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'setgid') -Mode '2755'
         $child = Join-Path -Path $parent -ChildPath 'scans'

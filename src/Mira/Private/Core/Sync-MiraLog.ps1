@@ -162,6 +162,9 @@ function Sync-MiraLog {
             [System.IO.FileStream] $stream = $null
             try {
                 if ($null -eq $log.Writer) {
+                    # Failed until the file is open. A later sync finds a refused folder in place and
+                    # would not check it again, so it must not try to open the file there.
+                    $log.WriteFailed = $true
                     if (-not [System.IO.Directory]::Exists($log.Folder)) {
                         # Plan section 5.7: create the root, then check it again before the first write.
                         # The scan that runs this sync has asked already: no second prompt under -Confirm.
@@ -183,6 +186,7 @@ function Sync-MiraLog {
                     $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
                     $writer.NewLine = "`n"
                     $log.Writer = $writer
+                    $log.WriteFailed = $false
                     $stream = $null
                 }
                 foreach ($line in $lines) {

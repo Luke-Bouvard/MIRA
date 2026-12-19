@@ -51,6 +51,26 @@ Describe 'Format views' {
         Should-BeCollection -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
     }
 
+    It 'keeps the columns of <TypeName> readable in a terminal of 80 characters' -ForEach @(
+        @{ TypeName = 'Mira.Device'; Columns = 'DisplayName', 'PrimaryIp', 'Role', 'Level', 'Model' }
+        @{ TypeName = 'Mira.Interface'; Columns = 'IfIndex', 'Name', 'Alias', 'AdminStatus', 'OperStatus' }
+        @{ TypeName = 'Mira.Link'; Columns = 'SourceId', 'SourcePort', 'TargetId', 'TargetPort' }
+    ) {
+        $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName } {
+            param($TypeName)
+            switch ($TypeName) {
+                'Mira.Device' { New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' -Name 'sw-core-01' }
+                'Mira.Interface' { New-MiraInterface -IfIndex 1 -Name 'Gi1/0/1' }
+                'Mira.Link' { New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -Kind 'Subnet' }
+            }
+        }
+
+        $lines = Get-RenderedLine -InputObject $object -Width 80
+
+        $lines.Count | Should-Be 3
+        Should-BeCollection -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
+    }
+
     It 'shows the values of a device, with lists joined by a comma' {
         $device = InModuleScope $MiraModuleName {
             New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Icmp', 'Snmp' -Name 'sw-core-01' -PrimaryIp '198.18.0.1' -Role 'Switch' -Level 0 -Model 'EX-4800' -MacAddress '00a0c9123456'
@@ -89,6 +109,10 @@ Describe 'Format views' {
         $objects = InModuleScope $MiraModuleName -Parameters @{ Text = $Text } {
             param($Text)
             New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Snmp' -Name $Text -PrimaryIp '198.18.0.1'
+            # The factory refuses such an address, but a device read back from a file may hold one.
+            $device = New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Snmp' -Name 'x'
+            $device.PrimaryIp = $Text
+            $device
             New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Snmp' -Model $Text
             New-MiraInterface -IfIndex 1 -Name $Text
             New-MiraInterface -IfIndex 1 -Alias $Text
@@ -102,6 +126,20 @@ Describe 'Format views' {
             $lines = Get-RenderedLine -InputObject $object
             $lines.Count | Should-Be 3
             $lines[2].Contains($Expected) | Should-BeTrue
+            ($lines[2] -match '[\p{Cc}\p{Cf}]') | Should-BeFalse
         }
+    }
+
+    It 'shows a column without escaping only when its values cannot hold device text' {
+        # MacAddresses and Sources are joined lists. The factories check every item of both.
+        $safe = @('IfIndex', 'Level', 'SpeedMbps', 'Role', 'AdminStatus', 'OperStatus', 'Kind', 'MacAddress', "`$_.MacAddresses -join ', '", "`$_.Sources -join ', '")
+        $file = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Formats/Mira.format.ps1xml"
+        $xml = [xml](Get-Content -LiteralPath $file -Raw)
+
+        $texts = @($xml.SelectNodes('//TableColumnItem/*') | ForEach-Object { $_.InnerText })
+        $unsafe = @($texts | Where-Object { $_ -cnotin $safe -and -not ($_.StartsWith('[regex]::Replace(') -and $_.Contains("'[\p{Cc}\p{Cf}]'")) })
+
+        $texts.Count | Should-BeGreaterThan 0
+        Should-BeCollection -Actual $unsafe -Expected @()
     }
 }

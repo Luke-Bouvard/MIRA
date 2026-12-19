@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Table views of the Mira.* objects (plan section 4.2: functions return objects, formatting lives here).
-  Columns: decision 2026-12-19 in PROGRESS.md. They fit in 120 characters.
+  Columns: decision 2026-12-19 in PROGRESS.md. They fit in 120 characters. The widths add
+  up so that a terminal of 80 characters drops the last columns and keeps the others readable.
 
   Texts that come from a device, such as its name, go through a script block that shows control and
   format characters as \uXXXX, as the log does (plan section 5.10). So a device name with a terminal
   escape sequence or a right-to-left override cannot drive or reorder the terminal. Format script
   blocks cannot call private functions of the module, so each one holds the replacement itself.
+  Only numbers, and texts that the factories limit to fixed values or a MAC address, are shown as they are.
 -->
 <Configuration>
   <ViewDefinitions>
@@ -53,7 +55,7 @@
                 <ScriptBlock>[regex]::Replace("$($_.DisplayName)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
               </TableColumnItem>
               <TableColumnItem>
-                <PropertyName>PrimaryIp</PropertyName>
+                <ScriptBlock>[regex]::Replace("$($_.PrimaryIp)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
               </TableColumnItem>
               <TableColumnItem>
                 <PropertyName>Role</PropertyName>
@@ -93,7 +95,7 @@
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>Alias</Label>
-            <Width>28</Width>
+            <Width>20</Width>
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>AdminStatus</Label>
@@ -150,19 +152,19 @@
         <TableHeaders>
           <TableColumnHeader>
             <Label>SourceId</Label>
-            <Width>26</Width>
+            <Width>22</Width>
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>SourcePort</Label>
-            <Width>22</Width>
+            <Width>16</Width>
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>TargetId</Label>
-            <Width>26</Width>
+            <Width>22</Width>
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>TargetPort</Label>
-            <Width>22</Width>
+            <Width>16</Width>
           </TableColumnHeader>
           <TableColumnHeader>
             <Label>Kind</Label>

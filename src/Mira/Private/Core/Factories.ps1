@@ -129,7 +129,7 @@ function New-MiraDevice {
     [OutputType('Mira.Device')]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('\A(?:(?:chassis:[0-9]+|basemac|mac|ip):)(?s:.+)\z', Options = 'None', ErrorMessage = 'Alias "{0}" is not a typed alias such as ip:198.18.10.5 or mac:00a0c9123456.')]
+        [ValidatePattern('\A(?:chassis:[0-9]+:(?s:.+)|(?:base)?mac:[0-9a-f]{12}|ip:[0-9]{1,3}(?:\.[0-9]{1,3}){3})\z', Options = 'None', ErrorMessage = 'Alias "{0}" is not a typed alias such as ip:198.18.10.5 or mac:00a0c9123456.')]
         [string[]] $Alias,
 
         [Parameter(Mandatory)]
@@ -143,6 +143,7 @@ function New-MiraDevice {
         [string] $Name,
 
         [Parameter()]
+        [ValidatePattern('\A(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3})?\z', Options = 'None', ErrorMessage = 'PrimaryIp "{0}" is not an IPv4 address such as 198.18.10.5.')]
         [string] $PrimaryIp,
 
         [Parameter()]
@@ -219,14 +220,25 @@ function New-MiraDevice {
         [string[]] $EventCode,
 
         [Parameter()]
+        [ValidatePattern('\A(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z)?\z', Options = 'None', ErrorMessage = 'LastSeen "{0}" is not an ISO 8601 UTC time such as 2026-11-24T10:15:00.0000000Z.')]
         [string] $LastSeen
     )
 
-    # Not a validation attribute: those refuse $null, and an empty list that an if statement hands
+    # Not validation attributes: those refuse $null, and an empty list that an if statement hands
     # over is $null.
+    foreach ($item in $IpAddress) {
+        if ($item -and $item -cnotmatch '\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z') {
+            throw [System.Diagnostics.UnreachableException]::new("IpAddress '$item' is not an IPv4 address such as 198.18.10.5.")
+        }
+    }
     foreach ($item in $MacAddress) {
         if ($item -and $item -cnotmatch '\A[0-9a-f]{12}\z') {
             throw [System.Diagnostics.UnreachableException]::new("MacAddress '$item' is not a normalized MAC address such as 00a0c9123456.")
+        }
+    }
+    foreach ($item in $EventCode) {
+        if ($item -and $item -cnotmatch '\A[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\z') {
+            throw [System.Diagnostics.UnreachableException]::new("EventCode '$item' is not an event code in UPPER_SNAKE_CASE.")
         }
     }
 
@@ -322,6 +334,7 @@ function New-MiraInterface {
     [OutputType('Mira.Interface')]
     param(
         [Parameter(Mandatory)]
+        [ValidateRange(1, [int]::MaxValue)]
         [int] $IfIndex,
 
         [Parameter()]

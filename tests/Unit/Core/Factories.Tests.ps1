@@ -87,13 +87,14 @@ Describe 'New-MiraDevice' {
             $base = @{ Alias = 'ip:198.18.10.5'; Source = 'Snmp' }
             @{
                 Default = New-MiraDevice @base
+                None    = New-MiraDevice @base -Interface @() -LldpNeighbor @()
                 Null    = New-MiraDevice @base -Interface $null -LldpNeighbor $null
                 One     = New-MiraDevice @base -Interface (New-MiraInterface -IfIndex 7) -LldpNeighbor ([pscustomobject]@{ LocalPortNum = 49 })
             }
         }
 
         foreach ($property in @('Interfaces', 'LldpNeighbors')) {
-            foreach ($case in @('Default', 'Null')) {
+            foreach ($case in @('Default', 'None', 'Null')) {
                 Should-HaveType -Actual $devices[$case].$property -Expected ([object[]])
                 $devices[$case].$property.Length | Should-Be 0
             }
@@ -220,6 +221,12 @@ Describe 'New-MiraDevice' {
         @{ Reason = 'an alias without a type'; Parameters = @{ Alias = '198.18.10.5'; Source = 'Icmp' }; Expected = '*is not a typed alias*' }
         @{ Reason = 'an alias without a value'; Parameters = @{ Alias = 'ip:'; Source = 'Icmp' }; Expected = '*is not a typed alias*' }
         @{ Reason = 'a chassis alias without a subtype'; Parameters = @{ Alias = 'chassis:rack'; Source = 'Icmp' }; Expected = '*is not a typed alias*' }
+        @{ Reason = 'a MAC alias that is not normalized'; Parameters = @{ Alias = 'mac:00:A0:C9:12:34:56'; Source = 'Arp' }; Expected = '*is not a typed alias*' }
+        @{ Reason = 'a base MAC alias in upper case'; Parameters = @{ Alias = 'basemac:00A0C9123456'; Source = 'Snmp' }; Expected = '*is not a typed alias*' }
+        @{ Reason = 'a primary IP that is no address'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; PrimaryIp = 'host' }; Expected = '*is not an IPv4 address*' }
+        @{ Reason = 'an IP address that is no address'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; IpAddress = '198.18.10.5', 'host' }; Expected = '*is not an IPv4 address*' }
+        @{ Reason = 'text as event code'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; EventCode = 'it failed' }; Expected = '*is not an event code*' }
+        @{ Reason = 'a date as last seen'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Icmp'; LastSeen = [datetime]::new(2026, 12, 19, 10, 15, 0, [System.DateTimeKind]::Utc) }; Expected = '*is not an ISO 8601 UTC time*' }
         @{ Reason = 'a device without aliases'; Parameters = @{ Alias = @(); Source = 'Icmp' }; Expected = '*Alias*' }
         @{ Reason = 'a MAC address that is not normalized'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Arp'; MacAddress = '00:A0:C9:12:34:56' }; Expected = '*is not a normalized MAC address*' }
         @{ Reason = 'an unknown source'; Parameters = @{ Alias = 'ip:198.18.10.5'; Source = 'Guess' }; Expected = '*Source*' }
@@ -273,6 +280,7 @@ Describe 'New-MiraInterface' {
 
     It 'rejects <Reason>' -ForEach @(
         @{ Reason = 'a MAC address that is not normalized'; Parameters = @{ IfIndex = 1; MacAddress = '00A0C9123456' }; Expected = '*is not a normalized MAC address*' }
+        @{ Reason = 'an index below 1'; Parameters = @{ IfIndex = 0 }; Expected = '*IfIndex*' }
         @{ Reason = 'a status number'; Parameters = @{ IfIndex = 1; OperStatus = '1' }; Expected = '*OperStatus*' }
     ) {
         $message = Get-MiraTestErrorMessage -ScriptBlock {
@@ -358,7 +366,7 @@ Describe 'New-MiraScanContext' {
     It 'rejects <Reason>' -ForEach @(
         @{ Reason = 'a scan id in upper case'; ScanId = '20261219T101500Z-0000000A'; Value = $null; Expected = '*is not a scan id*' }
         @{ Reason = 'a scan id with a trailing newline'; ScanId = "20261219T101500Z-0000000a`n"; Value = $null; Expected = '*is not a scan id*' }
-        @{ Reason = 'a credential of another type'; ScanId = '20261219T101500Z-0000000a'; Value = 'public'; Expected = '*SnmpCredential*' }
+        @{ Reason = 'a credential of another type'; ScanId = '20261219T101500Z-0000000a'; Value = 'MIRA-CANARY-community'; Expected = '*SnmpCredential*' }
     ) {
         $message = Get-MiraTestErrorMessage -ScriptBlock {
             InModuleScope $MiraModuleName -Parameters @{ ScanId = $ScanId; Value = $Value } {
@@ -368,5 +376,27 @@ Describe 'New-MiraScanContext' {
         }
 
         $message | Should-BeLikeString $Expected
+        $message.Contains('MIRA-CANARY') | Should-BeFalse
+    }
+
+    It 'does not show the secret of a credential when it is displayed or converted to JSON' {
+        $secret = [securestring]::new()
+        foreach ($character in 'MIRA-CANARY-context'.ToCharArray()) {
+            $secret.AppendChar($character)
+        }
+        $context = InModuleScope $MiraModuleName -Parameters @{ Secret = $secret } {
+            param($Secret)
+            $credential = [pscustomobject]@{ PSTypeName = 'Mira.SnmpCredential'; Name = 'lab'; Community = $Secret }
+            New-MiraScanContext -ScanId '20261219T101500Z-0000000d' -Config @{} -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()) -SnmpCredential $credential
+        }
+
+        $text = @(
+            $context | Format-List -Property * | Out-String -Width 500
+            $context.Credentials | Format-List -Property * | Out-String -Width 500
+            $context | ConvertTo-Json -Depth 5
+        ) -join "`n"
+
+        $text.Contains('lab') | Should-BeTrue
+        $text.Contains('MIRA-CANARY') | Should-BeFalse
     }
 }

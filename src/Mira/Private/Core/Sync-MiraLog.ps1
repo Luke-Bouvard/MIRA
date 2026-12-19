@@ -36,6 +36,8 @@ function Sync-MiraLog {
 
         A folder that is not private still stops the sync with STORAGE_FOLDER_UNSAFE. The entries
         of workers taken from the queue are shown in the streams first.
+        After this, or any other error before the file is open, the file is not opened again in this
+        scan: a later sync would find the refused folder in place and write in it.
 
         An entry with an event code that is not in the catalog, a level the log does not know, a
         case the strings file does not have, or an argument that is an exception or a secret

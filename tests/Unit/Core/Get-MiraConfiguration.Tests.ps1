@@ -239,3 +239,33 @@ Describe 'Get-MiraConfiguration' {
         $second['Snmp']['TimeoutMs'] | Should-Be 2000
     }
 }
+
+Describe 'Get-MiraConfiguration on Unix' -Skip:$IsWindows {
+    BeforeEach {
+        # A data root with a lower address limit, which the current user cannot open.
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        $null = Initialize-MiraTestFolder -Path $env:MIRA_HOME -Mode '700'
+        $configPath = Join-Path -Path $env:MIRA_HOME -ChildPath 'mira.config.psd1'
+        Set-Content -LiteralPath $configPath -Value '@{ Scope = @{ MaxAddresses = 16 } }'
+        [System.IO.File]::SetUnixFileMode($env:MIRA_HOME, [System.IO.UnixFileMode]::None)
+    }
+
+    AfterEach {
+        [System.IO.File]::SetUnixFileMode($env:MIRA_HOME, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+    }
+
+    It 'fails with CONFIG_INVALID when the data root cannot be read' {
+        $record = Get-TestConfigurationError
+
+        ($record.FullyQualifiedErrorId -split ',')[0] | Should-Be 'CONFIG_INVALID'
+        $record.Exception.Message | Should-BeLikeString "*'$configPath' could not be read*denied*"
+        Should-HaveType -Actual $record.Exception.InnerException -Expected ([System.UnauthorizedAccessException])
+    }
+
+    It 'returns nothing when the data root cannot be read, also without a try around the call' {
+        $result = Invoke-MiraInNewProcess -Command '$settings = Get-MiraConfiguration; "settings: $($null -ne $settings)"'
+
+        $result.ErrorId | Should-BeLikeString 'CONFIG_INVALID*'
+        $result.Output | Should-Be 'settings: False'
+    }
+}

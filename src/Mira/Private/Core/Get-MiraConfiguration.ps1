@@ -119,9 +119,23 @@ function Get-MiraConfiguration {
         } catch {
             $PSCmdlet.ThrowTerminatingError($_)
         }
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        # Without -ErrorAction Stop, Test-Path reports a folder it cannot read and answers $false. The
+        # settings of the user, such as a lower Scope.MaxAddresses, would then be left out.
+        try {
+            [bool] $isFile = Test-Path -LiteralPath $candidate -PathType Leaf -ErrorAction Stop
+            [bool] $exists = Test-Path -LiteralPath $candidate -ErrorAction Stop
+        } catch {
+            [hashtable] $errorParameters = @{
+                ArgumentList   = @($candidate, $_.Exception.Message)
+                Category       = 'ReadError'
+                TargetObject   = $candidate
+                InnerException = $_.Exception
+            }
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileUnreadable' @errorParameters))
+        }
+        if ($isFile) {
             $userPath = $candidate
-        } elseif (Test-Path -LiteralPath $candidate) {
+        } elseif ($exists) {
             [hashtable] $errorParameters = @{
                 ArgumentList = $candidate
                 Category     = 'InvalidData'

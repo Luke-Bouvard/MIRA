@@ -216,6 +216,19 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Return objects, never formatted text. Formatting lives in `Mira.format.ps1xml`.
 * No `Write-Host` anywhere in `src/`. Use `Write-Verbose`, `Write-Information`, `Write-Warning`, `Write-Progress`, `Write-Error`.
 * No aliases, full parameter names, no positional arguments in module code. The same goes for a script block called with `&`: `& $quote -Text $value`.
+* Splat a call that its many parameters make longer than about 120 characters: put the parameters in a typed table, named after what it holds, directly above the call. A short call stays on one line, and so does a call that is long only because of one text or because it is part of a pipeline. Never continue a line with a backtick. Review checks this rule.
+  * `-EventCode`, `-Case` and `-Key` stay on the command, because `tests/Unit/Strings.Tests.ps1` reads them there.
+  * Calls that share parameters can share one table, with what differs on the command.
+
+  ```powershell
+  [hashtable] $errorParameters = @{
+      ArgumentList = $resolved
+      Category     = 'ObjectNotFound'
+      TargetObject = $resolved
+  }
+  $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'CONFIG_INVALID' -Case 'FileNotFound' @errorParameters))
+  ```
+
 * Make every type visible, once. `tests/Build/ExplicitTypes.Tests.ps1` checks in `src/`, `build/` and `lab/` that a type or a reason is there, how types are spelled, and that arguments are named. Review checks the rest: whether the type or the reason is right.
   * Every parameter has a type, also in script blocks. One that must receive a `[ref]` as it is stays untyped, with an `# Untyped:` reason: every type, also `[object]`, replaces the reference with its value.
   * The first assignment of a variable declares its type: `[string] $path = Join-Path -Path $folder -ChildPath 'scan.json'`. When the right side already names the type, as a cast or a `::new()` call does, the left side does not repeat it. PowerShell has no place for the type of a `foreach` variable.

@@ -57,7 +57,13 @@ function Assert-MiraPrivateDirectory {
         }
     }
     if ($issues.Count -gt 0) {
-        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -ArgumentList $Path, ($issues -join '; ') -Category SecurityError -TargetObject $Path -ExceptionType ([System.UnauthorizedAccessException])
+        [hashtable] $errorParameters = @{
+            ArgumentList  = @($Path, ($issues -join '; '))
+            Category      = 'SecurityError'
+            TargetObject  = $Path
+            ExceptionType = [System.UnauthorizedAccessException]
+        }
+        [System.Management.Automation.ErrorRecord] $record = New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' @errorParameters
         $PSCmdlet.ThrowTerminatingError($record)
     }
 }

@@ -279,7 +279,15 @@ function Invoke-MiraBuildBootstrap {
             continue
         }
         Write-Information -MessageData "Installing $name $version from the PowerShell Gallery."
-        Install-PSResource -Name $name -Version "[$version]" -Repository PSGallery -TrustRepository -Scope CurrentUser -ErrorAction Stop
+        [hashtable] $installParameters = @{
+            Name            = $name
+            Version         = "[$version]"
+            Repository      = 'PSGallery'
+            TrustRepository = $true
+            Scope           = 'CurrentUser'
+            ErrorAction     = 'Stop'
+        }
+        Install-PSResource @installParameters
     }
 }
 

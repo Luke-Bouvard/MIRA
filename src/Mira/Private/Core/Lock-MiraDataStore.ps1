@@ -41,7 +41,13 @@ function Lock-MiraDataStore {
 
     if ($null -ne $script:MiraDataStoreLock) {
         [string] $held = $script:MiraDataStoreLock.Path
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SCAN_LOCKED' -ArgumentList $held -Category ResourceBusy -TargetObject $held -ExceptionType ([System.IO.IOException])))
+        [hashtable] $errorParameters = @{
+            ArgumentList  = $held
+            Category      = 'ResourceBusy'
+            TargetObject  = $held
+            ExceptionType = [System.IO.IOException]
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SCAN_LOCKED' @errorParameters))
     }
 
     # Plan section 5.7: create the root, then check it again before the first write.
@@ -70,7 +76,14 @@ function Lock-MiraDataStore {
         if (-not (Test-MiraFileInUseError -Exception $failure)) {
             throw
         }
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SCAN_LOCKED' -ArgumentList $path -Category ResourceBusy -TargetObject $path -ExceptionType ([System.IO.IOException]) -InnerException $failure))
+        [hashtable] $errorParameters = @{
+            ArgumentList   = $path
+            Category       = 'ResourceBusy'
+            TargetObject   = $path
+            ExceptionType  = [System.IO.IOException]
+            InnerException = $failure
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SCAN_LOCKED' @errorParameters))
     }
     $script:MiraDataStoreLock = @{ Path = $path; Stream = $stream }
 }

@@ -203,7 +203,12 @@ function Sync-MiraLog {
                 # The file of this scan is not opened again: opening it by its name could follow a link
                 # put in its place. The rest of the scan only shows its entries in the streams.
                 $log.WriteFailed = $true
-                Write-MiraLogStream -Level 'Warning' -EventCode 'LOG_WRITE_FAILED' -ArgumentList @($lines.Count, $log.Path, $_.Exception.Message) -Target $log.Path
+                [hashtable] $streamParameters = @{
+                    Level        = 'Warning'
+                    ArgumentList = @($lines.Count, $log.Path, $_.Exception.Message)
+                    Target       = $log.Path
+                }
+                Write-MiraLogStream -EventCode 'LOG_WRITE_FAILED' @streamParameters
                 if ($null -ne $stream) {
                     $stream.Dispose()
                 }

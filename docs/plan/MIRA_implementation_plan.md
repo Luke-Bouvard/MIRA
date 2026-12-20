@@ -258,6 +258,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * `ErrorRecord.FullyQualifiedErrorId` starts with the event code. PowerShell appends the name of the command that raised it, as in `SCAN_LOCKED,Start-MiraScan`, so tests compare the part before the first comma.
 * A check across several parameters of a public command, such as `-PrivacyProtocol` without `-PrivacyPassword`, does not fit in a validation attribute. The command does it first and throws an `ArgumentException` with `$PSCmdlet.ThrowTerminatingError()`, category `InvalidArgument`. The text comes from an `ARGUMENT_` key (§5.10), and that key is the error id, as in `ARGUMENT_SNMP_PRIVACY,New-MiraSnmpCredential`. `New-MiraErrorRecord` is only for event codes.
 * `New-MiraErrorRecord` fills three texts from `en-US/Mira.Strings.psd1`: `Exception.Message` holds the message only, so a caller can join several messages into one; `ErrorDetails.Message` holds the message and the remediation, and is what PowerShell shows to the user (a message without a closing period gets one before the remediation); `ErrorDetails.RecommendedAction` holds the remediation.
+* A call that must succeed before the next statement, such as `New-MiraDirectory` before a write, sits in a `try` whose untyped `catch` rethrows with `$PSCmdlet.ThrowTerminatingError($_)`. Without it the function goes on after the refusal (§4.2).
 * Never set `$ErrorActionPreference` globally in module code. Use `-ErrorAction Stop` on the specific call inside `try`.
 * `catch` blocks catch the narrowest exception type that makes sense, and never swallow silently: every `catch` logs or rethrows.
 
@@ -335,7 +336,7 @@ function Get-MiraDevice {
 ```text
 Start-MiraScan -Subnet 10.0.0.0/24
  │
- ├─ 0 Prepare    Get-MiraConfiguration, Lock-MiraDataStore, New-MiraScanContext (ScanId, log queue),
+ ├─ 0 Prepare    Get-MiraConfiguration, Lock-MiraDataStore, New-MiraScanId, Open-MiraLog, New-MiraScanContext,
  │                remember the id of the previous completed scan of the same scope (§5.8, needed by step 8)
  ├─ 1 Scope      Resolve-MiraScope: CIDR → targets, exclusions, size limit, allow-list
  ├─ 2 ICMP       Invoke-MiraIcmpProvider        (parallel, throttled)
@@ -349,6 +350,8 @@ Start-MiraScan -Subnet 10.0.0.0/24
  ├─ 9 Report     Export-MiraHtmlReport, Export-MiraCsvReport (§5.9)
  └─ 10 Finish    Sync-MiraLog, Unlock-MiraDataStore, return Mira.ScanSummary
 ```
+
+The order of step 0 matters: the lock is taken before the log is opened, because `Lock-MiraDataStore` creates and checks the data root that the log is written in. `New-MiraScanContext` only builds the object, from the id of `New-MiraScanId` and the queue that `Open-MiraLog` returns. Step 1 fills its `Scope`.
 
 Every phase updates `Write-Progress` (activity "MIRA scan", status such as "Step 4 of 10: SNMP", percentage) and writes a `*_STARTED` and `*_COMPLETED` log entry with duration. The whole body runs in `try/finally` so that the lock is released, the log is flushed and `Write-Progress -Completed` runs even after Ctrl+C. A cancelled scan writes `SCAN_CANCELLED` and **no snapshot**.
 
@@ -407,6 +410,10 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 
 **`Mira.Interface`**: `IfIndex`, `Name` (`ifName`), `Description` (`ifDescr`), `Alias` (`ifAlias`), `Type` (`ifType`), `MacAddress`, `SpeedMbps` (`ifHighSpeed`), `AdminStatus`, `OperStatus`.
 
+* `Type` is the ifType number, 1 or higher. An unfamiliar number is kept, because IANA keeps adding types.
+* The statuses are names, because RFC 2863 fixes both lists. `AdminStatus`: `Up`, `Down`, `Testing`. `OperStatus`: the same three, `Unknown`, `Dormant`, `NotPresent`, `LowerLayerDown`.
+* A value the device did not give is `$null`, never `Unknown`, which is an answer of the device. A status outside its list and a `Type` below 1 also become `$null`, with one `SNMP_DECODE_ERROR` per device and column.
+
 **`Mira.Link`**: `Id`, `SourceId`, `SourcePort`, `TargetId`, `TargetPort`, `Kind` (`Lldp` or `Subnet`), `Discovered` (event source).
 
 **`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `Exclude`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`.
@@ -416,6 +423,8 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 **`Mira.DeviceChange`**: `ChangeType` (`Added`, `Removed`, `Changed`), `DeviceId`, `DisplayName`, `Properties` (array of `@{ Name; Old; New }`).
 
 **`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
+
+**`Mira.ScanContext`**: `ScanId`, `Config`, `Credentials` (`Mira.SnmpCredential[]`, in the order to try them), `LogQueue`, `Scope` (the `Mira.Scope` of `Resolve-MiraScope`, `$null` until step 1 of the scan). It lives in memory for one scan and is never written to a file, because it holds the credentials.
 
 **Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper, `Assert-MiraScanId` (§4.2). `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
 
@@ -474,7 +483,7 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 
 **Contract** (verified by `tests/Contract/Provider.Contract.Tests.ps1`, run against every registered provider with mocked transport):
 
-* Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, scope checker).
+* Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, resolved scope; §5.3). The scope is data: a provider passes it to `Test-MiraTargetInScope`, the single check (§5.12).
 * Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias.
 * Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
 * Must never throw for a single failing target: per-target failures become log entries plus a device `Errors` entry.
@@ -733,7 +742,7 @@ ICMP worker for the `Ping` method, per item:
 * Format: JSON Lines, one object per line: `ts` (ISO 8601 UTC), `level`, `scanId`, `event`, `message`, and optional `target`, `provider`, `durationMs`, `data`.
 * **One writer**: `Write-MiraLog` and workers only enqueue into a `ConcurrentQueue[hashtable]`. `Sync-MiraLog` drains the queue into one `StreamWriter` for the whole scan (UTF-8 without BOM, LF line ends). It runs between phases, every 500 ms inside long phases (from the progress loop), and in the `finally` block.
 * **The log of a scan** is module state (P1.4). `Open-MiraLog -ScanId -Level` starts it and returns the queue, which the scan context and every work item carry. `Close-MiraLog` runs a last sync and closes the file, in the `finally` block of the scan, also when that sync fails. Outside a scan `Write-MiraLog` only mirrors to the streams.
-* **The file**: `logs/<yyyyMMdd>/<ScanId>.jsonl`, with the UTC date of the scan id. The first write opens it with `CreateNew` (mode 600 on Unix, §5.7), so a file or link already there under that name fails instead of being followed. It stays open until `Close-MiraLog`, so later lines go to the file MIRA created, whatever happens to its name. Every sync flushes. When the file cannot be opened or written, MIRA warns once with `LOG_WRITE_FAILED`, drops the entries and goes on. The file is not opened again by its name, so the rest of the scan only goes to the streams. A new log folder that is not private still stops the scan with `STORAGE_FOLDER_UNSAFE` (§5.7).
+* **The file**: `logs/<yyyyMMdd>/<ScanId>.jsonl`, with the UTC date of the scan id. The first write opens it with `CreateNew` (mode 600 on Unix, §5.7), so a file or link already there under that name fails instead of being followed. It stays open until `Close-MiraLog`, so later lines go to the file MIRA created, whatever happens to its name. Every sync flushes. When the file cannot be opened or written, MIRA warns once with `LOG_WRITE_FAILED`, drops the entries and goes on. The file is not opened again by its name, so the rest of the scan only goes to the streams. A new log folder that is not private still stops the scan with `STORAGE_FOLDER_UNSAFE` (§5.7). After that, or any other error before the file is open, the file is not opened again in that scan: a later sync would find the refused folder in place and write in it.
 * `Logging.Level` filters the file only: entries below it are not written, and they are still mirrored.
 * Mirroring to streams: `Debug` → `Write-Debug`, `Information` → `Write-Verbose`, `Warning` → `Write-Warning`, `Error` → `Write-Error` (non-terminating). `Write-MiraLog` mirrors at once, `Sync-MiraLog` mirrors the entries of workers. Control and format characters (`\p{Cc}`, `\p{Cf}`) in arguments and the target are shown as `\uXXXX`, in the streams and in the file, so a device name cannot drive or reorder the terminal.
 * Redaction (defense in depth): `data` keys matching `(?i)pass|secret|community|token|key|credential` are replaced by `"[redacted]"`, also in nested sections, lists and dictionary pairs. An exception in `data` becomes its type and message, without the stack trace. Any other object that is not a section, list, string, number, Boolean, enum, date, time span or GUID becomes its type name, and data nested deeper than 8 levels becomes `"[truncated]"`. The canary test (§7.6) is the real guarantee.
@@ -779,8 +788,35 @@ ICMP worker for the `Ping` method, per item:
 }
 ```
 
-* User overrides: `mira.config.psd1` in the data root, or `-ConfigPath`. Loaded with `Import-PowerShellDataFile` (no code execution), deep-merged over defaults.
-* `Test-MiraConfiguration` validates types and ranges and reports the full key path in errors (`Snmp.TimeoutMs must be between 100 and 60000, got 0`). Invalid config is fatal: `CONFIG_INVALID`. `Snmp.DeviceTimeBudgetSeconds` accepts 1 to 3600; 0 is invalid, so a typo cannot turn the budget off.
+* User overrides: `mira.config.psd1` in the data root, or `-ConfigPath`. Loaded with `Import-PowerShellDataFile` (no code execution), deep-merged over defaults. `Get-MiraConfiguration` returns a `[hashtable]`, not a `Mira.*` object: it is internal and has the shape of the file.
+* `Test-MiraConfiguration` validates types and ranges and reports the full key path in errors (`Snmp.TimeoutMs must be between 100 and 60000, got 0`). Invalid config is fatal: `CONFIG_INVALID`. The limits:
+
+| Key | Accepts |
+|---|---|
+| `SchemaVersion` | 1 |
+| `Parallel`, `Arp.Enabled` | Boolean |
+| `Scope.MaxAddresses` | 1 to 16777216 |
+| `Icmp.Method` | `PingAsync`, `Ping` or `TestConnection` |
+| `Icmp.TimeoutMs`, `Snmp.ProbeTimeoutMs`, `Snmp.TimeoutMs` | 100 to 60000 |
+| `Icmp.ThrottleLimit` | 1 to 1024 |
+| `Snmp.Port` | 1 to 65535 |
+| `Snmp.ProbeThrottleLimit`, `Snmp.ThrottleLimit` | 1 to 256 |
+| `Snmp.Retries` | 0 to 10 |
+| `Snmp.BackoffBaseMs` | 0 to 10000 |
+| `Snmp.MaxRepetitions` | 1 to 100 |
+| `Snmp.DeviceTimeBudgetSeconds` | 1 to 3600. 0 is invalid, so a typo cannot turn the budget off |
+| `Snmp.DiscoveryPasses` | 1 to 5 |
+| `Topology.CoreDevices` | Zero or more texts that are not empty |
+| `Storage.Backend` | `Json` |
+| `Storage.SnapshotRetention` | 0 to 100000 |
+| `Logging.Level` | `Debug`, `Information`, `Warning` or `Error` |
+| `Logging.RetentionDays` | 1 to 3650 |
+| `Report.Formats` | One or more of `Html` and `Csv`, no repeats |
+| `Diff.Properties` | One or more of the names in the defaults above, no repeats |
+
+* Integers must be whole numbers, not text such as `'2000'`. A list setting also accepts a single value.
+* A key MIRA does not know gives a `CONFIG_UNKNOWN_KEY` warning with its full key path and is left out of the merged configuration. It does not make the configuration invalid.
+* Text given where a number, a Boolean or a section belongs is named in the error by its type only, never by its value: it could be a secret in the wrong place.
 * SNMP throttle is deliberately lower than ICMP throttle to avoid overloading weak devices.
 * `Invoke-MiraWithRetry`: attempts = 1 + `Retries`, delay `BackoffBaseMs * 2^n` plus random jitter of up to 100 ms. Inside parallel workers the same logic is inlined (module functions are not available there).
 
@@ -1212,7 +1248,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2); the factory of `Mira.Target` (§5.6) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item and the throttle limit, in both modes (§5.6) |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2); the factory of `Mira.Target` (§5.6); `Sync-MiraLog` refuses a `Target` or `Provider` of a worker entry that is not text, as a MIRA bug, like `Assert-MiraLogArgument` does for arguments (§5.10) | M | Contract suite runs against a dummy provider; a worker entry with an exception as `Target` or `Provider` throws, and none of its text reaches the log or the streams; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item and the throttle limit, in both modes (§5.6) |
 | P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
 | P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
 
@@ -1221,7 +1257,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P3.1 | `SnmpWalk` worker (probe and walk modes, v2c and v3, retries, budget) returning plain varbinds | M | Smoke test against the PoC lab; unit tests mock `Invoke-MiraWorker` |
-| P3.2 | Parsers: system group, `sysServices`, ifTable + ifXTable join on index, ipAddrTable, ipForwarding, bridge base address, ENTITY-MIB chassis (class 3) model and serial | M | Fixture tests, including missing columns and odd encodings |
+| P3.2 | Parsers: system group, `sysServices`, ifTable + ifXTable join on index (type and status values as in §5.3), ipAddrTable, ipForwarding, bridge base address, ENTITY-MIB chassis (class 3) model and serial | M | Fixture tests, including missing columns and odd encodings |
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
 | P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |

@@ -46,7 +46,7 @@ MIRA scans the subnets a sysadmin specifies, builds an inventory, merges data fr
 | M1 | Discovery inside given subnets: parallel ICMP sweep, local ARP/neighbor table, router ARP tables over SNMP | P2, P3, P9 |
 | M2 | SNMP v2c and v3: name, model, OS description, interfaces, uptime, LLDP neighbors | P3 |
 | M3 | One identity per device (LLDP chassis ID or MAC, IP as last resort), all sources merged on it | P5 |
-| M4 | History: JSON snapshot per scan with version field, comparison between any two scans (default: last two) | P6 |
+| M4 | History: JSON snapshot per scan with version field, comparison between any two scans (default: the last two of the same scope, §5.8) | P6 |
 | M5 | Self-contained HTML report with interactive topology, search, filter, changes; CSV export; hierarchical levels from LLDP with fallback to free layout | P7, P8 |
 | M6 | Throttling, timeouts, structured logging, comment-based help, Pester tests, CI | P1, all |
 
@@ -335,7 +335,7 @@ function Get-MiraDevice {
 Start-MiraScan -Subnet 10.0.0.0/24
  │
  ├─ 0 Prepare    Get-MiraConfiguration, Lock-MiraDataStore, New-MiraScanContext (ScanId, log queue),
- │                remember the id of the previous completed scan (needed by step 8)
+ │                remember the id of the previous completed scan of the same scope (§5.8, needed by step 8)
  ├─ 1 Scope      Resolve-MiraScope: CIDR → targets, exclusions, size limit, allow-list
  ├─ 2 ICMP       Invoke-MiraIcmpProvider        (parallel, throttled)
  ├─ 3 Local ARP  Invoke-MiraArpProvider         (Windows: Get-NetNeighbor, Linux: ip -j neigh, macOS: arp -an)
@@ -344,7 +344,7 @@ Start-MiraScan -Subnet 10.0.0.0/24
  ├─ 5 Merge      Merge-MiraDevice               identity resolution (§5.4)
  ├─ 6 Topology   New-MiraTopology               LLDP links + Resolve-MiraTopologyLevel (§5.5)
  ├─ 7 Persist    Save-MiraSnapshot              storage contract (§5.7), atomic write
- ├─ 8 Diff       Compare-MiraSnapshot           against previous completed scan (§5.8)
+ ├─ 8 Diff       Compare-MiraSnapshot           against that scan, skipped without one (§5.8)
  ├─ 9 Report     Export-MiraHtmlReport, Export-MiraCsvReport (§5.9)
  └─ 10 Finish    Sync-MiraLog, Unlock-MiraDataStore, return Mira.ScanSummary
 ```
@@ -359,7 +359,7 @@ Every phase updates `Write-Progress` (activity "MIRA scan", status such as "Step
 | `New-MiraSnmpCredential` | Build a credential object for v2c or v3 | parameter sets `V2c` (`-Community`) and `V3` (`-UserName`, `-AuthProtocol`, `-AuthPassword`, `-PrivacyProtocol`, `-PrivacyPassword`) | `Mira.SnmpCredential` |
 | `Get-MiraScan` | List or get scans | `-ScanId`, `-First` | `Mira.ScanSummary` |
 | `Get-MiraDevice` | Devices of a scan | `-ScanId`, `-Name`, `-IPAddress`, `-Level` | `Mira.Device` |
-| `Compare-MiraScan` | Diff between any two scans | `-ReferenceScanId`, `-DifferenceScanId` (default: last two) | `Mira.ScanDiff` |
+| `Compare-MiraScan` | Diff between any two scans | `-ReferenceScanId`, `-DifferenceScanId` (default: the last two of the same scope, §5.8) | `Mira.ScanDiff` |
 | `Export-MiraReport` | (Re)generate report for a scan | `-ScanId`, `-CompareToScanId`, `-Format Html,Csv`, `-Path`, `-Open`, `-UseCulture`, `-Language` | `System.IO.FileInfo` |
 | `Get-MiraLog` | Read structured log | `-ScanId`, `-Level`, `-EventCode` | `Mira.LogEntry` |
 
@@ -408,7 +408,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`. Pr
 
 **`Mira.Link`**: `Id`, `SourceId`, `SourcePort`, `TargetId`, `TargetPort`, `Kind` (`Lldp` or `Subnet`), `Discovered` (event source).
 
-**`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`.
+**`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `Exclude`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`.
 
 **`Mira.ScanDiff`**: `ReferenceScanId`, `DifferenceScanId`, `Added` (`Mira.DeviceChange[]`), `Removed`, `Changed`, `LinksAdded`, `LinksRemoved`.
 
@@ -643,7 +643,7 @@ ICMP worker for the `Ping` method, per item:
 * MIRA never changes a folder that already exists. When `MIRA_HOME` names an existing folder that is not private, MIRA on Unix warns once per path and session with `STORAGE_ROOT_EXPOSED`. Not private means: other users can read or write it, another user owns it, or a symbolic link on the way to it, at any hop of a chain, belongs to another user. Owners are named with their user id, because an id without a passwd entry has no name. `about_Mira` says that the parent folders of `MIRA_HOME` and macOS ACLs are not checked.
 * **Check after create**: `CreateDirectory` also succeeds when the folder, or a link with its name, already exists. In a shared parent such as `/tmp`, another user can create it between MIRA's existence check and the create. So right after creating a folder, MIRA reads it without following links. If it is a link, belongs to another user or has any group or other bit, MIRA fails with `STORAGE_FOLDER_UNSAFE`. Code that writes under the data root first creates the root with `New-MiraDirectory -Path (Get-MiraDataRoot)` and then calls `Get-MiraDataRoot` again, so a root that another user created in between is reported before the first write.
 * **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
-* **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans.
+* **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans of each scope (§5.8), so a scan keeps its reference when the user scans several subnets in turn.
 
 **Storage contract** (`Storage/Json.ps1` registers with `Register-MiraStorage -Name 'Json'`): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
 
@@ -667,11 +667,15 @@ ICMP worker for the `Ping` method, per item:
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
 * The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches it writes only the real error, with a JSON pointer to the value (PoC 5).
 * Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
-* `List` reads only the header fields and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it.
+* `List` reads only the header fields, `Parameters` (for the scope, §5.8) and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it.
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
 
+* **Which scans are compared.** Comparing scans of different subnets shows every device as removed or added, which says nothing about the network. So the reference of a scan is the most recent earlier completed scan of the **same scope**: the same set of `Parameters.Subnets` and the same set of `Parameters.Exclude`. Order and repeats do not matter. One private helper finds it for every command:
+  * `Start-MiraScan` and `Export-MiraReport` without `-CompareToScanId` use it. Without a reference there is no diff: MIRA logs `DIFF_NO_REFERENCE`, and the report says that this is the first scan of this scope.
+  * `Compare-MiraScan` without ids takes the latest scan and its reference. With only `-DifferenceScanId` it takes the reference of that scan.
+  * Scans that the user names are always compared. When their scopes differ, MIRA warns with `DIFF_SCOPE_MISMATCH` that devices can show as added or removed only because the scope changed.
 * `Compare-MiraSnapshot` builds a dictionary of reference devices by `Id` and by every strong alias.
 * Matching order for each device of the newer scan: same `Id`; else a shared strong alias; else, only if the device has no strong alias, the same IP with a reference device that also has no strong alias. Several candidates: the one with most shared aliases, plus `DIFF_AMBIGUOUS_MATCH`.
 * A host that changed IP but kept its MAC is **Changed**, not Removed plus Added.
@@ -715,7 +719,7 @@ ICMP worker for the `Ping` method, per item:
 * A subnet list next to the topology has an open and close button per subnet, reachable with the keyboard. A double-click on a subnet node does the same. Opening adds the subnet's endpoints and their edges to the `DataSet`, closing removes them. An endpoint linked to several subnet nodes is added once and stays while any of its subnets is open.
 * vis-network's own clustering is not used: its hierarchical layout still counts the nodes hidden in clusters, and a single layout refresh for several clusters needs an argument that vis-network does not document.
 
-**Features**: header with scan metadata and counts, topology (above), device table with free-text search and filters (level, role, source, subnet, changed only), changes panel (added, removed, changed with old and new values), errors panel (unreachable SNMP, timeouts). Timestamps are stored in UTC and shown in the viewer's local time.
+**Features**: header with scan metadata and counts, topology (above), device table with free-text search and filters (level, role, source, subnet, changed only), changes panel (added, removed, changed with old and new values, or that this is the first scan of this scope, §5.8), errors panel (unreachable SNMP, timeouts). Timestamps are stored in UTC and shown in the viewer's local time.
 
 **CSV export**:
 
@@ -1245,10 +1249,10 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
-| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; `List` skips, and retention never removes, a file with a bad name (trailing newline, uppercase hex), a header `ScanId` that differs from its name, or a header field of the wrong type (`"StartedAt": {}`); `Remove` rejects an id that fails the §5.3 check |
+| P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header, parameters and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; `List` skips, and retention never removes, a file with a bad name (trailing newline, uppercase hex), a header `ScanId` that differs from its name, or a header field of the wrong type (`"StartedAt": {}`); `Remove` rejects an id that fails the §5.3 check; with two scopes scanned in turn, retention keeps the two latest scans of each |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
-| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest two scans; meaningful message when fewer than two exist (`DIFF_NO_REFERENCE`); a test checks that every public `-ScanId` parameter uses the §5.3 pattern and options, so later commands are covered too |
+| P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest scan and the previous one of the same scope (§5.8), also when scans of another scope lie in between and when the subnets come in another order; meaningful message when there is none (`DIFF_NO_REFERENCE`); two named scans of different scopes are compared with a `DIFF_SCOPE_MISMATCH` warning; a test checks that every public `-ScanId` parameter uses the §5.3 pattern and options, so later commands are covered too |
 | P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the expected changes | M | Green |
 
 ### Phase 7: Topology
@@ -1430,7 +1434,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |
 | Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED`, `STORAGE_ROOT_EXPOSED` (Warning), `STORAGE_FOLDER_UNSAFE` (Error) |
-| Diff | `DIFF_NO_REFERENCE`, `DIFF_AMBIGUOUS_MATCH` |
+| Diff | `DIFF_NO_REFERENCE`, `DIFF_SCOPE_MISMATCH` (Warning), `DIFF_AMBIGUOUS_MATCH` |
 | Report | `REPORT_WRITTEN`, `REPORT_TEMPLATE_MISSING`, `CSV_WRITTEN` |
 | Logging | `LOG_WRITE_FAILED`, `LOG_PRUNE_FAILED` |
 

@@ -557,3 +557,68 @@ function New-MiraScanContext {
         Scope       = $Scope
     }
 }
+
+function New-MiraScope {
+    <#
+    .SYNOPSIS
+        Builds the Mira.Scope object: the addresses that a scan may contact.
+
+    .DESCRIPTION
+        Only Resolve-MiraScope calls it: it checks the subnets, applies the exclusions and enforces
+        the size limit (plan section 5.12). Test-MiraTargetInScope relies on ranges that are sorted
+        and do not overlap.
+
+    .PARAMETER Subnet
+        The subnets as the user gave them.
+
+    .PARAMETER Exclude
+        The exclusions as the user gave them.
+
+    .PARAMETER Range
+        Objects with First and Last, the numbers of the first and last address, sorted and without
+        overlap. May be empty.
+
+    .PARAMETER AddressCount
+        The number of addresses in the ranges.
+
+    .EXAMPLE
+        New-MiraScope -Subnet '198.18.1.5' -Exclude @() -Range ([pscustomobject]@{ First = 3323068677; Last = 3323068677 }) -AddressCount 1
+
+        Builds a scope of one address.
+
+    .EXAMPLE
+        New-MiraScope -Subnet $Subnet -Exclude $Exclude -Range $ranges.ToArray() -AddressCount $addressCount
+
+        Builds the scope at the end of Resolve-MiraScope.
+
+    .OUTPUTS
+        Mira.Scope
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Scope')]
+    param(
+        [Parameter(Mandatory)]
+        [string[]] $Subnet,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]] $Exclude,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [pscustomobject[]] $Range,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, 4294967296)]
+        [long] $AddressCount
+    )
+
+    [pscustomobject]@{
+        PSTypeName   = 'Mira.Scope'
+        Subnets      = [string[]]@($Subnet)
+        Exclude      = [string[]]@($Exclude)
+        Ranges       = [object[]]@($Range)
+        AddressCount = $AddressCount
+    }
+}

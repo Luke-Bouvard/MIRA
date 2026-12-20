@@ -8,6 +8,8 @@
     LOG_PRUNE_FAILED      = 'Warning'
     LOG_WRITE_FAILED      = 'Warning'
     SCAN_LOCKED           = 'Error'
+    SCOPE_EXCLUDED        = 'Information'
+    SCOPE_TOO_LARGE       = 'Error'
     STORAGE_FOLDER_UNSAFE = 'Error'
     STORAGE_ROOT_EXPOSED  = 'Warning'
 }

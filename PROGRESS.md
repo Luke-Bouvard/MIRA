@@ -10,7 +10,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | Phase | Gate | Date | Notes |
 |---|---|---|---|
 | 0 Foundations and PoCs | Passed | 2026-12-14 | CI green on `main` (run 49324938008, Ubuntu and Windows), six PoC records, real hashes for the shipped components in `dependencies.psd1`, no fallback taken, P0.5 plan changes applied in #12 |
-| 1 Core infrastructure | Open | | |
+| 1 Core infrastructure | Passed | 2026-12-20 | CI green on `main` (run 50639799002, Ubuntu and Windows), every acceptance criterion of P1.1 to P1.9 covered by passing tests, `/verify` green on `main` (911 tests, core coverage 97.5 %) |
 | 2 ICMP and local ARP | Open | | |
 | 3 SNMP provider | Open | | |
 | 4 Lab and first integration test | Open | | |
@@ -284,3 +284,4 @@ Answers from the human, newest last.
 | 2026-12-20 | P1.9 | §5.6 allows `AuthNoPriv` "with a warning", but names no event code and no place. Where does the warning come from? | `New-MiraSnmpCredential` warns when the credential is made, with the new code `SNMP_NO_PRIVACY` (Warning). The user then also sees it when they forgot the privacy password. Appendix B addition requested in the P1.9 PR |
 | 2026-12-20 | P1.9 | `Mira.SnmpCredential` has a `Name` (§5.3), but §5.2 lists no parameter for it. Where does it come from? | An optional `-Name` in both parameter sets. The default is the user name for v3 and `V2c` for v2c. §5.2 wording requested in the P1.9 PR |
 | 2026-12-20 | P1.9 | Do `-AuthProtocol` and `-PrivacyProtocol` have default values? | No. `-AuthProtocol` is mandatory for v3. `-PrivacyProtocol` and `-PrivacyPassword` go together: one without the other is an error, and leaving out both gives `AuthNoPriv` |
+| 2026-12-20 | Gate 1 | The Phase 1 gate report shows every criterion met: CI green on `main` (run 50639799002), passing tests for every acceptance criterion of P1.1 to P1.9, `/verify` green on `main`. Mark the gate Passed? | Yes |

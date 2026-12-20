@@ -95,4 +95,11 @@ Describe 'Assert-MiraSubnet' {
         $message.Contains('a\u001B[31m') | Should-BeTrue
         $message.Contains([string][char]0x1B) | Should-BeFalse
     }
+
+    It 'never returns $true for input that is not valid when errors are silenced' {
+        # SilentlyContinue and Ignore also silence throw: the function then goes on after it.
+        $result = Invoke-MiraInNewProcess -Command 'foreach ($preference in @("SilentlyContinue", "Ignore")) { foreach ($value in @("198.18.1.5/24", "junk")) { [bool](Assert-MiraSubnet -Value $value -ErrorAction $preference) } }'
+
+        $result.Output | Should-Be 'False False False False'
+    }
 }

@@ -39,6 +39,8 @@ function Assert-MiraSubnet {
         [string] $Value
     )
 
+    # One if statement with $true in its last branch: -ErrorAction SilentlyContinue also silences throw,
+    # and the function then goes on after it.
     [pscustomobject] $subnet = ConvertFrom-MiraSubnet -Value $Value
     if ($null -eq $subnet) {
         # Control and format characters are shown as \uXXXX, as in the log (plan section 5.10).
@@ -46,13 +48,13 @@ function Assert-MiraSubnet {
         [string] $message = Get-MiraString -Key 'ARGUMENT_SUBNET' -Part Message -ArgumentList $shown
         [string] $remediation = Get-MiraString -Key 'ARGUMENT_SUBNET' -Part Remediation
         throw [System.ArgumentException]::new("$message $remediation")
-    }
-    if ($subnet.Address -ne $subnet.First) {
+    } elseif ($subnet.Address -ne $subnet.First) {
         [string] $network = '{0}/{1}' -f (ConvertTo-MiraIpAddress -Number $subnet.First), $subnet.PrefixLength
         [string] $address = ConvertTo-MiraIpAddress -Number $subnet.Address
         [string] $message = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotNetworkAddress' -Part Message -ArgumentList $Value
         [string] $remediation = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotNetworkAddress' -Part Remediation -ArgumentList $Value, $network, $address
         throw [System.ArgumentException]::new("$message $remediation")
+    } else {
+        $true
     }
-    $true
 }

@@ -52,6 +52,11 @@ Describe 'Test-MiraTargetInScope' {
         @{ Reason = 'a host name'; Address = 'core1' }
         @{ Reason = 'a subnet'; Address = '198.18.1.1/32' }
         @{ Reason = 'an address with a leading zero'; Address = '198.18.1.01' }
+        @{ Reason = 'a list with one address in scope'; Address = @('198.18.1.1') }
+        @{ Reason = 'a list of addresses'; Address = @('198.18.1.1', '203.0.113.1') }
+        @{ Reason = 'an empty list'; Address = @() }
+        @{ Reason = 'a hashtable'; Address = @{ Address = '198.18.1.1' } }
+        @{ Reason = 'a number'; Address = 3323068673 }
     ) {
         $result = Test-TestTarget -Address $Address
 
@@ -72,6 +77,40 @@ Describe 'Test-MiraTargetInScope' {
 
         Should-HaveType -Actual $result -Expected ([bool])
         $result | Should-BeFalse
+    }
+
+    It 'never lets a caller without a try reach <Reason>' -ForEach @(
+        @{ Reason = 'a list of addresses'; Setup = '$address = @("203.0.113.1", "203.0.113.2")' }
+        @{ Reason = 'a hashtable'; Setup = '$address = @{ Address = "198.18.1.1" }' }
+        @{ Reason = 'an address without a scope'; Setup = '$scope = $null' }
+        @{ Reason = 'an address with a scope that has no ranges'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope" }' }
+        @{ Reason = 'an address with a scope whose ranges are $null'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = $null }' }
+        @{ Reason = 'an address with a scope whose range has no end'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = @([pscustomobject]@{ First = 0 }) }' }
+    ) {
+        # Pester runs a test inside a try, which hides this problem. A PowerShell instance of its own
+        # has none, and unlike a new process it can be stopped when the check never ends.
+        $manifest = (Get-Module -Name $MiraModuleName).Path -replace '\.psm1\z', '.psd1'
+        $instance = [powershell]::Create()
+        try {
+            $null = $instance.AddScript(@"
+Import-Module -Name '$manifest'
+& (Get-Module -Name '$MiraModuleName') {
+    foreach (`$preference in @('Continue', 'SilentlyContinue', 'Ignore')) {
+        `$address = '198.18.1.1'
+        `$scope = Resolve-MiraScope -Subnet '198.18.1.0/24' -MaxAddressCount 254
+        $Setup
+        if (-not (Test-MiraTargetInScope -Address `$address -Scope `$scope -ErrorAction `$preference)) { "skipped"; continue }
+        "contacted"
+    }
+}
+"@)
+            $running = $instance.BeginInvoke()
+            $running.AsyncWaitHandle.WaitOne(20000) | Should-BeTrue
+            Should-BeCollection -Actual @($instance.EndInvoke($running)) -Expected @('skipped', 'skipped', 'skipped')
+        } finally {
+            $instance.Stop()
+            $instance.Dispose()
+        }
     }
 
     It 'agrees with the addresses of the scope' {

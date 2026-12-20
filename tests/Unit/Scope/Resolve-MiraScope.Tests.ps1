@@ -119,6 +119,7 @@ Describe 'Resolve-MiraScope' {
         }
 
         It 'does not suggest a limit that the configuration refuses' {
+            $highest = InModuleScope $MiraModuleName { (Get-Command -Name 'Resolve-MiraScope').Parameters['MaxAddressCount'].Attributes.Where({ $_ -is [System.Management.Automation.ValidateRangeAttribute] })[0].MaxRange }
             $failure = InModuleScope $MiraModuleName {
                 try { Resolve-MiraScope -Subnet '0.0.0.0/0' -MaxAddressCount 65536 } catch { $_ }
             }
@@ -126,7 +127,7 @@ Describe 'Resolve-MiraScope' {
             $failure.FullyQualifiedErrorId | Should-Be 'SCOPE_TOO_LARGE,Resolve-MiraScope'
             $failure.Exception.Message | Should-BeLikeString '*4294967294 addresses*'
             $failure.ErrorDetails.RecommendedAction.Contains('MaxAddresses =') | Should-BeFalse
-            $failure.ErrorDetails.RecommendedAction | Should-BeLikeString '*16777216*'
+            $failure.ErrorDetails.RecommendedAction | Should-BeLikeString "*cannot be higher than $highest.*"
         }
 
         It 'uses the highest limit that Test-MiraConfiguration accepts' {
@@ -183,6 +184,14 @@ Describe 'Resolve-MiraScope' {
         }
     }
 
+    Context 'Silenced errors' {
+        It 'returns no scope for any refusal under SilentlyContinue and Ignore' {
+            $result = Invoke-MiraInNewProcess -Command 'foreach ($preference in @("SilentlyContinue", "Ignore")) { foreach ($case in @(@{ Subnet = "198.18.1.5/24" }, @{ Subnet = "198.18.1.0/24"; Exclude = "198.18.1.5/24" }, @{ Subnet = "198.18.0.0/16" })) { $scope = $null; $scope = Resolve-MiraScope @case -MaxAddressCount 300 -ErrorAction $preference; $null -eq $scope } }'
+
+            $result.Output | Should-Be 'True True True True True True'
+        }
+    }
+
     Context 'The log entry' {
         It 'logs once how many addresses the exclusions leave out' {
             InModuleScope $MiraModuleName {
@@ -191,7 +200,7 @@ Describe 'Resolve-MiraScope' {
 
                 Should -Invoke Write-MiraLog -Times 1 -Exactly
                 # 198.18.1.0 is no target, so 127 of the 128 addresses of the /25 count, plus one.
-                Should -Invoke Write-MiraLog -Times 1 -Exactly -ParameterFilter { $EventCode -eq 'SCOPE_EXCLUDED' -and $ArgumentList[0] -eq 128 }
+                Should -Invoke Write-MiraLog -Times 1 -Exactly -ParameterFilter { $EventCode -eq 'SCOPE_EXCLUDED' -and $ArgumentList[0] -eq 128 -and $ArgumentList[1] -eq 126 }
             }
         }
 
@@ -209,7 +218,7 @@ Describe 'Resolve-MiraScope' {
                 Resolve-MiraScope -Subnet '198.18.1.0/24' -Exclude '198.18.1.7' -MaxAddressCount 65536 -Verbose 4>&1 | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] }
             }
 
-            "$verbose" | Should-BeLikeString '*left out of the scan: 1.*'
+            "$verbose" | Should-BeLikeString '*left out of the scan: 1.*left to scan: 253.*'
         }
     }
 }

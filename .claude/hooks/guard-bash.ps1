@@ -36,6 +36,16 @@ function Get-FirstWord {
     ($s -split '\s+', 2)[0]
 }
 
+function Get-ProtectedWriteReason {
+    # Harness files have no agent route at all; the approval-gated files do.
+    param([string] $Text)
+    $ownedNames = '(\.claude|\.devcontainer|\.vscode|\.git/hooks|\.git/config|docs/harness\.md|CLAUDE\.md)'
+    if ($Text -match ('(?i)(^|[\s''"=/:(,>])' + $ownedNames + '(?=$|[/\s''"),;])')) {
+        return "Shell writes to harness files, .git/hooks, .git/config and .vscode/ are not allowed, and the Edit and Write tools are denied for them too. Propose the change in the PR under 'Harness suggestions'."
+    }
+    'Shell writes to the plan, dependency, analyzer, CI workflow and expected test count files are not allowed. Make the change with the Edit or Write tool, which asks the human for approval on the plan, dependency, analyzer and workflow files, or propose it in the PR.'
+}
+
 try {
     Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath 'HookCommon.psm1') -Force
     $hook = Read-HookInput
@@ -44,8 +54,36 @@ try {
     $projectDir = Get-ProjectDir -HookInput $hook
 
     $reasons = [System.Collections.Generic.List[string]]::new()
+    # Files the shell may not write (rule 8).
+    $protectedNames = '(\.claude|\.devcontainer|\.vscode|\.git/hooks|\.git/config|docs/plan|docs/harness\.md|CLAUDE\.md|build/dependencies\.psd1|lab/requirements\.txt|\.github/workflows|build/PSScriptAnalyzerSettings\.psd1|tests/expected-test-count\.txt)'
+    $protected = '(?i)(^|[\s''"=/:(,])' + $protectedNames + '(?=$|[/\s''"),;])'
+    $protectedTarget = '(?i)^[''"]?(.*/)?' + $protectedNames + '(?=$|[/''"])'
+    $writeVerb = '(?i)((?<![\w-])(tee|sed\s+-i\S*|perl\s+-\S*i|mv|cp|rm|unlink|truncate|chmod|chown|ln|touch|dd|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Rename-Item|Clear-Content)(?![\w-])|git\s+(rm|mv|checkout|restore)\b|\]::(Move|Copy|Delete|Create|Replace|OpenWrite|WriteAll\w*|AppendAll\w*|CreateSymbolicLink)\b|\bopen\s*\([^)]*,\s*[''"][wax]|\.write_(text|bytes)\s*\(|\b(shutil|os)\.(\w*copy\w*|move|remove|rename|replace|symlink|unlink|rmtree)\b|\s-(delete|fprint\w*)\b)'
+
     # Heredoc bodies (commit messages, PR bodies) are text, not commands: drop them before analysis.
-    $analysed = [regex]::Replace($command, '(?s)<<-?\s*[''"]?(\w+)[''"]?[^\n]*\n.*?\n\s*\1\s*(?=\n|\)|$)', '<<HEREDOC')
+    # A body that an interpreter reads is code and stays. The rest of the opening line always stays,
+    # because a redirect or another command can follow the marker.
+    $interpreter = '^[''"]?(\S*/)?(python[\d.]*|pwsh|powershell|bash|sh|dash|zsh|node|perl|ruby)(\.exe)?[''"]?$'
+    $scriptBodies = [System.Collections.Generic.List[string]]::new()
+    $builder = [System.Text.StringBuilder]::new()
+    $position = 0
+    foreach ($m in [regex]::Matches($command, '(?s)(?<!<)<<(?!<)-?\s*[''"]?(\w+)[''"]?([^\n]*)\n(.*?)\n\s*\1\s*(?=\n|\)|$)')) {
+        # Only the pipeline that holds the heredoc counts, not other commands on the same line.
+        $before = [regex]::Split($command.Substring(0, $m.Index), '&&|\|\||;|\n|\$\(')[-1]
+        $after = [regex]::Split($m.Groups[2].Value, '&&|\|\||;|\)')[0]
+        $isScript = $false
+        foreach ($stage in "$before $after".Split('|')) {
+            $stage = $stage -replace '^[\s({]+', '' -replace '^((sudo|env|nice|timeout\s+\S+)\s+)+', ''
+            if ((Get-FirstWord -Segment $stage) -match $interpreter) { $isScript = $true }
+        }
+        [void]$builder.Append($command, $position, $m.Index - $position).Append('<<HEREDOC').Append($m.Groups[2].Value)
+        if ($isScript) {
+            $scriptBodies.Add($m.Groups[3].Value)
+            [void]$builder.Append("`n").Append($m.Groups[3].Value)
+        }
+        $position = $m.Index + $m.Length
+    }
+    $analysed = $builder.Append($command, $position, $command.Length - $position).ToString()
     $segments = @([regex]::Split($analysed, '\s*(?:&&|\|\||;|\||\r?\n)\s*') | Where-Object { $_.Trim() })
     $readOnlyFirst = '^(grep|egrep|fgrep|rg|cat|less|more|head|tail|wc|ls|find|echo|printf|diff|sort|uniq|awk|Select-String|Get-Content)$'
 
@@ -211,10 +249,6 @@ try {
 
         # 8. Shell writes to human-owned or approval-gated files, also through a symlink, a redirect or a
         #    .NET or Python file API. In the container .claude/ and .devcontainer/ are read-only mounts as well.
-        $protectedNames = '(\.claude|\.devcontainer|\.vscode|\.git/hooks|\.git/config|docs/plan|docs/harness\.md|CLAUDE\.md|build/dependencies\.psd1|lab/requirements\.txt|\.github/workflows|build/PSScriptAnalyzerSettings\.psd1|tests/expected-test-count\.txt)'
-        $protected = '(?i)(^|[\s''"=/:(,])' + $protectedNames + '(?=$|[/\s''"),;])'
-        $protectedTarget = '(?i)^[''"]?(.*/)?' + $protectedNames + '(?=$|[/''"])'
-        $writeVerb = '(?i)((?<![\w-])(tee|sed\s+-i\S*|perl\s+-\S*i|mv|cp|rm|unlink|truncate|chmod|chown|ln|touch|dd|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Rename-Item|Clear-Content)(?![\w-])|git\s+(rm|mv|checkout|restore)\b|\]::(Move|Copy|Delete|Create|Replace|OpenWrite|WriteAll\w*|AppendAll\w*|CreateSymbolicLink)\b|\bopen\s*\([^)]*,\s*[''"][wax]|\.write_(text|bytes)\s*\(|\b(shutil|os)\.(\w*copy\w*|move|remove|rename|replace|symlink|unlink|rmtree)\b|\s-(delete|fprint\w*)\b)'
         $isPureRead = $isReadOnly -and ($segment -notmatch '\s-(delete|exec|execdir|ok|fprint\w*)\b')
         $redirectWrite = $false
         foreach ($m in [regex]::Matches($writeView, '>{1,2}\s*([^\s;&|<>]+)')) {
@@ -223,13 +257,7 @@ try {
         $withoutRedirects = [regex]::Replace($writeView, '>{1,2}\s*[^\s;&|<>]+', ' ')
         $verbWrite = (-not $isPureRead) -and ($withoutRedirects -match $protected) -and ($withoutRedirects -match $writeVerb)
         if ($redirectWrite -or $verbWrite) {
-            # Harness files have no agent route at all; the approval-gated files do.
-            $ownedNames = '(\.claude|\.devcontainer|\.vscode|\.git/hooks|\.git/config|docs/harness\.md|CLAUDE\.md)'
-            if ($writeView -match ('(?i)(^|[\s''"=/:(,>])' + $ownedNames + '(?=$|[/\s''"),;])')) {
-                $reasons.Add("Shell writes to harness files, .git/hooks, .git/config and .vscode/ are not allowed, and the Edit and Write tools are denied for them too. Propose the change in the PR under 'Harness suggestions'.")
-            } else {
-                $reasons.Add('Shell writes to the plan, dependency, analyzer, CI workflow and expected test count files are not allowed. Make the change with the Edit or Write tool, which asks the human for approval on the plan, dependency, analyzer and workflow files, or propose it in the PR.')
-            }
+            $reasons.Add((Get-ProtectedWriteReason -Text $writeView))
         }
 
         # 9. Destructive deletes.
@@ -249,6 +277,13 @@ try {
         # 10. No nested agents or permission bypass.
         if ($first -eq 'claude' -or $segment -match 'dangerously-skip-permissions') {
             $reasons.Add('Starting another Claude Code process from the shell is not allowed.')
+        }
+    }
+
+    # A script often puts the path in a variable on one line and writes on another, so look at the whole body.
+    foreach ($body in $scriptBodies) {
+        if ($body -match $protected -and $body -match $writeVerb) {
+            $reasons.Add((Get-ProtectedWriteReason -Text $body))
         }
     }
 

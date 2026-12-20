@@ -412,3 +412,19 @@ Describe 'New-MiraScanContext' {
         $text.Contains('MIRA-CANARY') | Should-BeFalse
     }
 }
+
+Describe 'New-MiraScope' {
+    It 'keeps lists of one item or none as arrays' {
+        $scope = InModuleScope $MiraModuleName {
+            New-MiraScope -Subnet '198.18.1.5' -Exclude @() -Range ([pscustomobject]@{ First = 3323068677; Last = 3323068677 }) -AddressCount 1
+        }
+
+        $scope.PSObject.TypeNames[0] | Should-Be 'Mira.Scope'
+        Should-BeCollection -Actual @($scope.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'Ranges', 'AddressCount')
+        Should-HaveType -Actual $scope.Subnets -Expected ([string[]])
+        Should-HaveType -Actual $scope.Exclude -Expected ([string[]])
+        Should-HaveType -Actual $scope.Ranges -Expected ([object[]])
+        $scope.Exclude.Count | Should-Be 0
+        $scope.Ranges.Count | Should-Be 1
+    }
+}

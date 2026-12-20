@@ -146,6 +146,20 @@
         Message     = 'Another MIRA scan is using this data store: it holds the lock file ''{0}''.'
         Remediation = 'Wait until the other scan has finished and run the command again. To run two scans at the same time, give each its own data store with MIRA_HOME.'
     }
+    SCOPE_EXCLUDED        = @{
+        Message     = 'Addresses that the exclusions left out of the scan: {0}. Addresses left to scan: {1}.'
+        Remediation = 'If you expected other numbers, check the values given to -Exclude.'
+    }
+    SCOPE_TOO_LARGE       = @{
+        Message     = 'The scan would cover {0} addresses, which is more than the limit of {1}.'
+        Remediation = 'Scan smaller subnets or leave out addresses with -Exclude. To raise the limit, set it in mira.config.psd1 in the data root or in the file given to -ConfigPath: @{{ Scope = @{{ MaxAddresses = {0} }} }}.'
+        Cases       = @{
+            AboveHighestLimit = @{
+                Message     = 'The scan would cover {0} addresses, which is more than the limit of {1}.'
+                Remediation = 'Scan smaller subnets or leave out addresses with -Exclude. The limit, Scope.MaxAddresses in the configuration file, cannot be higher than {2}.'
+            }
+        }
+    }
     STORAGE_FOLDER_UNSAFE = @{
         Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'
         Remediation = 'Another user may have created it first. Remove it, check who can write to its parent folder, and run the command again.'
@@ -182,6 +196,20 @@
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
         Remediation = 'Use an id that Get-MiraScan shows.'
+    }
+    ARGUMENT_SUBNET       = @{
+        Message     = '''{0}'' is not an IPv4 subnet or address.'
+        Remediation = 'Use CIDR notation such as 10.0.0.0/24, or a single address such as 10.0.0.5.'
+        Cases       = @{
+            NotNetworkAddress = @{
+                Message     = '''{0}'' is not a network address.'
+                Remediation = 'Use {1} for the whole subnet or {2} for the single address.'
+            }
+            NotDeviceAddress  = @{
+                Message     = '''{0}'' holds addresses from 224.0.0.0 up, which are multicast, reserved or broadcast addresses and belong to no single device.'
+                Remediation = 'Use the subnet of your devices, such as 10.0.0.0/24, or a single address such as 10.0.0.5.'
+            }
+        }
     }
     TEXT_UNIX_OWNER       = @{
         Message = 'user {0} (uid {1})'

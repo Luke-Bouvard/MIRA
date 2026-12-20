@@ -98,7 +98,8 @@ Comments from a teacher or co-reviewer reach the agent only through you: type wh
 | `.git/` and `.vscode/` are not written directly | Edit guard, Bash guard, settings deny; session context warns about programs in `.git/config` and `.git/hooks` | | | `CLAUDE.md` |
 | No push or commit to `main`, no force push, no tags, no merge | Bash guard | | Ruleset | |
 | Checks pass before the turn ends | Stop gate (fingerprint of the last green `verify.ps1`) | | Required checks | |
-| Coding standards and Pester 6 rules | Post-edit lint (analyzer plus plan rules) | | CI Analyze task | Reviewers |
+| Coding standards and Pester 6 rules | Post-edit lint and `verify.ps1` (analyzer plus plan rules) | | CI Analyze task (analyzer rules only) | Reviewers |
+| Repository files are changed with Write and Edit, not from the shell | Bash guard, for protected files only | | | `CLAUDE.md` |
 | Read-only toward devices | Bash guard blocks `snmpset` | | | Security reviewer |
 | The agent reads no PR comments, reviews or issues | Bash guard blocks comments, reviews, issues and foreign PR lists; settings deny WebFetch on GitHub pages | | Interaction limits | `CLAUDE.md` |
 | Task order, scope, acceptance criteria | | | | `CLAUDE.md`, skills, plan reviewer |
@@ -108,6 +109,7 @@ sudo inside the container is limited to the exact `ip` commands the lab needs on
 ## Limits worth knowing
 
 * The Bash guard reads command text. It catches mistakes and shortcuts, not a determined attempt to hide a command. The firewall and the ruleset are the hard boundaries.
+* The edit hooks do not see files written from the shell. `verify.ps1` runs the same plan rules on the whole repository, so such a file is still checked before a commit. The rules have no exception list: if you approve an exception, change `Find-PlanRuleIssue` in `HookCommon.psm1`.
 * The firewall resolves domain names when the container starts. CDN addresses change. If downloads start to fail, run `sudo /usr/local/bin/init-firewall.sh` or restart the container.
 * The workspace is your host folder. `.claude/` and `.devcontainer/` are read-only in the container, but `.git/` is not, because git needs to write there. Git on the host runs hooks and commands from `.git/config` and `.git/hooks`. The guards and deny rules stop direct writes, the hooks call git with `core.fsmonitor` switched off, and the session context hook warns when either place names a program. Read that warning before you run git for this folder on the host, and prefer running git inside the container.
 * WebFetch works only for domains on the firewall allowlist. To read another documentation site, add it to `.devcontainer/allowed-domains.txt` and to the WebFetch allow list in `.claude/settings.json`, then rebuild. WebSearch runs on Anthropic's side and is not limited.

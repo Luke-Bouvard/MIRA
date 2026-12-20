@@ -8,7 +8,8 @@
       (only the tasks build.ps1 declares in its ValidateSet).
     * Before that (P0.1, early P0.2): parse check of every PowerShell file, PSScriptAnalyzer when
       installed, a module import smoke test, and Pester when Pester 6 is installed.
-    * Always: harness checks that do not depend on the build (canary values, secrets, forbidden APIs).
+    * Always: harness checks that do not depend on the build (canary values, secrets, and the
+      plan rules of the post-edit lint, so files written from the shell are checked too).
     On success it writes out/.harness/verify.json with a fingerprint of the code. The Stop hook uses
     that fingerprint to see whether the code changed after the last green run.
 .EXAMPLE
@@ -111,7 +112,7 @@ if (Test-Path -LiteralPath $buildScript) {
     }
 }
 
-Invoke-Step -Name 'Harness checks (secrets, canary values, forbidden APIs)' -Action {
+Invoke-Step -Name 'Harness checks (secrets, canary values, plan rules)' -Action {
     $found = [System.Collections.Generic.List[string]]::new()
     $files = @(Invoke-Git -ProjectDir $projectDir -Arguments @('ls-files', '--cached', '--others', '--exclude-standard'))
     foreach ($rel in $files) {
@@ -120,14 +121,7 @@ Invoke-Step -Name 'Harness checks (secrets, canary values, forbidden APIs)' -Act
         if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or (Get-Item -Force -LiteralPath $full).Length -gt 5MB) { continue }
         $text = [System.IO.File]::ReadAllText($full)
         foreach ($f in @(Find-SecretInText -Text $text -RelativePath $rel)) { if ($f) { $found.Add($f) } }
-        if ($rel -match '^src/' -and $rel -match '\.ps(m?1|d1)$') {
-            if ($text -match '(?im)^(?!\s*#).*(?<![\w-])Write-Host(?![\w-])') { $found.Add("${rel}: Write-Host in module code (plan 0.3).") }
-            if ($text -match '(?im)^(?!\s*#).*(?<![\w-])(Invoke-Expression|iex)(?![\w-])') { $found.Add("${rel}: Invoke-Expression in src/ (plan 7.6).") }
-            if ($text -cmatch '(?m)^\s*class\s+\w+') { $found.Add("${rel}: PowerShell class (plan 2.1).") }
-        }
-        if ($rel -match '^src/Mira/Data/report/(?!vendor/).*\.js$' -and $text -cmatch '(innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function\b)') {
-            $found.Add("${rel}: forbidden DOM or eval API (plan 7.6).")
-        }
+        foreach ($f in @(Find-PlanRuleIssue -Text $text -RelativePath $rel)) { if ($f) { $found.Add("${rel}: $f") } }
     }
     if ($found.Count -gt 0) { throw ($found -join "`n") }
 }

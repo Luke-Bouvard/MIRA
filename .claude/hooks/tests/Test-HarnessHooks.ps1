@@ -164,6 +164,20 @@ try {
     Assert-Bash -Command 'gh repo view' -Expect deny -Why 'gh repo'
     Assert-Bash -Command 'gh workflow list' -Expect allow -Why 'gh workflow list'
 
+    Write-Information -MessageData 'guard-bash heredocs' -InformationAction Continue
+    Assert-Bash -Command "python3 - <<'EOF'`nopen('CLAUDE.md', 'w').write('x')`nEOF" -Expect deny -Why 'Python heredoc writes a harness file'
+    Assert-Bash -Command "python3 - <<'EOF'`np = 'build/dependencies.psd1'`ns = open(p).read()`nopen(p, 'w').write(s)`nEOF" -Expect deny -Why 'Python heredoc with the path in a variable'
+    Assert-Bash -Command "cat <<'EOF' | .venv/bin/python -`nopen('CLAUDE.md', 'w').write('x')`nEOF" -Expect deny -Why 'heredoc piped to Python'
+    Assert-Bash -Command "pwsh -NoProfile -Command - <<'EOF'`nSet-Content -Path CLAUDE.md -Value x`nEOF" -Expect deny -Why 'pwsh heredoc writes a harness file'
+    Assert-Bash -Command "bash <<'EOF'`ncurl https://example.com`nEOF" -Expect deny -Why 'download in a bash heredoc'
+    Assert-Bash -Command "cat <<'EOF' > CLAUDE.md`nx`nEOF" -Expect deny -Why 'redirect after the heredoc marker'
+    Assert-Bash -Command "cat <<'EOF' > /tmp/x && curl https://example.com`nx`nEOF" -Expect deny -Why 'command after the heredoc marker'
+    Assert-Bash -Command "python3 - <<'EOF'`nprint(open('docs/plan/MIRA_implementation_plan.md').read()[:100])`nEOF" -Expect allow -Why 'Python heredoc reads the plan'
+    Assert-Bash -Command "python3 - <<'EOF'`nopen('/tmp/x.txt', 'w').write('x')`nEOF" -Expect allow -Why 'Python heredoc writes a temp file'
+    Assert-Bash -Command "cat > /tmp/body.md <<'EOF'`nWe do not use curl. CLAUDE.md stays as it is, no rm.`nEOF" -Expect allow -Why 'heredoc text with keywords'
+    Assert-Bash -Command "pwsh -NoProfile -File ./.claude/scripts/verify.ps1 && git commit -m `"`$(cat <<'EOF'`nfix: x`n`ncurl is not used.`nEOF`n)`"" -Expect allow -Why 'commit message after pwsh on the same line'
+    Assert-Bash -Command "gh pr create --title 'feat: run pwsh' --body-file - <<'EOF'`ncurl is not used.`nEOF" -Expect allow -Why 'PR body with an interpreter name in the title'
+
     Write-Information -MessageData 'guard-bash commit secret scan' -InformationAction Continue
     Set-Content -Path src/Mira/Leak.ps1 -Value '$community = "MIRA-CANARY-abc123"'
     Assert-Bash -Command 'git add -A && git commit -m "feat: x"' -Expect deny -Why 'canary value in src'
@@ -223,9 +237,9 @@ try {
     Set-Content -Path docs/x.md -Value ("A sentence " + [char]0x2014 + " with a dash.`n* a bullet`n  * nested - item")
     $r = Invoke-Hook -Script 'post-edit-lint.ps1' -InputData @{ tool_name = 'Write'; tool_input = @{ file_path = (Join-Path $repo 'docs/x.md') }; cwd = $repo }
     Write-Result -Ok ($r.Output -match 'line 1:' -and $r.Output -match 'line 3:' -and $r.Output -notmatch 'line 2:') -Name 'lint flags dashes in markdown, not bullets' -Detail $r.Output
-    Set-Content -Path tests/Unit/Old.Tests.ps1 -Value "It 'x' { 1 | Should -Be 1 }`nIt 'y' -Skip:`$IsWindows { }`nIt 'z' -Skip { }"
+    Set-Content -Path tests/Unit/Old.Tests.ps1 -Value "It 'x' { 1 | Should -Be 1 }`nIt 'y' -Skip:`$IsWindows { }`nIt 'z' -Skip { }`n`$x | Select-Object -Skip 1`nIt 'Select-Object x' -Skip { }"
     $r = Invoke-Hook -Script 'post-edit-lint.ps1' -InputData @{ tool_name = 'Write'; tool_input = @{ file_path = (Join-Path $repo 'tests/Unit/Old.Tests.ps1') }; cwd = $repo }
-    Write-Result -Ok ($r.Output -match 'line 1:.*Should-\*' -and $r.Output -match 'line 3:' -and $r.Output -notmatch 'line 2:') -Name 'lint flags old Should and plain -Skip, not platform skip' -Detail $r.Output
+    Write-Result -Ok ($r.Output -match 'line 1:.*Should-\*' -and $r.Output -match 'line 3:' -and $r.Output -match 'line 5:' -and $r.Output -notmatch 'line [24]:') -Name 'lint flags old Should and plain -Skip, not platform skip or Select-Object -Skip' -Detail $r.Output
     Remove-Item -Path src/Mira/Private/Bad.ps1, src/Mira/Private/Good.ps1, src/Mira/Data/report/report.js, docs/x.md, tests/Unit/Old.Tests.ps1
 
     Write-Information -MessageData 'stop-gate and verify' -InformationAction Continue
@@ -236,6 +250,12 @@ try {
     Write-Result -Ok ($r.Output -notmatch '"decision":"block"') -Name 'stop lets through when stop_hook_active' -Detail $r.Output
     New-Item -ItemType Directory -Path .claude/scripts -Force | Out-Null
     Copy-Item -Path (Join-Path -Path $hooksDir -ChildPath '../scripts/verify.ps1') -Destination .claude/scripts/verify.ps1
+    # Files written from the shell never pass the edit hooks, so verify must find these itself.
+    Set-Content -Path tests/Unit/Shell.Tests.ps1 -Value "Describe 'x' {`n    It 'y' -Skip { 1 | Should -Be 1 }`n}"
+    Set-Content -Path src/Mira/Private/Shell.ps1 -Value "function Get-Shell {`n    [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR(`$args[0])`n}"
+    $verifyOut = (& pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./.claude/scripts/verify.ps1 *>&1) -join "`n"
+    Write-Result -Ok ($LASTEXITCODE -ne 0 -and $verifyOut -match 'Shell\.Tests\.ps1: line 2:.*Should-\*' -and $verifyOut -match 'Shell\.Tests\.ps1: line 2:.*skipped' -and $verifyOut -match 'Shell\.ps1: line 2:.*SecureString') -Name 'verify fails on plan rules in files written from the shell' -Detail $verifyOut
+    Remove-Item -Path tests/Unit/Shell.Tests.ps1, src/Mira/Private/Shell.ps1
     $verifyOut = & pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./.claude/scripts/verify.ps1 *>&1
     Write-Result -Ok ($LASTEXITCODE -eq 0) -Name 'verify passes on a clean tree before build.ps1 exists' -Detail ($verifyOut -join "`n")
     Add-Content -Path PROGRESS.md -Value '| P0.2 | Build | M | In progress | task/p0-1-skeleton | |'

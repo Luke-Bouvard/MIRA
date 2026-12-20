@@ -12,14 +12,21 @@ function Assert-MiraSubnet {
         meanings: the subnet 10.0.0.0/24 or the address 10.0.0.5. A typo can then never widen a
         scan (decision 2026-12-20).
 
+        With ForScan it also refuses a subnet that holds 224.0.0.0 or a higher address. Those are
+        multicast, reserved and broadcast addresses: none belongs to one device, and one ping there
+        can reach many hosts. An exclusion may hold them.
+
         Use it in a ValidateScript attribute. PowerShell shows the message after "Cannot validate
         argument on parameter 'Subnet'."
 
     .PARAMETER Value
         The text to check.
 
+    .PARAMETER ForScan
+        The text names addresses to scan, not addresses to leave out.
+
     .EXAMPLE
-        [ValidateScript({ Assert-MiraSubnet -Value $_ })] [string[]] $Subnet
+        [ValidateScript({ Assert-MiraSubnet -Value $_ -ForScan })] [string[]] $Subnet
 
         Checks every value of the Subnet parameter of a function.
 
@@ -36,7 +43,10 @@ function Assert-MiraSubnet {
     param(
         [Parameter(Mandatory)]
         [AllowEmptyString()]
-        [string] $Value
+        [string] $Value,
+
+        [Parameter()]
+        [switch] $ForScan
     )
 
     # One if statement with $true in its last branch: -ErrorAction SilentlyContinue also silences throw,
@@ -53,6 +63,10 @@ function Assert-MiraSubnet {
         [string] $address = ConvertTo-MiraIpAddress -Number $subnet.Address
         [string] $message = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotNetworkAddress' -Part Message -ArgumentList $Value
         [string] $remediation = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotNetworkAddress' -Part Remediation -ArgumentList $Value, $network, $address
+        throw [System.ArgumentException]::new("$message $remediation")
+    } elseif ($ForScan -and $subnet.Last -ge (ConvertFrom-MiraIpAddress -Value '224.0.0.0')) {
+        [string] $message = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotDeviceAddress' -Part Message -ArgumentList $Value
+        [string] $remediation = Get-MiraString -Key 'ARGUMENT_SUBNET' -Case 'NotDeviceAddress' -Part Remediation
         throw [System.ArgumentException]::new("$message $remediation")
     } else {
         $true

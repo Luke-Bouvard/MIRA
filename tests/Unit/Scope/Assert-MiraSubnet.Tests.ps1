@@ -87,6 +87,34 @@ Describe 'Assert-MiraSubnet' {
         $message | Should-BeLikeString "*'$Value' is not a network address*Use $Subnet for *or $Address for *"
     }
 
+    It 'rejects <Value> for a scan, because it holds addresses that belong to no single device' -ForEach @(
+        @{ Value = '224.0.0.0' }
+        @{ Value = '239.1.2.0/24' }
+        @{ Value = '240.0.0.0/4' }
+        @{ Value = '255.255.255.255' }
+        @{ Value = '255.255.255.254/31' }
+        @{ Value = '192.0.0.0/2' }
+        @{ Value = '0.0.0.0/0' }
+    ) {
+        $message = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName -Parameters @{ Value = $Value } { param($Value) Assert-MiraSubnet -Value $Value -ForScan }
+        }
+
+        $message | Should-BeLikeString "*'$Value' holds addresses from 224.0.0.0*10.0.0.0/24*10.0.0.5*"
+    }
+
+    It 'returns $true for <Value> in a scan' -ForEach @(
+        @{ Value = '198.18.1.5' }
+        @{ Value = '198.18.1.5/32' }
+        @{ Value = '223.255.255.0/24' }
+    ) {
+        InModuleScope $MiraModuleName -Parameters @{ Value = $Value } { param($Value) Assert-MiraSubnet -Value $Value -ForScan } | Should-BeTrue
+    }
+
+    It 'returns $true for multicast addresses outside a scan, as in an exclusion' {
+        InModuleScope $MiraModuleName { Assert-MiraSubnet -Value '224.0.0.0/4' } | Should-BeTrue
+    }
+
     It 'shows control characters in the rejected value as text' {
         $message = Get-MiraTestErrorMessage -ScriptBlock {
             InModuleScope $MiraModuleName { Assert-MiraSubnet -Value "a$([char]0x1B)[31m" }
@@ -98,8 +126,8 @@ Describe 'Assert-MiraSubnet' {
 
     It 'never returns $true for input that is not valid when errors are silenced' {
         # SilentlyContinue and Ignore also silence throw: the function then goes on after it.
-        $result = Invoke-MiraInNewProcess -Command 'foreach ($preference in @("SilentlyContinue", "Ignore")) { foreach ($value in @("198.18.1.5/24", "junk")) { [bool](Assert-MiraSubnet -Value $value -ErrorAction $preference) } }'
+        $result = Invoke-MiraInNewProcess -Command 'foreach ($preference in @("SilentlyContinue", "Ignore")) { foreach ($value in @("198.18.1.5/24", "junk", "224.0.0.1")) { [bool](Assert-MiraSubnet -Value $value -ForScan -ErrorAction $preference) } }'
 
-        $result.Output | Should-Be 'False False False False'
+        $result.Output | Should-Be 'False False False False False False'
     }
 }

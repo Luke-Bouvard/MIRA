@@ -205,6 +205,10 @@
                 Message     = '''{0}'' is not a network address.'
                 Remediation = 'Use {1} for the whole subnet or {2} for the single address.'
             }
+            NotDeviceAddress  = @{
+                Message     = '''{0}'' holds addresses from 224.0.0.0 up, which are multicast, reserved or broadcast addresses and belong to no single device.'
+                Remediation = 'Use the subnet of your devices, such as 10.0.0.0/24, or a single address such as 10.0.0.5.'
+            }
         }
     }
     TEXT_UNIX_OWNER       = @{

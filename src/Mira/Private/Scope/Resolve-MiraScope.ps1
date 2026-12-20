@@ -17,10 +17,11 @@ function Resolve-MiraScope {
         against it, and Get-MiraScopeAddress lists its addresses.
 
         When exclusions are given, the function logs once with SCOPE_EXCLUDED how many addresses
-        they leave out. A scope can be empty: AddressCount is then 0.
+        they leave out. A scope can be empty: AddressCount is then 0, and the scan contacts nothing.
 
     .PARAMETER Subnet
-        The subnets to scan: IPv4 CIDR notation such as 10.0.0.0/24, or single addresses.
+        The subnets to scan: IPv4 CIDR notation such as 10.0.0.0/24, or single addresses. They may
+        not hold 224.0.0.0 or a higher address: multicast, reserved or broadcast.
 
     .PARAMETER Exclude
         The subnets and addresses to leave out, in the same notation.
@@ -47,7 +48,7 @@ function Resolve-MiraScope {
         # AllowEmptyString: the message of Assert-MiraSubnet has an example, the one of PowerShell not.
         [Parameter(Mandatory)]
         [AllowEmptyString()]
-        [ValidateScript({ Assert-MiraSubnet -Value $_ })]
+        [ValidateScript({ Assert-MiraSubnet -Value $_ -ForScan })]
         [string[]] $Subnet,
 
         [Parameter()]

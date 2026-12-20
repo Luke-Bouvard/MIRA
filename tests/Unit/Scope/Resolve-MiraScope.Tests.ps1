@@ -121,11 +121,11 @@ Describe 'Resolve-MiraScope' {
         It 'does not suggest a limit that the configuration refuses' {
             $highest = InModuleScope $MiraModuleName { (Get-Command -Name 'Resolve-MiraScope').Parameters['MaxAddressCount'].Attributes.Where({ $_ -is [System.Management.Automation.ValidateRangeAttribute] })[0].MaxRange }
             $failure = InModuleScope $MiraModuleName {
-                try { Resolve-MiraScope -Subnet '0.0.0.0/0' -MaxAddressCount 65536 } catch { $_ }
+                try { Resolve-MiraScope -Subnet '0.0.0.0/1' -MaxAddressCount 65536 } catch { $_ }
             }
 
             $failure.FullyQualifiedErrorId | Should-Be 'SCOPE_TOO_LARGE,Resolve-MiraScope'
-            $failure.Exception.Message | Should-BeLikeString '*4294967294 addresses*'
+            $failure.Exception.Message | Should-BeLikeString '*2147483646 addresses*'
             $failure.ErrorDetails.RecommendedAction.Contains('MaxAddresses =') | Should-BeFalse
             $failure.ErrorDetails.RecommendedAction | Should-BeLikeString "*cannot be higher than $highest.*"
         }
@@ -166,6 +166,17 @@ Describe 'Resolve-MiraScope' {
 
             $failure.FullyQualifiedErrorId | Should-Be 'ParameterArgumentValidationError,Resolve-MiraScope'
             $failure.Exception.Message | Should-BeLikeString "*parameter '$Parameter'*is not an IPv4 subnet or address*10.0.0.0/24*"
+        }
+
+        It 'refuses a multicast address as a subnet' {
+            $failure = InModuleScope $MiraModuleName { try { Resolve-MiraScope -Subnet '198.18.1.5', '224.0.0.1' -MaxAddressCount 65536 } catch { $_ } }
+
+            $failure.FullyQualifiedErrorId | Should-Be 'ParameterArgumentValidationError,Resolve-MiraScope'
+            $failure.Exception.Message | Should-BeLikeString "*parameter 'Subnet'*224.0.0.1*"
+        }
+
+        It 'accepts multicast addresses as an exclusion' {
+            (Get-TestScope -Subnet '198.18.1.5' -Exclude '224.0.0.0/4').Scope.AddressCount | Should-Be 1
         }
 
         It 'returns no scope when an exclusion is not valid and no try surrounds the call' {

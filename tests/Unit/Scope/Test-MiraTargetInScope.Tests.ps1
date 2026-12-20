@@ -86,6 +86,8 @@ Describe 'Test-MiraTargetInScope' {
         @{ Reason = 'an address with a scope that has no ranges'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope" }' }
         @{ Reason = 'an address with a scope whose ranges are $null'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = $null }' }
         @{ Reason = 'an address with a scope whose range has no end'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = @([pscustomobject]@{ First = 0 }) }' }
+        @{ Reason = 'an address with a scope whose range starts at $null'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = @([pscustomobject]@{ First = $null; Last = [long]4294967295 }) }' }
+        @{ Reason = 'an address with a scope whose range ends at no number'; Setup = '$scope = [pscustomobject]@{ PSTypeName = "Mira.Scope"; Ranges = @([pscustomobject]@{ First = [long]1; Last = [double]::NaN }) }' }
     ) {
         # Pester runs a test inside a try, which hides this problem. A PowerShell instance of its own
         # has none, and unlike a new process it can be stopped when the check never ends.

@@ -70,7 +70,8 @@ function Test-MiraTargetInScope {
             } elseif ($number -gt $Scope.Ranges[$middle].Last) {
                 $low = $middle + 1
             } else {
-                return $true
+                # $null and NaN are neither below nor above a number, so a damaged range ends here too.
+                return $Scope.Ranges[$middle].First -is [long] -and $Scope.Ranges[$middle].Last -is [long]
             }
         }
         $false

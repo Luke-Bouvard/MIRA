@@ -256,6 +256,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Non-terminating, per-target problems: `Write-Error -ErrorRecord (New-MiraErrorRecord ...)` or a log entry, and continue.
 * Fatal problems (invalid configuration, scan locked, missing library): `$PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord ...))`. Public commands catch terminating errors from private functions and rethrow them with their own `$PSCmdlet.ThrowTerminatingError()`, so the user sees the error coming from the command they ran, not from an internal function.
 * `ErrorRecord.FullyQualifiedErrorId` starts with the event code. PowerShell appends the name of the command that raised it, as in `SCAN_LOCKED,Start-MiraScan`, so tests compare the part before the first comma.
+* A check across several parameters of a public command, such as `-PrivacyProtocol` without `-PrivacyPassword`, does not fit in a validation attribute. The command does it first and throws an `ArgumentException` with `$PSCmdlet.ThrowTerminatingError()`, category `InvalidArgument`. The text comes from an `ARGUMENT_` key (§5.10), and that key is the error id, as in `ARGUMENT_SNMP_PRIVACY,New-MiraSnmpCredential`. `New-MiraErrorRecord` is only for event codes.
 * `New-MiraErrorRecord` fills three texts from `en-US/Mira.Strings.psd1`: `Exception.Message` holds the message only, so a caller can join several messages into one; `ErrorDetails.Message` holds the message and the remediation, and is what PowerShell shows to the user (a message without a closing period gets one before the remediation); `ErrorDetails.RecommendedAction` holds the remediation.
 * Never set `$ErrorActionPreference` globally in module code. Use `-ErrorAction Stop` on the specific call inside `try`.
 * `catch` blocks catch the narrowest exception type that makes sense, and never swallow silently: every `catch` logs or rethrows.
@@ -356,7 +357,7 @@ Every phase updates `Write-Progress` (activity "MIRA scan", status such as "Step
 | Command | Purpose | Key parameters | Output |
 |---|---|---|---|
 | `Start-MiraScan` | Run a scan | `-Subnet` (mandatory, pipeline), `-Exclude`, `-SnmpCredential`, `-NoSnmp`, `-NoReport`, `-Open`, `-ConfigPath`, `-WhatIf` | `Mira.ScanSummary` |
-| `New-MiraSnmpCredential` | Build a credential object for v2c or v3 | parameter sets `V2c` (`-Community`) and `V3` (`-UserName`, `-AuthProtocol`, `-AuthPassword`, `-PrivacyProtocol`, `-PrivacyPassword`) | `Mira.SnmpCredential` |
+| `New-MiraSnmpCredential` | Build a credential object for v2c or v3 | parameter sets `V2c` (`-Community`) and `V3` (`-UserName`, `-AuthProtocol`, `-AuthPassword`, `-PrivacyProtocol`, `-PrivacyPassword`), and an optional `-Name` in both (default: the user name for v3, `V2c` for v2c). The protocols have no default. One privacy parameter without the other is an error | `Mira.SnmpCredential` |
 | `Get-MiraScan` | List or get scans | `-ScanId`, `-First` | `Mira.ScanSummary` |
 | `Get-MiraDevice` | Devices of a scan | `-ScanId`, `-Name`, `-IPAddress`, `-Level` | `Mira.Device` |
 | `Compare-MiraScan` | Diff between any two scans | `-ReferenceScanId`, `-DifferenceScanId` (default: the last two of the same scope, §5.8) | `Mira.ScanDiff` |
@@ -371,7 +372,7 @@ Behaviour of `Start-MiraScan` without `-SnmpCredential`:
 
 ### 5.3 Data model
 
-All objects are created by factory functions in `Private/Core/Factories.ps1`. Property order below is the order in JSON.
+All objects are created by factory functions in `Private/Core/Factories.ps1`, except `Mira.SnmpCredential`: the public command `New-MiraSnmpCredential` is its factory. Property order below is the order in JSON.
 
 **`Mira.Device`**
 
@@ -613,7 +614,7 @@ ICMP worker for the `Ping` method, per item:
 * Walks: the 11-argument `Messenger.BulkWalk` with `WalkMode.WithinSubtree`. For v3 it also takes the privacy provider and the discovery report.
 * Credentials: one `<Algorithm>AuthenticationProvider` and one privacy provider (`AESPrivacyProvider`, `AES192PrivacyProvider`, `AES256PrivacyProvider`, or `DefaultPrivacyProvider` for `AuthNoPriv`), built from `OctetString` keys right after the `SecureString` conversion.
 
-**Minimum v3 support: SHA-1 authentication with AES-128 privacy.** On top of that, MIRA offers what the pinned SharpSnmpLib version supports (PoC 1): SHA-256, SHA-384 and SHA-512 authentication (SharpSnmpLib has no SHA-224), and AES-192 and AES-256 privacy. MD5, DES and 3DES are **not offered**. 3DES works in SharpSnmpLib, but NIST has disallowed it for encryption since 2024 (64-bit blocks), SNMP only ever defined it in an expired draft, and devices that offer it generally offer AES-128 too. `AuthNoPriv` is allowed with a warning. `NoAuthNoPriv` is not supported.
+**Minimum v3 support: SHA-1 authentication with AES-128 privacy.** On top of that, MIRA offers what the pinned SharpSnmpLib version supports (PoC 1): SHA-256, SHA-384 and SHA-512 authentication (SharpSnmpLib has no SHA-224), and AES-192 and AES-256 privacy. MD5, DES and 3DES are **not offered**. 3DES works in SharpSnmpLib, but NIST has disallowed it for encryption since 2024 (64-bit blocks), SNMP only ever defined it in an expired draft, and devices that offer it generally offer AES-128 too. `AuthNoPriv` is allowed: `New-MiraSnmpCredential` makes it when both privacy parameters are left out, and warns with `SNMP_NO_PRIVACY`. `NoAuthNoPriv` is not supported.
 
 **SHA-1 with AES-192 or AES-256.** These keys are longer than the 20 bytes SHA-1 gives, so the agent extends the key, in one of two incompatible ways: Reeder (used by Cisco; Net-SNMP `AES192C` and `AES256C`) or Blumenthal (Net-SNMP `AES192` and `AES256`). SharpSnmpLib implements Reeder only (PoC 1, confirmed in the source of 12.5.8 and 12.5.9). Against a Blumenthal agent the pair fails with `usmStatsDecryptionErrors`. MIRA allows the pair anyway. Refusing it would gain no security, because the extra key bytes derive from the same 20 bytes either way, and it would block Reeder agents, where the pair works. The `SNMP_AUTH_FAILED` remediation names this case. The docs and the `New-MiraSnmpCredential` help recommend SHA-256 or longer: those digests need no key extension, so they work with both kinds of agent.
 
@@ -1429,7 +1430,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Scope | `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
 | ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
-| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_UNREACHABLE`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |
+| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_NO_PRIVACY` (Warning), `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_UNREACHABLE`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |
 | Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |

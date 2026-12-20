@@ -71,18 +71,17 @@ function Write-MiraLogStream {
 
     # Control and format characters in text, such as a device name with a terminal escape sequence
     # or a right-to-left override, are shown as \uXXXX, so they cannot drive or reorder the terminal.
-    [scriptblock] $escape = { param([string] $Text) [regex]::Replace($Text, '[\p{Cc}\p{Cf}]', { param([System.Text.RegularExpressions.Match] $match) '\u{0:X4}' -f [int]$match.Value[0] }) }
     $ArgumentList = [object[]]@(
         foreach ($argument in @($ArgumentList)) {
             if ($argument -is [string]) {
-                & $escape -Text $argument
+                ConvertTo-MiraVisibleText -Text $argument
             } else {
                 $argument
             }
         }
     )
     if (-not [string]::IsNullOrEmpty($Target)) {
-        $Target = & $escape -Text $Target
+        $Target = ConvertTo-MiraVisibleText -Text $Target
     }
     [hashtable] $textParameters = @{ Key = $EventCode; ArgumentList = $ArgumentList }
     if ($PSBoundParameters.ContainsKey('Case')) {

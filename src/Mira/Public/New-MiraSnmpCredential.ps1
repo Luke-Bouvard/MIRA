@@ -80,6 +80,9 @@ function New-MiraSnmpCredential {
         PowerShell encrypts a SecureString in memory on Windows only. On Linux and macOS, do not
         save the object with Export-Clixml: the file would hold the passwords in a readable form.
 
+        Give a password parameter only a SecureString. When it gets a whole object, such as a row
+        from Import-Csv, the error message of PowerShell shows the values in that object.
+
     .LINK
         Start-MiraScan
     #>
@@ -129,8 +132,11 @@ function New-MiraSnmpCredential {
         $Name = if ($isV2c) { 'V2c' } else { $UserName }
     }
 
+    # ValidateSet ignores case and invisible characters, such as a zero width space in a pasted name.
+    # So the credential gets the name from this list, never the text that was typed.
+    [string[]] $protocolNames = @('SHA1', 'SHA256', 'SHA384', 'SHA512', 'AES128', 'AES192', 'AES256')
+
     # Copies of the secrets: the credential stays valid when the caller clears its own.
-    # Protocol names in upper case: ValidateSet also accepts sha256.
     [pscustomobject] $credential = if ($isV2c) {
         [pscustomobject]@{
             PSTypeName      = 'Mira.SnmpCredential'
@@ -152,9 +158,9 @@ function New-MiraSnmpCredential {
             Community       = $null
             UserName        = $UserName
             SecurityLevel   = if ($hasPrivacy) { 'AuthPriv' } else { 'AuthNoPriv' }
-            AuthProtocol    = $AuthProtocol.ToUpperInvariant()
+            AuthProtocol    = @($protocolNames -eq $AuthProtocol)[0]
             AuthPassword    = $AuthPassword.Copy()
-            PrivacyProtocol = if ($hasPrivacy) { $PrivacyProtocol.ToUpperInvariant() } else { $null }
+            PrivacyProtocol = if ($hasPrivacy) { @($protocolNames -eq $PrivacyProtocol)[0] } else { $null }
             PrivacyPassword = if ($hasPrivacy) { $PrivacyPassword.Copy() } else { $null }
         }
     }

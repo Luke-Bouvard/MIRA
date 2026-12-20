@@ -118,6 +118,20 @@ Describe 'New-MiraSnmpCredential' {
             $credential.PrivacyProtocol | Should-BeString -CaseSensitive 'AES256'
         }
 
+        It 'stores the plain protocol name when the input holds <Name>' -ForEach @(
+            # ValidateSet ignores these characters, for example in a name pasted from a web page.
+            @{ Name = 'a zero width space'; Character = [char]0x200B }
+            @{ Name = 'a soft hyphen'; Character = [char]0x00AD }
+            @{ Name = 'a null character'; Character = [char]0x0000 }
+        ) {
+            $parameters = Get-V3Parameter -Change @{ AuthProtocol = "SHA256$Character"; PrivacyProtocol = "AES$($Character)256" }
+
+            $credential = New-MiraSnmpCredential @parameters
+
+            [string]::Equals($credential.AuthProtocol, 'SHA256', [System.StringComparison]::Ordinal) | Should-BeTrue
+            [string]::Equals($credential.PrivacyProtocol, 'AES256', [System.StringComparison]::Ordinal) | Should-BeTrue
+        }
+
         It 'does not accept <Value> for <Parameter>' -ForEach @(
             @{ Parameter = 'AuthProtocol'; Value = 'MD5' }
             @{ Parameter = 'AuthProtocol'; Value = 'SHA224' }
@@ -214,6 +228,26 @@ Describe 'New-MiraSnmpCredential' {
         { New-MiraSnmpCredential @parameters } | Should-Throw -FullyQualifiedErrorId 'AmbiguousParameterSet,New-MiraSnmpCredential'
     }
 
+    It 'returns no credential for refused input outside a try block, whatever -ErrorAction says' {
+        # 'end' shows that the process got past every refused call.
+        $result = Invoke-MiraInNewProcess -Command @'
+$empty = [securestring]::new()
+$long = [securestring]::new()
+foreach ($number in 1..8) { $long.AppendChar('x') }
+$v3 = @{ UserName = 'mira-ro'; AuthProtocol = 'SHA256' }
+foreach ($action in 'SilentlyContinue', 'Ignore', 'Continue') {
+    New-MiraSnmpCredential -Community $empty -ErrorAction $action
+    New-MiraSnmpCredential @v3 -AuthPassword $empty -ErrorAction $action
+    New-MiraSnmpCredential @v3 -AuthPassword $long -PrivacyProtocol 'AES128' -PrivacyPassword $empty -ErrorAction $action
+    New-MiraSnmpCredential @v3 -AuthPassword $long -PrivacyProtocol 'AES128' -ErrorAction $action
+    New-MiraSnmpCredential @v3 -AuthPassword $long -PrivacyPassword $long -ErrorAction $action
+}
+'end'
+'@
+
+        $result.Output | Should-Be 'end'
+    }
+
     It 'keeps its own read-only copy of the secrets' {
         $own = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-own'
         $v2c = New-MiraSnmpCredential -Community $own
@@ -258,16 +292,27 @@ Describe 'New-MiraSnmpCredential' {
         }
 
         It 'never shows a secret in the error for plain text as <Parameter>' -ForEach @(
+            @{ Parameter = 'Community' }
             @{ Parameter = 'AuthPassword' }
             @{ Parameter = 'PrivacyPassword' }
         ) {
-            $parameters = Get-V3Parameter -Change @{ $Parameter = 'MIRA-CANARY-plain' }
+            $parameters = if ($Parameter -eq 'Community') { @{} } else { Get-V3Parameter }
+            $parameters[$Parameter] = 'MIRA-CANARY-plain'
 
             $record = $null
             try { $null = New-MiraSnmpCredential @parameters } catch { $record = $_ }
 
             $record | Should-NotBeNull
-            "$($record.Exception)".Contains('MIRA-CANARY') | Should-BeFalse
+            # The whole record: exception with inner exceptions, details, target and position.
+            $text = @(
+                "$($record.Exception)"
+                "$($record.ErrorDetails)"
+                "$($record.TargetObject)"
+                $record.InvocationInfo.PositionMessage
+                $record | Format-List -Property * -Force | Out-String -Width 400
+                $record | Get-Error | Out-String -Width 400
+            ) -join "`n"
+            $text.Contains('MIRA-CANARY') | Should-BeFalse
         }
 
         It 'is never converted to plain text in src/ outside Private/Workers' {

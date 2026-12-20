@@ -196,7 +196,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Approved verbs only (`Get-Verb`), for private functions too. Examples: `Resolve-`, `ConvertFrom-`, `ConvertTo-`, `Merge-`, `Compare-`, `Protect-`, `Lock-`, `Sync-`. Never `Build-`, `Create-`, `Generate-`.
 * Singular nouns with prefix `Mira`: `Get-MiraDevice`, not `Get-MiraDevices`.
 * Parameters in PascalCase, singular unless the parameter is a collection by nature (`-Subnet` accepts `[string[]]`).
-* Type names: `Mira.Device`, `Mira.Interface`, `Mira.Link`, `Mira.ScanSummary`, `Mira.ScanDiff`, `Mira.DeviceChange`, `Mira.SnmpCredential`, `Mira.Target`, `Mira.LogEntry`.
+* Type names: `Mira.Device`, `Mira.Interface`, `Mira.Link`, `Mira.ScanSummary`, `Mira.ScanDiff`, `Mira.DeviceChange`, `Mira.SnmpCredential`, `Mira.ScanContext`, `Mira.Scope`, `Mira.Target`, `Mira.LogEntry`.
 * Event codes: `UPPER_SNAKE_CASE`, prefixed by area (`SNMP_TIMEOUT`).
 
 ### 4.2 Functions
@@ -781,10 +781,13 @@ ICMP worker for the `Ping` method, per item:
 
 ### 5.12 Scope and allow-list
 
-* `Resolve-MiraScope` accepts IPv4 CIDR (`10.0.0.0/24`) and single addresses. Invalid input fails parameter validation with an example of valid input.
+* `Resolve-MiraScope` accepts IPv4 CIDR (`10.0.0.0/24`) and single addresses. Invalid input fails parameter validation with an example of valid input (`ARGUMENT_SUBNET`, §5.10), not with an event code.
+* A subnet whose address is not the network address, such as `10.0.0.5/24`, is refused. The message names both likely meanings, `10.0.0.0/24` and `10.0.0.5`, so a typo cannot widen a scan.
+* `-Subnet` refuses a subnet that holds `224.0.0.0` or a higher address (multicast, reserved and broadcast), because one ping there can reach many hosts. `-Exclude` accepts them.
 * Network and broadcast addresses are excluded for prefixes shorter than /31.
-* Total size above `Scope.MaxAddresses` fails with `SCOPE_TOO_LARGE` and tells the user how to raise the limit. There is no `-Force` that bypasses it silently.
-* `-Exclude` removes addresses or ranges.
+* `-Exclude` removes addresses and subnets, in the same notation as `-Subnet`.
+* More addresses than `Scope.MaxAddresses`, counted after the exclusions, fails with `SCOPE_TOO_LARGE` and tells the user how to raise the limit. There is no `-Force` that bypasses it silently.
+* When the exclusions leave no address, the scan runs and contacts nothing.
 * `Test-MiraTargetInScope` is the **single** check used by every provider and by the merge step. Router ARP entries outside scope are ignored.
 
 ---
@@ -1204,7 +1207,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item and the throttle limit, in both modes (§5.6) |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2); the factory of `Mira.Target` (§5.6) | M | Contract suite runs against a dummy provider; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item and the throttle limit, in both modes (§5.6) |
 | P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
 | P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
 
@@ -1273,7 +1276,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 |---|---|---|---|
 | P9.1 | `Start-MiraScan` pipeline (§5.1), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log |
 | P9.2 | Credential prompt behaviour (interactive vs non-interactive) | S | Tests with mocked `Read-Host` and a mocked interactivity check |
-| P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do |
+| P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do; an empty or missing list for `-Subnet` or `-Exclude` gets a MIRA message with an example |
 | P9.4 | `Get-MiraLog` | S | Filters on scan, level and code |
 | P9.5 | Performance check: `large` snapshot through merge, diff, topology and report model; `small` live scan duration recorded | S | Numbers recorded in `docs/poc/05-json-scale.md` follow-up section; no gating |
 
@@ -1419,7 +1422,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 |---|---|
 | Scan | `SCAN_STARTED`, `SCAN_COMPLETED`, `SCAN_CANCELLED`, `SCAN_FAILED`, `SCAN_LOCKED` |
 | Config | `CONFIG_INVALID`, `CONFIG_UNKNOWN_KEY` |
-| Scope | `SCOPE_INVALID_CIDR`, `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
+| Scope | `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
 | ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
 | SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT`, `SNMP_UNREACHABLE`, `SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`, `SNMP_LIBRARY_MISSING` |

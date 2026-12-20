@@ -104,6 +104,25 @@ function Get-MiraTestErrorMessage {
     $null
 }
 
+function ConvertTo-MiraTestSecureString {
+    <#
+    .SYNOPSIS
+        Returns the text as a SecureString. Use text that starts with MIRA-CANARY- for secrets.
+    .DESCRIPTION
+        Adds the characters one by one, because PSScriptAnalyzer does not allow
+        ConvertTo-SecureString -AsPlainText.
+    #>
+    [CmdletBinding()]
+    [OutputType([securestring])]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Text)
+
+    $secure = [securestring]::new()
+    foreach ($character in $Text.ToCharArray()) {
+        $secure.AppendChar($character)
+    }
+    $secure
+}
+
 function Invoke-MiraInNewProcess {
     <#
     .SYNOPSIS

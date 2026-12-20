@@ -10,7 +10,7 @@
     # lib/SharpSnmpLib.dll is not in Git: run ./build/build.ps1 -Task Fetch before importing.
     RequiredAssemblies   = @('lib/SharpSnmpLib.dll')
     FormatsToProcess     = @('Formats/Mira.format.ps1xml')
-    FunctionsToExport    = @()
+    FunctionsToExport    = @('New-MiraSnmpCredential')
     CmdletsToExport      = @()
     VariablesToExport    = @()
     AliasesToExport      = @()

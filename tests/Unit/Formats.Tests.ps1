@@ -4,6 +4,8 @@ BeforeAll {
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
 
+    $script:secret = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-format'
+
     function Get-RenderedLine {
         # Renders objects as PowerShell shows them in a terminal of the given width: the lines with text.
         param([Parameter(Mandatory)] [object[]] $InputObject, [int] $Width = 120)
@@ -33,13 +35,15 @@ Describe 'Format views' {
         @{ TypeName = 'Mira.Device'; Columns = 'DisplayName', 'PrimaryIp', 'Role', 'Level', 'Model', 'MacAddresses', 'Sources' }
         @{ TypeName = 'Mira.Interface'; Columns = 'IfIndex', 'Name', 'Alias', 'AdminStatus', 'OperStatus', 'SpeedMbps', 'MacAddress' }
         @{ TypeName = 'Mira.Link'; Columns = 'SourceId', 'SourcePort', 'TargetId', 'TargetPort', 'Kind' }
+        @{ TypeName = 'Mira.SnmpCredential'; Columns = 'Name', 'Version', 'UserName', 'SecurityLevel' }
     ) {
-        $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName } {
-            param($TypeName)
+        $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName; Secret = $secret } {
+            param($TypeName, $Secret)
             switch ($TypeName) {
                 'Mira.Device' { New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' }
                 'Mira.Interface' { New-MiraInterface -IfIndex 1 }
                 'Mira.Link' { New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -Kind 'Subnet' }
+                'Mira.SnmpCredential' { New-MiraSnmpCredential -Community $Secret }
             }
         }
 
@@ -55,13 +59,15 @@ Describe 'Format views' {
         @{ TypeName = 'Mira.Device'; Columns = 'DisplayName', 'PrimaryIp', 'Role', 'Level', 'Model' }
         @{ TypeName = 'Mira.Interface'; Columns = 'IfIndex', 'Name', 'Alias', 'AdminStatus', 'OperStatus' }
         @{ TypeName = 'Mira.Link'; Columns = 'SourceId', 'SourcePort', 'TargetId', 'TargetPort' }
+        @{ TypeName = 'Mira.SnmpCredential'; Columns = 'Name', 'Version', 'UserName', 'SecurityLevel' }
     ) {
-        $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName } {
-            param($TypeName)
+        $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName; Secret = $secret } {
+            param($TypeName, $Secret)
             switch ($TypeName) {
                 'Mira.Device' { New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' -Name 'sw-core-01' }
                 'Mira.Interface' { New-MiraInterface -IfIndex 1 -Name 'Gi1/0/1' }
                 'Mira.Link' { New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -Kind 'Subnet' }
+                'Mira.SnmpCredential' { New-MiraSnmpCredential -Community $Secret }
             }
         }
 
@@ -101,13 +107,23 @@ Describe 'Format views' {
         ($row -replace '\s+', ' ') | Should-Be 'mac:00a0c9000001 Gi1/0/1 mac:00a0c9000002 Te1/1/1 Lldp'
     }
 
+    It 'shows the values of a credential, without its secrets' {
+        $credential = New-MiraSnmpCredential -Name 'Core' -UserName 'mira-ro' -AuthProtocol 'SHA256' -AuthPassword $secret -PrivacyProtocol 'AES128' -PrivacyPassword $secret
+
+        $row = (Get-RenderedLine -InputObject $credential)[2]
+
+        ($row -replace '\s+', ' ') | Should-Be 'Core V3 mira-ro AuthPriv'
+    }
+
     It 'shows control and format characters in device texts as text: <Name>' -ForEach @(
         @{ Name = 'an escape sequence'; Text = "a$([char]0x1B)[31mb"; Expected = 'a\u001B[31mb' }
         @{ Name = 'a right-to-left override'; Text = "a$([char]0x202E)b"; Expected = 'a\u202Eb' }
         @{ Name = 'a line end'; Text = "a`r`nb"; Expected = 'a\u000D\u000Ab' }
     ) {
-        $objects = InModuleScope $MiraModuleName -Parameters @{ Text = $Text } {
-            param($Text)
+        $objects = InModuleScope $MiraModuleName -Parameters @{ Text = $Text; Secret = $secret } {
+            param($Text, $Secret)
+            New-MiraSnmpCredential -Name $Text -Community $Secret
+            New-MiraSnmpCredential -Name 'x' -UserName $Text -AuthProtocol 'SHA256' -AuthPassword $Secret -WarningAction SilentlyContinue
             New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Snmp' -Name $Text -PrimaryIp '198.18.0.1'
             # The factory refuses such an address, but a device read back from a file may hold one.
             $device = New-MiraDevice -Alias 'ip:198.18.0.1' -Source 'Snmp' -Name 'x'
@@ -132,7 +148,8 @@ Describe 'Format views' {
 
     It 'shows a column without escaping only when its values cannot hold device text' {
         # MacAddresses and Sources are joined lists. The factories check every item of both.
-        $safe = @('IfIndex', 'Level', 'SpeedMbps', 'Role', 'AdminStatus', 'OperStatus', 'Kind', 'MacAddress', "`$_.MacAddresses -join ', '", "`$_.Sources -join ', '")
+        # New-MiraSnmpCredential sets Version and SecurityLevel itself, from fixed texts.
+        $safe = @('IfIndex', 'Level', 'SpeedMbps', 'Role', 'AdminStatus', 'OperStatus', 'Kind', 'Version', 'SecurityLevel', 'MacAddress', "`$_.MacAddresses -join ', '", "`$_.Sources -join ', '")
         $file = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Formats/Mira.format.ps1xml"
         $xml = [xml](Get-Content -LiteralPath $file -Raw)
 

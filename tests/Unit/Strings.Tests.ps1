@@ -1,10 +1,11 @@
 BeforeDiscovery {
-    # The private scripts, listed at discovery for -ForEach. Workers run in other runspaces without
+    # The private and public scripts, listed at discovery for -ForEach. Workers run in other runspaces without
     # the module functions (plan section 5.6), so they cannot use Get-MiraString and are left out.
     Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
     $moduleRoot = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$(Get-MiraTestModuleName)"
-    $script:privateScripts = @(
-        foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private') -Filter '*.ps1' -File -Recurse)) {
+    $folders = @('Private', 'Public' | ForEach-Object { Join-Path -Path $moduleRoot -ChildPath $_ })
+    $script:moduleScripts = @(
+        foreach ($file in @(Get-ChildItem -LiteralPath $folders -Filter '*.ps1' -File -Recurse)) {
             $relative = [System.IO.Path]::GetRelativePath($moduleRoot, $file.FullName).Replace('\', '/')
             if ($relative -notlike 'Private/Workers/*') {
                 @{ Relative = $relative }
@@ -305,7 +306,7 @@ Describe 'Event catalog and strings' {
 }
 
 Describe 'User-facing text in the module code' {
-    It 'keeps user-facing text out of <Relative>' -ForEach $privateScripts {
+    It 'keeps user-facing text out of <Relative>' -ForEach $moduleScripts {
         $Ast = @($sourceFiles | Where-Object { $_.Relative -eq $Relative })[0].Ast
         # Text of two or more words. Allowed inline (plan section 5.10): Write-Verbose and Write-Debug
         # messages, validation messages of private functions and other attribute arguments, and the

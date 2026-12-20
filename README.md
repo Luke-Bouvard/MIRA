@@ -2,7 +2,7 @@
 
 **MIRA: Mapping, Inventory, Reporting & Analysis** is a PowerShell 7.6 module for network discovery, inventory, hierarchical topology and change reporting. It runs without a server and writes a self-contained offline HTML report and CSV files.
 
-MIRA is in early development. Nothing is usable yet: the module imports, but it exports no commands.
+MIRA is in early development and cannot scan yet. The only public command so far is `New-MiraSnmpCredential`, which creates the SNMP credential for a later scan.
 
 ## What MIRA will do
 
@@ -45,12 +45,13 @@ The proofs of concept settled the main technical choices before any feature code
 
 ## How the module works today
 
-Only the core infrastructure exists so far. It is private: no public command uses it yet.
+Only the core infrastructure exists so far. Most of it is private, for the commands that come later.
 
 * **Loading.** [Mira.psm1](src/Mira/Mira.psm1) loads every script of the module, then `Initialize-MiraModule` loads the event catalog and the texts. `Build` merges everything into one file in `out/Mira`.
 * **Messages and errors.** Every message belongs to an event code such as `CONFIG_INVALID`. [events.psd1](src/Mira/Data/events.psd1) sets the level of each code, and [Mira.Strings.psd1](src/Mira/en-US/Mira.Strings.psd1) its message and remediation. Every error MIRA raises is built from these, so the user sees what went wrong and what to do about it.
 * **Data folder.** Scans, reports and logs will go to `$env:MIRA_HOME`, or else to `MIRA` under the user's local application data folder. On Linux and macOS, every folder MIRA creates is private to the user (mode 700). MIRA warns when an existing `MIRA_HOME` is open to other users.
 * **Configuration.** [defaults.psd1](src/Mira/Data/defaults.psd1) holds the defaults. Settings in an optional `mira.config.psd1` are checked and merged over them key by key, so a file can change one value and keep the rest. MIRA reads the file as data and runs nothing in it. All invalid values are reported together in one error.
+* **SNMP credentials.** [New-MiraSnmpCredential](src/Mira/Public/New-MiraSnmpCredential.ps1) creates a credential for SNMPv3 or SNMPv2c. It keeps the secrets as `SecureString` values and refuses weak protocols such as MD5 and DES. `Get-Help New-MiraSnmpCredential` explains which protocols to choose.
 
 ## Requirements
 
@@ -82,7 +83,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch
 
 | Path | Contents |
 |---|---|
-| `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, and later `Providers/`, `Storage/` and `Public/` |
+| `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, `Public/` (one file per command), and later `Providers/` and `Storage/` |
 | `tests/` | `Unit/`, `Build/` (build script and CI), and later `Contract/`, `Integration/` and `Browser/`. `Helpers/` holds the shared test setup |
 | `build/` | Build script, pinned dependencies, analyzer settings |
 | `lab/` | Hashed Python requirements for the snmpsim lab, and later its topologies and scripts |

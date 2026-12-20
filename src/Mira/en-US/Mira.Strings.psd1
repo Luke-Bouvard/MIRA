@@ -160,6 +160,10 @@
             }
         }
     }
+    SNMP_NO_PRIVACY       = @{
+        Message     = 'SNMP credential ''{0}'' has no privacy password, so its SNMPv3 traffic is not encrypted (AuthNoPriv).'
+        Remediation = 'Anyone who can capture the traffic can read what the devices answer. Add -PrivacyProtocol and -PrivacyPassword if the devices support it.'
+    }
     STORAGE_FOLDER_UNSAFE = @{
         Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'
         Remediation = 'Another user may have created it first. Remove it, check who can write to its parent folder, and run the command again.'
@@ -196,6 +200,18 @@
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
         Remediation = 'Use an id that Get-MiraScan shows.'
+    }
+    ARGUMENT_SNMP_COMMUNITY = @{
+        Message     = 'The community is empty.'
+        Remediation = 'Give the read-only community that is set on the devices.'
+    }
+    ARGUMENT_SNMP_PASSWORD = @{
+        Message     = 'The password is too short: an SNMPv3 password has at least {0} characters.'
+        Remediation = 'Give the password that is set for this user on the devices.'
+    }
+    ARGUMENT_SNMP_PRIVACY = @{
+        Message     = '-PrivacyProtocol and -PrivacyPassword go together, and {0} is missing.'
+        Remediation = 'Give both to encrypt the traffic, or leave out both to use SNMPv3 without encryption.'
     }
     ARGUMENT_SUBNET       = @{
         Message     = '''{0}'' is not an IPv4 subnet or address.'

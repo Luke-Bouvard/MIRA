@@ -193,5 +193,49 @@
         </TableRowEntries>
       </TableControl>
     </View>
+    <!-- The community and the passwords have no column, also not as a SecureString. -->
+    <View>
+      <Name>Mira.SnmpCredential</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.SnmpCredential</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>Name</Label>
+            <Width>24</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Version</Label>
+            <Width>7</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>UserName</Label>
+            <Width>28</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>SecurityLevel</Label>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Name)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Version</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.UserName)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>SecurityLevel</PropertyName>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
   </ViewDefinitions>
 </Configuration>

@@ -10,6 +10,7 @@
     SCAN_LOCKED           = 'Error'
     SCOPE_EXCLUDED        = 'Information'
     SCOPE_TOO_LARGE       = 'Error'
+    SNMP_NO_PRIVACY       = 'Warning'
     STORAGE_FOLDER_UNSAFE = 'Error'
     STORAGE_ROOT_EXPOSED  = 'Warning'
 }

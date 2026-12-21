@@ -14,7 +14,7 @@ function Register-MiraWorker {
         Private/Workers, which calls this function once at module load.
 
         The registry keeps the script block and its mode, so Invoke-MiraWorker knows how to call
-        it (decision 2026-12-21: P2.1 decides where the mode is stored):
+        it (plan section 5.6 leaves to P2.1 where the mode is stored):
 
         * PerItem, the default: Invoke-MiraWorker calls the worker once per work item, in parallel
           runspaces or in a plain loop. The worker has an Item parameter and no ThrottleLimit.

@@ -1,5 +1,5 @@
 # Contract fixture of the dummy provider (P2.1): proves that the suite in
-# tests/Contract/Provider.Contract.Tests.ps1 runs and catches a provider that breaks the contract.
+# tests/Contract/Provider.Contract.Tests.ps1 runs before any real provider exists.
 #
 # Every provider has one fixture file here. The suite dot-sources it and reads:
 # * Name: the registered provider name, also the source its devices carry.
@@ -12,6 +12,9 @@
 # * Worker: the fake transport behind the Invoke-MiraWorker mock. It returns the plain data the
 #   real worker would, and enqueues the log entries the real worker would.
 # * FailingAddress: an in-scope address for which Worker reports a failure.
+# * FailingDevice: $true when the provider still returns a device for FailingAddress, which must
+#   then carry an event code in Errors. $false when a failed target gives no device, as a host that
+#   does not answer a ping gives none.
 #
 # The dummy is named Lldp: New-MiraDevice accepts it as a source, and no provider will ever use
 # that name, because LLDP data comes from the SNMP provider.
@@ -44,7 +47,7 @@
                 Name          = 'ContractDummy'
                 InputObject   = $items
                 ThrottleLimit = $settings.ThrottleLimit
-                Sequential    = -not $Context.Config.Parallel
+                Parallel      = $Context.Config.Parallel
             }
             foreach ($result in @(Invoke-MiraWorker @workerParameters)) {
                 [string[]] $codes = if ($result.Failed) { @('TEST_TARGET_FAILED') } else { @() }
@@ -69,4 +72,5 @@
         }
     }
     FailingAddress = '198.18.10.3'
+    FailingDevice  = $true
 }

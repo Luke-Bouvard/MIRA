@@ -7,11 +7,11 @@ function Invoke-MiraWorker {
         The one function that runs workers, and the mock boundary of every provider (plan section
         5.6): unit and contract tests mock it and return fixture data.
 
-        A per-item worker runs once per item. By default the items run in parallel runspaces,
-        at most ThrottleLimit at once, and each runspace rebuilds the worker from its source
-        text, so it cannot call module functions. With -Sequential the stored worker runs in a
-        plain loop in the runspace of the caller, which helps debugging. Providers pass
-        -Sequential:(-not $Context.Config.Parallel) (decision 2026-12-21).
+        A per-item worker runs once per item. By default the stored worker runs in a plain loop
+        in the runspace of the caller, which helps debugging. With -Parallel the items run in
+        parallel runspaces, at most ThrottleLimit at once, and each runspace rebuilds the worker
+        from its source text, so it cannot call module functions. Providers pass
+        -Parallel:$Context.Config.Parallel (decision 2026-12-21).
 
         An all-items worker runs once, in the runspace of the caller, with every item and the
         throttle limit, in both modes. It keeps at most ThrottleLimit requests in flight itself.
@@ -22,7 +22,8 @@ function Invoke-MiraWorker {
 
         A worker reports the errors of a target as data and log entries. A worker that throws is
         a MIRA bug: the function throws an UnreachableException that names the worker and the
-        type and message of its error, in both modes.
+        type of its error, in both modes. It leaves out the message of the error, because a
+        conversion error quotes the value, which can be a secret.
 
     .PARAMETER Name
         The name of a worker that Register-MiraWorker registered.
@@ -35,14 +36,15 @@ function Invoke-MiraWorker {
         The most workers or requests at once, 1 to 1024, the range of Icmp.ThrottleLimit (plan
         section 5.11).
 
-    .PARAMETER Sequential
-        Runs a per-item worker in a plain loop instead of parallel runspaces.
+    .PARAMETER Parallel
+        Runs a per-item worker in parallel runspaces instead of a plain loop. An all-items worker
+        ignores it.
 
     .PARAMETER Activity
         The progress activity. The default is the worker name.
 
     .EXAMPLE
-        Invoke-MiraWorker -Name 'IcmpPing' -InputObject $items -ThrottleLimit 128 -Sequential:(-not $Context.Config.Parallel)
+        Invoke-MiraWorker -Name 'IcmpPing' -InputObject $items -ThrottleLimit 128 -Parallel:$Context.Config.Parallel
 
         Pings every item in parallel runspaces, unless the configuration turns Parallel off.
 
@@ -67,7 +69,7 @@ function Invoke-MiraWorker {
         [int] $ThrottleLimit,
 
         [Parameter()]
-        [switch] $Sequential,
+        [switch] $Parallel,
 
         [Parameter()]
         [ValidateNotNullOrEmpty()]
@@ -84,10 +86,11 @@ function Invoke-MiraWorker {
     [hashtable] $state = @{ Done = 0; SinceSync = [System.Diagnostics.Stopwatch]::StartNew() }
     [scriptblock] $track = {
         process {
-            # Every mode hands an error of the worker over as an ErrorRecord, so all fail alike.
+            # Every mode hands an error of the worker over as an ErrorRecord, so all fail alike. Only
+            # the type is named: PowerShell quotes the value in conversion errors, and in a worker
+            # that value can be a secret it has just converted to plain text.
             if ($_ -is [System.Management.Automation.ErrorRecord]) {
-                [string] $cause = ConvertTo-MiraVisibleText -Text "$($_.Exception.GetType().FullName): $($_.Exception.Message)"
-                throw [System.Diagnostics.UnreachableException]::new("The worker '$Name' threw $cause Workers report the errors of a target as data and log entries (plan section 5.6).")
+                throw [System.Diagnostics.UnreachableException]::new("The worker '$Name' threw $($_.Exception.GetType().FullName). Workers report the errors of a target as data and log entries (plan section 5.6).")
             }
             $state.Done++
             if ($state.Done % 32 -eq 0 -or $state.Done -eq $total) {
@@ -119,7 +122,7 @@ function Invoke-MiraWorker {
                     $_
                 }
             } | & $track
-        } elseif ($Sequential) {
+        } elseif (-not $Parallel) {
             [scriptblock] $block = $worker.ScriptBlock
             $InputObject | ForEach-Object -Process {
                 try {
@@ -143,5 +146,7 @@ function Invoke-MiraWorker {
     } finally {
         Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Completed
     }
+    # Not in the finally block: after a worker bug the scan stops, and Close-MiraLog writes what is
+    # left. A sync there could throw over the error of the worker.
     Sync-MiraLog
 }

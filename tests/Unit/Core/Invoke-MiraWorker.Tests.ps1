@@ -34,7 +34,8 @@ BeforeAll {
         Register-MiraWorker -Name 'TestThrows' -ScriptBlock {
             param([hashtable] $Item)
             if ($Item.Value -eq 3) {
-                throw [System.InvalidOperationException]::new("broken target $($Item.Address)")
+                # Conversion errors quote the value, which in a real worker can be a secret.
+                $null = [int]"MIRA-CANARY-$($Item.Address)"
             }
             [pscustomobject]@{ Address = $Item.Address }
         }
@@ -82,12 +83,12 @@ BeforeAll {
     }
 
     function Invoke-TestWorker {
-        param([string] $Name, [hashtable[]] $Item, [int] $ThrottleLimit = 4, [bool] $Sequential)
+        param([string] $Name, [hashtable[]] $Item, [int] $ThrottleLimit = 4, [bool] $Parallel)
         $ProgressPreference = 'SilentlyContinue'
-        [hashtable] $parameters = @{ Name = $Name; Item = $Item; ThrottleLimit = $ThrottleLimit; Sequential = $Sequential }
+        [hashtable] $parameters = @{ Name = $Name; Item = $Item; ThrottleLimit = $ThrottleLimit; Parallel = $Parallel }
         InModuleScope $MiraModuleName -Parameters $parameters {
-            param($Name, $Item, $ThrottleLimit, $Sequential)
-            Invoke-MiraWorker -Name $Name -InputObject $Item -ThrottleLimit $ThrottleLimit -Sequential:$Sequential
+            param($Name, $Item, $ThrottleLimit, $Parallel)
+            Invoke-MiraWorker -Name $Name -InputObject $Item -ThrottleLimit $ThrottleLimit -Parallel:$Parallel
         }
     }
 }
@@ -101,8 +102,8 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
     It 'gives the same results in parallel and sequential mode' {
         $items = Get-TestItem -Count 20
 
-        $parallel = @(Invoke-TestWorker -Name 'TestDouble' -Item $items -Sequential $false)
-        $sequential = @(Invoke-TestWorker -Name 'TestDouble' -Item $items -Sequential $true)
+        $parallel = @(Invoke-TestWorker -Name 'TestDouble' -Item $items -Parallel $true)
+        $sequential = @(Invoke-TestWorker -Name 'TestDouble' -Item $items -Parallel $false)
 
         [string[]] $expected = @(foreach ($number in 1..20) { "198.18.10.$number=$($number * 2)" })
         [string[]] $fromParallel = @($parallel | ForEach-Object -Process { "$($_.Address)=$($_.Value)" } | Sort-Object)
@@ -114,16 +115,29 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
     It 'runs the worker in other runspaces, rebuilt from its text, in parallel mode' {
         $caller = InModuleScope $MiraModuleName { [runspace]::DefaultRunspace.InstanceId.ToString() }
 
-        $results = @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 4) -Sequential $false)
+        $results = @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 4) -Parallel $true)
 
         $caller -in @($results | ForEach-Object -Process { $_.Runspace }) | Should-BeFalse
         @($results | Where-Object -FilterScript { $_.CanLog }).Count | Should-Be 0
     }
 
+    It 'runs in sequence when -Parallel is left out' {
+        $result = InModuleScope $MiraModuleName -Parameters @{ Item = (Get-TestItem -Count 2) } {
+            param($Item)
+            $ProgressPreference = 'SilentlyContinue'
+            [pscustomobject]@{
+                Caller  = [runspace]::DefaultRunspace.InstanceId.ToString()
+                Results = @(Invoke-MiraWorker -Name 'TestDouble' -InputObject $Item -ThrottleLimit 4)
+            }
+        }
+
+        Should-BeCollection -Actual @($result.Results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($result.Caller)
+    }
+
     It 'runs the stored worker in the runspace of the caller in sequential mode' {
         $caller = InModuleScope $MiraModuleName { [runspace]::DefaultRunspace.InstanceId.ToString() }
 
-        $results = @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 4) -Sequential $true)
+        $results = @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 4) -Parallel $false)
 
         Should-BeCollection -Actual @($results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($caller)
     }
@@ -131,37 +145,40 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
     It 'runs at most ThrottleLimit workers at once in parallel mode' {
         $state = [hashtable]::Synchronized(@{ Current = 0; Max = 0 })
 
-        $results = @(Invoke-TestWorker -Name 'TestBusy' -Item (Get-TestItem -Count 12 -Extra @{ State = $state }) -ThrottleLimit 3 -Sequential $false)
+        $results = @(Invoke-TestWorker -Name 'TestBusy' -Item (Get-TestItem -Count 12 -Extra @{ State = $state }) -ThrottleLimit 3 -Parallel $true)
 
         $results.Count | Should-Be 12
         $state.Max -le 3 | Should-BeTrue
     }
 
-    It 'fails with an UnreachableException that names the worker when it throws, in <Mode> mode' -ForEach @(
-        @{ Mode = 'parallel'; Sequential = $false }
-        @{ Mode = 'sequential'; Sequential = $true }
+    It 'fails with an UnreachableException that names the worker and the error type, never its message, in <Mode> mode' -ForEach @(
+        @{ Mode = 'parallel'; Parallel = $true }
+        @{ Mode = 'sequential'; Parallel = $false }
     ) {
         $thrown = $null
+        $streams = $null
         try {
-            $null = Invoke-TestWorker -Name 'TestThrows' -Item (Get-TestItem -Count 5) -Sequential $Sequential
+            $streams = @(Invoke-TestWorker -Name 'TestThrows' -Item (Get-TestItem -Count 5) -Parallel $Parallel *>&1 | ForEach-Object -Process { [string]$_ })
         } catch {
             $thrown = $_.Exception
         }
 
         $thrown | Should-HaveType ([System.Diagnostics.UnreachableException])
-        $thrown.Message | Should-BeLikeString "*'TestThrows'*System.InvalidOperationException*broken target 198.18.10.3*"
+        $thrown.Message | Should-BeLikeString "*'TestThrows'*System.Management.Automation.*"
+        $thrown.Message.Contains('MIRA-CANARY') | Should-BeFalse
+        (@($streams) -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
     }
 }
 
 Describe 'Invoke-MiraWorker with an all-items worker' {
     It 'calls the worker once with every item and the throttle limit, in the runspace of the caller, in <Mode> mode' -ForEach @(
-        @{ Mode = 'parallel'; Sequential = $false }
-        @{ Mode = 'sequential'; Sequential = $true }
+        @{ Mode = 'parallel'; Parallel = $true }
+        @{ Mode = 'sequential'; Parallel = $false }
     ) {
         $calls = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
         $caller = InModuleScope $MiraModuleName { [runspace]::DefaultRunspace.InstanceId.ToString() }
 
-        $results = @(Invoke-TestWorker -Name 'TestAll' -Item (Get-TestItem -Count 10 -Extra @{ Calls = $calls }) -ThrottleLimit 7 -Sequential $Sequential)
+        $results = @(Invoke-TestWorker -Name 'TestAll' -Item (Get-TestItem -Count 10 -Extra @{ Calls = $calls }) -ThrottleLimit 7 -Parallel $Parallel)
 
         $calls.Count | Should-Be 1
         [object[]] $recorded = $calls.ToArray()
@@ -174,22 +191,23 @@ Describe 'Invoke-MiraWorker with an all-items worker' {
     It 'fails with an UnreachableException that names the worker when it throws' {
         $thrown = $null
         try {
-            $null = Invoke-TestWorker -Name 'TestAllThrows' -Item (Get-TestItem -Count 2) -Sequential $false
+            $null = Invoke-TestWorker -Name 'TestAllThrows' -Item (Get-TestItem -Count 2) -Parallel $true
         } catch {
             $thrown = $_.Exception
         }
 
         $thrown | Should-HaveType ([System.Diagnostics.UnreachableException])
-        $thrown.Message | Should-BeLikeString "*'TestAllThrows'*broken batch of 2 at 4*"
+        $thrown.Message | Should-BeLikeString "*'TestAllThrows'*System.InvalidOperationException*"
+        $thrown.Message.Contains('broken batch') | Should-BeFalse
     }
 }
 
 Describe 'Invoke-MiraWorker' {
     It 'returns nothing and calls no worker for an empty input, in <Mode> mode' -ForEach @(
-        @{ Mode = 'parallel'; Sequential = $false }
-        @{ Mode = 'sequential'; Sequential = $true }
+        @{ Mode = 'parallel'; Parallel = $true }
+        @{ Mode = 'sequential'; Parallel = $false }
     ) {
-        $results = @(Invoke-TestWorker -Name 'TestNeverCalled' -Item @() -Sequential $Sequential)
+        $results = @(Invoke-TestWorker -Name 'TestNeverCalled' -Item @() -Parallel $Parallel)
 
         $results.Count | Should-Be 0
     }
@@ -201,7 +219,7 @@ Describe 'Invoke-MiraWorker' {
             Write-Output -InputObject (Open-MiraLog -ScanId $ScanId -Level 'Debug') -NoEnumerate
         }
         try {
-            $null = Invoke-TestWorker -Name 'TestLogs' -Item (Get-TestItem -Count 3 -Extra @{ LogQueue = $queue }) -Sequential $false
+            $null = Invoke-TestWorker -Name 'TestLogs' -Item (Get-TestItem -Count 3 -Extra @{ LogQueue = $queue }) -Parallel $true
 
             $queue.Count | Should-Be 0
             $path = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath '20261221', "$scanId.jsonl"
@@ -216,7 +234,7 @@ Describe 'Invoke-MiraWorker' {
         @{ Limit = 1 }
         @{ Limit = 1024 }
     ) {
-        @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 1) -ThrottleLimit $Limit -Sequential $true).Count | Should-Be 1
+        @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 1) -ThrottleLimit $Limit -Parallel $false).Count | Should-Be 1
     }
 
     It 'refuses <Reason>' -ForEach @(
@@ -224,7 +242,7 @@ Describe 'Invoke-MiraWorker' {
         @{ Reason = 'a throttle limit of 0'; Name = 'TestDouble'; Limit = 0; Expected = '*ThrottleLimit*' }
         @{ Reason = 'a throttle limit above 1024'; Name = 'TestDouble'; Limit = 1025; Expected = '*ThrottleLimit*' }
     ) {
-        $message = Get-MiraTestErrorMessage -ScriptBlock { Invoke-TestWorker -Name $Name -Item (Get-TestItem -Count 1) -ThrottleLimit $Limit -Sequential $true }
+        $message = Get-MiraTestErrorMessage -ScriptBlock { Invoke-TestWorker -Name $Name -Item (Get-TestItem -Count 1) -ThrottleLimit $Limit -Parallel $false }
 
         $message | Should-BeLikeString $Expected
     }

@@ -59,7 +59,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             $script:ContractWorker = $Fixture.Worker
             $script:ContractCalls = [System.Collections.Generic.List[hashtable]]::new()
             Mock Invoke-MiraWorker {
-                $script:ContractCalls.Add(@{ Name = $Name; InputObject = @($InputObject); ThrottleLimit = $ThrottleLimit; Sequential = [bool]$Sequential })
+                $script:ContractCalls.Add(@{ Name = $Name; InputObject = @($InputObject); ThrottleLimit = $ThrottleLimit; Parallel = [bool]$Parallel })
                 & $script:ContractWorker -Name $Name -InputObject $InputObject -ThrottleLimit $ThrottleLimit
             }
 
@@ -170,17 +170,20 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             }
         }
 
-        It 'runs the workers in sequence exactly when Parallel is off' {
+        It 'runs the workers in parallel exactly when Parallel is on' {
             foreach ($call in $script:run.Calls) {
-                $call.Sequential | Should-Be (-not $Parallel)
+                $call.Parallel | Should-Be $Parallel
             }
         }
 
         It 'logs the failing target and records an event code in the Errors of its device' {
             [string] $failing = $script:fixture.FailingAddress
 
+            [object[]] $failed = @($script:devices | Where-Object -FilterScript { "ip:$failing" -cin $_.Aliases })
+
             @($script:run.Log | Where-Object -FilterScript { $_['Target'] -eq $failing }).Count -gt 0 | Should-BeTrue
-            foreach ($device in @($script:devices | Where-Object -FilterScript { "ip:$failing" -cin $_.Aliases })) {
+            $failed.Count -gt 0 | Should-Be ([bool]$script:fixture.FailingDevice)
+            foreach ($device in $failed) {
                 @($device.Errors).Count -gt 0 | Should-BeTrue
             }
         }

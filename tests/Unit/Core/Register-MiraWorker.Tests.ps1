@@ -32,7 +32,7 @@ Describe 'Register-MiraWorker' {
 
     It 'stores an all-items worker with -AllItems' {
         $mode = InModuleScope $MiraModuleName {
-            Register-MiraWorker -Name 'TestAllItems' -AllItems -ScriptBlock { param([hashtable[]] $Item, [int] $ThrottleLimit) $Item.Count }
+            Register-MiraWorker -Name 'TestAllItems' -AllItems -ScriptBlock { param([hashtable[]] $Item, [int] $ThrottleLimit) $Item.Count * $ThrottleLimit }
             $script:MiraWorkers['TestAllItems'].Mode
         }
 

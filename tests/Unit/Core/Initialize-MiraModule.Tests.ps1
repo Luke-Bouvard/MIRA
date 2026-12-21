@@ -98,3 +98,46 @@ Describe 'Initialize-MiraModule' {
         $message | Should-BeLikeString '*events.psd1*'
     }
 }
+
+Describe 'Initialize-MiraModule and the providers' {
+    BeforeAll {
+        InModuleScope $MiraModuleName {
+            function script:Invoke-MiraLeftoverProvider { [CmdletBinding()] param() }
+        }
+        # Plan section 5.6: one file Providers/<Name>.ps1 per provider.
+        $providerFolder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Providers"
+        $script:providerFiles = [string[]]@(Get-ChildItem -LiteralPath $providerFolder -Filter '*.ps1' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+    }
+
+    It 'has registered one provider per file in Providers/ when the module was imported' {
+        $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } } | Sort-Object)
+
+        Should-BeCollection -Actual $names -Expected $script:providerFiles
+    }
+
+    It 'starts from an empty registry, so a second run registers each provider once' {
+        $names = [string[]]@(InModuleScope $MiraModuleName {
+                Register-MiraProvider -Name 'Leftover' -Phase 'Discovery' -Order 99 -Command 'Invoke-MiraLeftoverProvider'
+                Initialize-MiraModule
+                Initialize-MiraModule
+                Get-MiraProvider | ForEach-Object -Process { $_.Name } | Sort-Object
+            })
+
+        Should-BeCollection -Actual $names -Expected $script:providerFiles
+    }
+
+    It 'keeps the registered providers when a file is missing' {
+        $base = Initialize-TestModuleBase -Name 'no-catalog-providers' -NoCatalog
+        InModuleScope $MiraModuleName {
+            Register-MiraProvider -Name 'Leftover' -Phase 'Discovery' -Order 99 -Command 'Invoke-MiraLeftoverProvider'
+        }
+
+        $null = Get-MiraTestErrorMessage { Invoke-Initialize -ModuleBase $base }
+        $names = InModuleScope $MiraModuleName {
+            [string[]]@(Get-MiraProvider | ForEach-Object -Process { $_.Name })
+            Initialize-MiraModule
+        }
+
+        'Leftover' -in $names | Should-BeTrue
+    }
+}

@@ -12,8 +12,10 @@ function Initialize-MiraModule {
         once, after every script is loaded (plan section 8.2). It reads the default level of every
         event code from Data/events.psd1, and the messages and remediation texts from
         Mira.Strings.psd1 in the folder of the current UI culture, with Import-LocalizedData. When
-        that culture and its parent cultures have no strings file, it loads the en-US file. Later
-        tasks add provider registration, vendor profiles and storage registration here.
+        that culture and its parent cultures have no strings file, it loads the en-US file. Then it
+        empties the provider registry and registers every provider of the module with
+        Register-MiraProvider, so a second run registers each provider once. Later tasks add
+        vendor profiles and storage registration here.
 
         Both files are read as PowerShell data files: they hold only constant values and nothing in
         them runs. The function sends nothing over the network and writes no file. When a file is
@@ -60,4 +62,8 @@ function Initialize-MiraModule {
 
     $script:MiraEventCatalog = $catalog
     $script:MiraStrings = $strings
+
+    # Providers (plan section 5.6, decision 2026-12-21): one line per file in Providers/, added by
+    # the task that brings the provider. A new run starts from an empty registry.
+    $script:MiraProviders.Clear()
 }

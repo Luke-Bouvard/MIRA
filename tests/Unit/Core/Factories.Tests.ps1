@@ -327,6 +327,51 @@ Describe 'New-MiraLink' {
     }
 }
 
+Describe 'New-MiraTarget' {
+    It 'has the address and how it was found, in that order' {
+        $target = InModuleScope $MiraModuleName { New-MiraTarget -Address '198.18.10.5' -Source 'Arp' }
+
+        $target.PSObject.TypeNames[0] | Should-Be 'Mira.Target'
+        Should-BeCollection -Actual @($target.PSObject.Properties.Name) -Expected @('Address', 'Source')
+        Should-BeCollection -Actual @($target.PSObject.Properties.Value) -Expected @('198.18.10.5', 'Arp')
+    }
+
+    It 'builds one target per address, in the given order' {
+        $targets = @(InModuleScope $MiraModuleName { New-MiraTarget -Address '198.18.10.9', '198.18.10.1', '198.18.10.5' -Source 'Scope' })
+
+        # Arrays have an Address method, so member enumeration cannot read the property here.
+        Should-BeCollection -Actual @($targets | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.9', '198.18.10.1', '198.18.10.5')
+        Should-BeCollection -Actual @($targets | ForEach-Object -Process { $_.Source } | Sort-Object -Unique) -Expected @('Scope')
+    }
+
+    It 'accepts every source: <Source>' -ForEach @(
+        @{ Source = 'Scope' }
+        @{ Source = 'Icmp' }
+        @{ Source = 'Arp' }
+        @{ Source = 'RouterArp' }
+    ) {
+        (InModuleScope $MiraModuleName -Parameters @{ Source = $Source } { param($Source) New-MiraTarget -Address '198.18.1.1' -Source $Source }).Source | Should-Be $Source
+    }
+
+    It 'rejects <Reason>' -ForEach @(
+        @{ Reason = 'a host name'; Address = 'printer.example'; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'an address with a trailing newline'; Address = "198.18.1.1`n"; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'a subnet'; Address = '198.18.1.0/24'; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'empty text'; Address = ''; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'an unknown source'; Address = '198.18.1.1'; Source = 'Snmp'; Expected = '*Source*' }
+        @{ Reason = 'a source in lower case'; Address = '198.18.1.1'; Source = 'arp'; Expected = '*Source*' }
+    ) {
+        $message = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName -Parameters @{ Address = $Address; Source = $Source } {
+                param($Address, $Source)
+                New-MiraTarget -Address $Address -Source $Source
+            }
+        }
+
+        $message | Should-BeLikeString $Expected
+    }
+}
+
 Describe 'New-MiraScanContext' {
     It 'carries the scan id, the configuration, the log queue, the credentials and the scope' {
         $result = InModuleScope $MiraModuleName {

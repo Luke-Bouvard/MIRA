@@ -427,6 +427,8 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 
 **`Mira.ScanContext`**: `ScanId`, `Config`, `Credentials` (`Mira.SnmpCredential[]`, in the order to try them), `LogQueue`, `Scope` (the `Mira.Scope` of `Resolve-MiraScope`, `$null` until step 1 of the scan). It lives in memory for one scan and is never written to a file, because it holds the credentials.
 
+**`Mira.Target`**: `Address` (IPv4 address as text) and `Source`, how the address was found: `Scope` for an address listed from `-Subnet` (`Get-MiraScopeAddress`), else `Icmp`, `Arp` or `RouterArp`, as in `Device.Sources`. Made by `New-MiraTarget -Address -Source`, one target per address in the given order. It holds no credential and no config, so a target may go into a work item as it is.
+
 **Scan id** format: `yyyyMMddTHHmmssZ-xxxxxxxx` (UTC timestamp plus 8 random lowercase hex characters). It sorts chronologically, so "latest" needs no extra index. Code checks a scan id with exactly `\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\z`, case-sensitive (`-cmatch`, or `ValidatePattern` with `Options = 'None'`), through one private helper, `Assert-MiraScanId` (§4.2). `^` and `$` would also accept a trailing newline, `-match` and `ValidatePattern` ignore case by default, and `\d` also matches digits of other scripts such as Arabic-Indic (PoC 5 review). The snapshot schema, where `\z` is not portable JSON Schema, adds `minLength` and `maxLength` 25 to the pattern, because Test-Json's `$` accepts a trailing newline as well.
 
 ### 5.4 Identity resolution (MVP M3)
@@ -477,11 +479,17 @@ A router answering on two IPs is merged through its `ipAddrTable` aliases and it
 
 ### 5.6 Providers and the provider contract
 
-A provider is a private function `Invoke-Mira<Name>Provider` in `Providers/<Name>.ps1` that registers itself at module load:
+A provider is a private function `Invoke-Mira<Name>Provider` in `Providers/<Name>.ps1`. The file only defines the function. `Initialize-MiraModule` registers every provider from one list, `$script:MiraProviderList`, in the order of the scan (§5.1, §8.2), into a new registry, and keeps the old registry when a registration fails:
 
 ```powershell
-Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraIcmpProvider'
+[hashtable[]] $script:MiraProviderList = @(
+    @{ Name = 'Icmp'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraIcmpProvider' }
+)
+# In Initialize-MiraModule, for each entry:
+Register-MiraProvider @provider
 ```
+
+`Register-MiraProvider` refuses, as a MIRA bug, a second provider with the same name, a command other than `Invoke-Mira<Name>Provider` or one the module does not have, and a second provider with the same phase and order. `Get-MiraProvider` lists the providers by phase and order. The rule for registries: one whose entry is code registers in its own file at load (workers, below); one whose entry is data about a function registers in `Initialize-MiraModule` from a list, because the order is a choice about the whole scan (providers, storage in §5.7). §5.1 passes results from step to step (SNMP pass 1 takes the ICMP and ARP results), so P9.1 decides whether `Start-MiraScan` loops over `Get-MiraProvider` or calls the steps itself; the contract suite uses the registry either way.
 
 **Contract** (verified by `tests/Contract/Provider.Contract.Tests.ps1`, run against every registered provider with mocked transport):
 
@@ -493,6 +501,8 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 * Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings, and `Enabled` where its section has one: with `$false` the provider reads nothing, contacts nothing, returns nothing and logs nothing.
 * Must not write files or output anything except `Mira.Device` objects.
 
+The suite reads one fixture per provider from `tests/Contract/Providers/<Name>.ps1`, and fails when a registered provider has no fixture. A fixture names the provider, the config it merges over the defaults, the throttle limits and timeouts the provider must pass on, a fake transport behind the `Invoke-MiraWorker` mock (and behind `Get-MiraLocalNeighborRaw` for a provider that reads the local table), an in-scope address that fails, and whether that failure still gives a device. `Dummy.ps1` holds a dummy provider named `Lldp`, which the fixture defines and registers itself, so the suite ran before the first real provider: `Lldp` is a valid source of `New-MiraDevice` that no provider registers, because LLDP data comes from the SNMP provider. Each case runs with `Parallel` on and off.
+
 **Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Four facts shape the design:
 
 * Module functions are **not available** in those runspaces, so a worker cannot call `Write-MiraLog` or any other private function.
@@ -502,10 +512,11 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 
 Therefore:
 
-* Each worker is a self-contained script block in its own file `Private/Workers/<Name>.ps1`, stored in `$script:MiraWorkers` (one ICMP worker per `Icmp.Method`, `SnmpWalk`, later `TcpProbe`). Unit tests mock `Invoke-MiraWorker`, so worker files sit outside the coverage gate (§7.5) and integration tests cover them. Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
+* Each worker is a self-contained script block in its own file `Private/Workers/<Name>.ps1` (one ICMP worker per `Icmp.Method`, `SnmpWalk`, later `TcpProbe`). The file registers it at load with `Register-MiraWorker -Name <Name> [-AllItems] -ScriptBlock { ... }`, and `$script:MiraWorkers` keeps the script block and its mode. Unit tests mock `Invoke-MiraWorker`, so worker files sit outside the coverage gate (§7.5) and integration tests cover them. Workers use only .NET APIs (`System.Net.NetworkInformation.Ping`, SharpSnmpLib types) and return **plain data** (`[pscustomobject]` with strings and numbers). SharpSnmpLib types are available in every runspace because `RequiredAssemblies` loads the assembly process-wide (verified in PoC 1).
 * Every work item is a hashtable that carries everything the worker needs (address, timeouts, port, credential, log queue), so workers need no `$using:` except for the worker source text.
-* One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n>`. In parallel mode it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. With config `Parallel = $false` it calls the stored script block in a plain loop, which helps debugging.
-* A worker is registered as **per-item** (the default) or **all-items**. `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `Parallel = $false` changes nothing for it. An all-items worker receives the item array and the throttle limit as parameters. P2.1 decides where the mode is stored and adds the all-items path; the sample below shows the per-item path. P2.2 names the three ICMP workers.
+* One private function runs all workers: `Invoke-MiraWorker -Name <worker> -InputObject <items> -ThrottleLimit <n> [-Parallel]`, with a throttle limit of 1 to 1024, the widest range in §5.11 (`Icmp.ThrottleLimit`). Providers pass `-Parallel:$Context.Config.Parallel`. With `-Parallel` it passes the worker's **source text** and recreates the script block inside each runspace with `[scriptblock]::Create()`. Without it, so with config `Parallel = $false`, it calls the stored script block in a plain loop, which helps debugging.
+* A worker is registered as **per-item** (the default) or **all-items** (`-AllItems`). A per-item worker has an `Item` parameter and no `ThrottleLimit`; an all-items worker has `Item`, for the array of items, and `ThrottleLimit`. `Register-MiraWorker` checks the param block against the mode. `Invoke-MiraWorker` calls an all-items worker once, in the caller's runspace, with every item and the throttle limit, and streams its results through the same progress tracking. `-Parallel` changes nothing for it. The sample below shows the per-item path.
+* A worker reports the failures of a target as data and log entries. A worker that throws is a MIRA bug: `Invoke-MiraWorker` fails with an `UnreachableException` that names the worker and the type of the error, never its message (a conversion error quotes the value, which can be a secret), in every mode.
 * The ICMP worker for `Icmp.Method = 'PingAsync'` (the default) is the all-items worker. It keeps up to `Icmp.ThrottleLimit` `SendPingAsync` calls in flight and starts the next as soon as one ends (PoC 3). `TestConnection` and `Ping` use per-item workers.
 * `Invoke-MiraWorker` is the **mock boundary**: unit and contract tests mock it and return fixture data, so provider logic is fully testable without network or runspaces. The workers themselves are covered by integration tests against the lab.
 * Parsing and object creation happen in the main runspace in pure, unit-tested functions (`ConvertFrom-MiraSnmpSystem`, `ConvertFrom-MiraLldpRemoteTable`, ...).
@@ -526,8 +537,11 @@ function Invoke-MiraWorker {
         [hashtable[]] $InputObject,
 
         [Parameter(Mandatory)]
-        [ValidateRange(1, 256)]
+        [ValidateRange(1, 1024)]
         [int] $ThrottleLimit,
+
+        [Parameter()]
+        [switch] $Parallel,
 
         [Parameter()]
         [string] $Activity = $Name
@@ -538,8 +552,9 @@ function Invoke-MiraWorker {
         return
     }
 
-    # Counts results as they stream in, so progress and log flushing happen during the run.
-    [hashtable] $state = @{ Done = 0 }
+    # Counts results as they stream in, so progress and log syncs happen during the run.
+    # Left out here: the all-items path and the UnreachableException for a worker that throws.
+    [hashtable] $state = @{ Done = 0; SinceSync = [System.Diagnostics.Stopwatch]::StartNew() }
     [scriptblock] $track = {
         process {
             $state.Done++
@@ -549,50 +564,56 @@ function Invoke-MiraWorker {
                     ParentId        = 1
                     Activity        = $Activity
                     Status          = "$($state.Done) / $total"
-                    PercentComplete = $state.Done / $total * 100
+                    PercentComplete = [math]::Min(100, [int]($state.Done * 100 / $total))
                 }
                 Write-Progress @progressParameters
+            }
+            if ($state.SinceSync.ElapsedMilliseconds -ge 500) {
                 Sync-MiraLog
+                $state.SinceSync.Restart()
             }
             $_
         }
     }
 
-    if ($script:MiraConfig.Parallel) {
-        [string] $workerText = $script:MiraWorkers[$Name].ToString()
+    [scriptblock] $block = $script:MiraWorkers[$Name].ScriptBlock
+    if ($Parallel) {
+        [string] $workerText = $block.ToString()
         $InputObject | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
             [scriptblock] $worker = [scriptblock]::Create($using:workerText)
             & $worker -Item $_
         } | & $track
     }
     else {
-        [scriptblock] $worker = $script:MiraWorkers[$Name]
-        $InputObject | ForEach-Object -Process { & $worker -Item $_ } | & $track
+        $InputObject | ForEach-Object -Process { & $block -Item $_ } | & $track
     }
 
     Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Completed
+    Sync-MiraLog
 }
 ```
 
 ICMP worker for the `Ping` method, per item:
 
 ```powershell
-{
+Register-MiraWorker -Name 'IcmpPing' -ScriptBlock {
     param([hashtable] $Item)
 
     $ping = [System.Net.NetworkInformation.Ping]::new()
     try {
-        [System.Net.NetworkInformation.PingReply] $reply = $ping.Send($Item.Address, $Item.TimeoutMs)
+        [System.Net.NetworkInformation.PingReply] $reply = $ping.Send([System.Net.IPAddress]$Item.Address, [int]$Item.TimeoutMs)
         [bool] $alive = $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success
         [pscustomobject]@{
             Address     = $Item.Address
             Alive       = $alive
             RoundTripMs = if ($alive) { [int]$reply.RoundtripTime } else { $null }
+            Error       = $null
         }
     }
     catch {
-        $Item.LogQueue.Enqueue(@{ Level = 'Debug'; EventCode = 'ICMP_ERROR'; Target = $Item.Address; Arguments = @($Item.Address, $_.Exception.Message) })
-        [pscustomobject]@{ Address = $Item.Address; Alive = $false; RoundTripMs = $null }
+        [string] $reason = $_.Exception.GetBaseException().Message
+        $Item.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Provider = 'Icmp'; Target = $Item.Address; Arguments = @($Item.Address, $reason) })
+        [pscustomobject]@{ Address = $Item.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
     }
     finally {
         $ping.Dispose()
@@ -601,6 +622,8 @@ ICMP worker for the `Ping` method, per item:
 ```
 
 `Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`. The default is `'PingAsync'` with `Icmp.ThrottleLimit` 128 (PoC 3, `docs/poc/03-icmp-sweep.md`). `PingAsync` is a sliding window, not batches: a batch waits for its slowest ping, so batches took a third longer when dead hosts time out. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method. On Linux without `CAP_NET_RAW`, .NET starts the system `ping` once per ping and passes it the timeout in whole seconds, but it applies `Icmp.TimeoutMs` itself: with 300 ms, `Ping` and `PingAsync` reported dead hosts after 300 ms (PoC 3).
+
+All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the message of a ping that threw, else `$null`. A ping that throws counts as no answer, and its worker queues `ICMP_ERROR` per address without a `Level`, so the catalog's Debug level applies. Per-address entries alone would make a machine where ping does not work look like an empty network, so the provider also warns once per sweep: `ICMP_ERROR` at Warning, case `AllFailed` when every ping threw, else `SomeFailed`, with the number of errors, the number of addresses and the first error. No warning when nothing answered and nothing threw, because networks that block ping would raise it. No preflight ping either: it would contact an address outside the scope.
 
 **Local ARP provider details** (P2.3).
 
@@ -665,7 +688,7 @@ ICMP worker for the `Ping` method, per item:
 * **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
 * **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans of each scope (§5.8), so a scan keeps its reference when the user scans several subnets in turn.
 
-**Storage contract** (`Storage/Json.ps1` registers with `Register-MiraStorage -Name 'Json'`): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
+**Storage contract** (`Initialize-MiraModule` registers the backend of `Storage/Json.ps1` with `Register-MiraStorage -Name 'Json'`, from a list as for providers, §5.6 and §8.2): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
 
 **Snapshot format**:
 

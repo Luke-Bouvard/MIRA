@@ -46,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-* A log entry from a parallel worker whose target or provider is an exception or another object, not text, stops with an error that names the field. Before, the text of that object, which can hold a stack trace or a secret, went into the scan log and onto the screen.
+* A log entry from a parallel worker whose event code, level, case, target or provider is an exception or another object, not text, stops with an error that names the field and the type only. Before, the text of that object, which can hold a stack trace or a secret, could reach the scan log, the screen or the error message.
 * The warnings about a `MIRA_HOME` folder that is not private and about an unknown configuration key show control and format characters in folder, link and file names as `\uXXXX`, like every other MIRA message. Before, such a name could drive or reorder the terminal. In a scan both warnings still appear on screen only, because MIRA checks the folder and reads the configuration before it opens the scan log.
 * MIRA stops when it cannot find the id of the current user on Linux or macOS, for example without a usable temp folder on macOS. Before, it showed the error and went on: the check of a new folder skipped its owner, and old log folders were removed without knowing whose they were.
 * When MIRA refuses a new folder with `STORAGE_FOLDER_UNSAFE`, the step that needed the folder stops, and the scan log is not written there later in the same scan. Before, the log could still be written there, and the lock file and further folders could be created there when the error was not caught. The folder itself stays, and a later scan treats it as an existing folder.

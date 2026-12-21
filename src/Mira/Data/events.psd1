@@ -5,6 +5,9 @@
 @{
     CONFIG_INVALID        = 'Error'
     CONFIG_UNKNOWN_KEY    = 'Warning'
+    ICMP_COMPLETED        = 'Information'
+    ICMP_ERROR            = 'Debug'
+    ICMP_STARTED          = 'Information'
     LOG_PRUNE_FAILED      = 'Warning'
     LOG_WRITE_FAILED      = 'Warning'
     SCAN_LOCKED           = 'Error'

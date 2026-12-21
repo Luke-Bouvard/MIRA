@@ -7,7 +7,7 @@
 # provider. A provider entry is data about a function, so it lives in this one list, where the run
 # order of the whole scan can be read. A worker is code, so its file registers it (Register-MiraWorker).
 [hashtable[]] $script:MiraProviderList = @(
-    # P2.2: @{ Name = 'Icmp'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraIcmpProvider' }
+    @{ Name = 'Icmp'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraIcmpProvider' }
 )
 
 function Initialize-MiraModule {

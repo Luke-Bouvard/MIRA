@@ -406,7 +406,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 | `VendorProfile` | string | Name of the profile used |
 | `Sources` | string[] | `Icmp`, `Arp`, `Snmp`, `RouterArp`, `Lldp` |
 | `Errors` | string[] | Event codes that hit this device in this scan |
-| `LastSeen` | string | ISO 8601 UTC |
+| `LastSeen` | string | ISO 8601 UTC: the start of the scan that saw the device. `Merge-MiraDevice` sets it (§5.4); partial devices of providers leave it `$null` |
 
 **`Mira.Interface`**: `IfIndex`, `Name` (`ifName`), `Description` (`ifDescr`), `Alias` (`ifAlias`), `Type` (`ifType`), `MacAddress`, `SpeedMbps` (`ifHighSpeed`), `AdminStatus`, `OperStatus`.
 
@@ -453,6 +453,7 @@ This is core logic and has a coverage target (§7.5).
 3. Property precedence when merging: SNMP over ARP over ICMP. Collections (IPs, MACs, sources, errors) are unioned and sorted.
 4. Primary id: `chassis` (MAC form if subtype 4) over `basemac` over the lowest interface `mac` over ARP `mac` over `ip`.
 5. Output is deterministic: devices sorted by `Id`, all arrays sorted. Same input gives byte-identical JSON.
+6. `LastSeen` of every merged device comes from the mandatory parameter `-LastSeen`: the start of the scan, the UTC time in the scan id, as in `ScanSummary.StartedAt`. `Start-MiraScan` passes it. The merge never reads the clock, so step 5 holds, and one scan gives one `LastSeen` to all its devices: history is kept per scan (§5.8), so a finer time per device would add nothing.
 
 A router answering on two IPs is merged through its `ipAddrTable` aliases and its chassis ID. A host seen only by ICMP and by a router ARP entry is merged on IP, then carries the MAC from the ARP entry.
 
@@ -484,7 +485,7 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 **Contract** (verified by `tests/Contract/Provider.Contract.Tests.ps1`, run against every registered provider with mocked transport):
 
 * Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, resolved scope; §5.3). The scope is data: a provider passes it to `Test-MiraTargetInScope`, the single check (§5.12).
-* Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias.
+* Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias. `LastSeen` stays `$null`: the merge sets it (§5.4).
 * Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
 * Must never throw for a single failing target: per-target failures become log entries plus a device `Errors` entry.
 * Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings.
@@ -1278,7 +1279,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
 | P5.1 | Alias normalization and exclusion list (§5.4) | S | Table-driven tests for every exclusion |
-| P5.2 | `Merge-MiraDevice` (union-find, IP rule, precedence, primary id, deterministic output) | L | Tests for: router on two IPs, host via ICMP + router ARP, IP conflict, VRRP gateway, chassis MAC equals base MAC |
+| P5.2 | `Merge-MiraDevice` (union-find, IP rule, precedence, primary id, deterministic output, `LastSeen` from `-LastSeen`) | L | Tests for: router on two IPs, host via ICMP + router ARP, IP conflict, VRRP gateway, chassis MAC equals base MAC; every merged device carries the `-LastSeen` it was given |
 | P5.3 | Integration: merged result of the `small` lab equals `expected.json` identities | S | Green |
 
 ### Phase 6: Storage, history and diff

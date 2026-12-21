@@ -18,6 +18,11 @@ AfterAll {
 }
 
 Describe 'Register-MiraProvider and Get-MiraProvider' {
+    BeforeAll {
+        # The module registered its own providers at import. These tests start from none.
+        InModuleScope $MiraModuleName { $script:MiraProviders.Clear() }
+    }
+
     AfterEach {
         InModuleScope $MiraModuleName { $script:MiraProviders.Clear() }
     }

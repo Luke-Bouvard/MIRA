@@ -622,3 +622,62 @@ function New-MiraScope {
         AddressCount = $AddressCount
     }
 }
+
+function New-MiraTarget {
+    <#
+    .SYNOPSIS
+        Builds Mira.Target objects: an address that a provider may contact, and how it was found.
+
+    .DESCRIPTION
+        Providers take their input as Mira.Target objects (plan section 5.6). Source tells how the
+        address was found: Scope for an address listed from the subnets of the scan
+        (Get-MiraScopeAddress), Icmp for an address that answered a ping, Arp for an entry of the
+        local neighbor table and RouterArp for an entry of the ARP table of a router (decision
+        2026-12-21).
+
+        The function builds one target per address, in the given order. It does not check the
+        scope: every provider does that with Test-MiraTargetInScope before it contacts an address
+        (plan section 5.12).
+
+    .PARAMETER Address
+        One or more IPv4 addresses as text, such as 198.18.10.5: four numbers from 0 to 255,
+        without leading zeros.
+
+    .PARAMETER Source
+        Scope, Icmp, Arp or RouterArp.
+
+    .EXAMPLE
+        New-MiraTarget -Address @(Get-MiraScopeAddress -Scope $context.Scope) -Source 'Scope'
+
+        Builds the targets of the ICMP sweep from the resolved scope.
+
+    .EXAMPLE
+        New-MiraTarget -Address '198.18.10.5' -Source 'Arp'
+
+        Builds the target of an address that the local ARP table knows.
+
+    .OUTPUTS
+        Mira.Target
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Target')]
+    param(
+        [Parameter(Mandatory)]
+        # The rule of ConvertFrom-MiraIpAddress: four numbers from 0 to 255 without leading zeros.
+        [ValidatePattern('\A(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}\z', Options = 'None', ErrorMessage = 'Address "{0}" is not an IPv4 address such as 198.18.10.5.')]
+        [string[]] $Address,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Scope', 'Icmp', 'Arp', 'RouterArp', IgnoreCase = $false)]
+        [string] $Source
+    )
+
+    foreach ($item in $Address) {
+        [pscustomobject]@{
+            PSTypeName = 'Mira.Target'
+            Address    = $item
+            Source     = $Source
+        }
+    }
+}

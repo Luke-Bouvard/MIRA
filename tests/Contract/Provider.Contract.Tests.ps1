@@ -1,0 +1,206 @@
+# The provider contract of plan section 5.6, run against every provider that has a fixture in
+# Providers/ (see Providers/Dummy.ps1 for its fields). Invoke-MiraWorker is mocked with the fake
+# transport of the fixture, so no test sends traffic (plan section 7.3).
+
+BeforeDiscovery {
+    $script:providerCases = @(
+        foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Providers') -Filter '*.ps1' -File | Sort-Object -Property Name)) {
+            $fixture = & $file.FullName
+            @{ Name = $fixture.Name; File = $file.FullName }
+        }
+    )
+}
+
+BeforeAll {
+    Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
+    Import-MiraTestModule
+    $script:previousHome = $env:MIRA_HOME
+    $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+
+    # The scope holds 198.18.10.1 to 198.18.10.6. The other targets are outside it: the network and
+    # broadcast addresses of the subnet, a neighbor subnet, and an address of another network.
+    $script:scopeSubnet = '198.18.10.0/29'
+    $script:outOfScope = @('198.18.10.0', '198.18.10.7', '198.18.20.5', '10.0.0.1')
+}
+
+AfterAll {
+    Remove-Module -Name $MiraModuleName -Force -ErrorAction SilentlyContinue
+    $env:MIRA_HOME = $script:previousHome
+}
+
+Describe 'Provider contract fixtures' {
+    BeforeAll {
+        $script:registered = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
+        $script:fixtures = @(
+            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Providers') -Filter '*.ps1' -File)) {
+                & $file.FullName
+            }
+        )
+    }
+
+    It 'has a fixture for every provider of the module' {
+        [string[]] $names = @($script:fixtures | ForEach-Object -Process { $_.Name })
+
+        Should-BeCollection -Actual @($script:registered | Where-Object -FilterScript { $_ -notin $names }) -Expected @()
+    }
+
+    It 'has no fixture of a provider that the module does not register, except test providers with a Setup' {
+        [string[]] $orphans = @($script:fixtures | Where-Object -FilterScript { -not $_.ContainsKey('Setup') -and $_.Name -notin $script:registered } | ForEach-Object -Process { $_.Name })
+
+        Should-BeCollection -Actual $orphans -Expected @()
+    }
+}
+
+Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
+    BeforeAll {
+        $script:fixture = & $File
+        if ($script:fixture.ContainsKey('Setup')) {
+            InModuleScope $MiraModuleName $script:fixture.Setup
+        }
+
+        [hashtable] $runParameters = @{
+            Fixture    = $script:fixture
+            Subnet     = $script:scopeSubnet
+            OutOfScope = $script:outOfScope
+        }
+        $script:runs = InModuleScope $MiraModuleName -Parameters $runParameters {
+            param($Fixture, $Subnet, $OutOfScope)
+
+            $script:ContractWorker = $Fixture.Worker
+            $script:ContractCalls = [System.Collections.Generic.List[hashtable]]::new()
+            Mock Invoke-MiraWorker {
+                $script:ContractCalls.Add(@{ Name = $Name; InputObject = @($InputObject); ThrottleLimit = $ThrottleLimit; Parallel = [bool]$Parallel })
+                & $script:ContractWorker -Name $Name -InputObject $InputObject -ThrottleLimit $ThrottleLimit
+            }
+
+            $provider = @(Get-MiraProvider | Where-Object -FilterScript { $_.Name -eq $Fixture.Name })[0]
+            foreach ($parallel in @($true, $false)) {
+                $config = Get-MiraConfiguration
+                foreach ($section in $Fixture.Config.Keys) {
+                    if ($config[$section] -is [hashtable] -and $Fixture.Config[$section] -is [hashtable]) {
+                        foreach ($key in $Fixture.Config[$section].Keys) {
+                            $config[$section][$key] = $Fixture.Config[$section][$key]
+                        }
+                    } else {
+                        $config[$section] = $Fixture.Config[$section]
+                    }
+                }
+                $config['Parallel'] = $parallel
+                $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config $config -LogQueue $queue
+                $context.Scope = Resolve-MiraScope -Subnet $Subnet -MaxAddressCount 256
+                $targets = @(
+                    New-MiraTarget -Address @(foreach ($number in 0..7) { "198.18.10.$number" }) -Source 'Scope'
+                    New-MiraTarget -Address $OutOfScope[2] -Source 'Arp'
+                    New-MiraTarget -Address $OutOfScope[3] -Source 'RouterArp'
+                )
+
+                $script:ContractCalls.Clear()
+                $thrown = $null
+                $output = @()
+                try {
+                    $output = @(& $provider.Command -Target $targets -Context $context 6>&1)
+                } catch {
+                    $thrown = $_
+                }
+                [pscustomobject]@{
+                    Parallel = $parallel
+                    Thrown   = $thrown
+                    Output   = $output
+                    Calls    = $script:ContractCalls.ToArray()
+                    Log      = $queue.ToArray()
+                    Scope    = $context.Scope
+                }
+            }
+        }
+        $script:reference = InModuleScope $MiraModuleName { New-MiraDevice -Alias 'ip:198.18.1.1' -Source 'Icmp' }
+    }
+
+    It 'takes -Target and -Context' {
+        $parameters = InModuleScope $MiraModuleName -Parameters @{ Name = $Name } {
+            param($Name)
+            $provider = @(Get-MiraProvider | Where-Object -FilterScript { $_.Name -eq $Name })[0]
+            (Get-Command -Name $provider.Command).Parameters
+        }
+
+        $parameters.ContainsKey('Target') | Should-BeTrue
+        $parameters.ContainsKey('Context') | Should-BeTrue
+    }
+
+    Context 'with Parallel = <Parallel>' -ForEach @(
+        @{ Parallel = $true }
+        @{ Parallel = $false }
+    ) {
+        BeforeAll {
+            $script:run = @($script:runs | Where-Object -FilterScript { $_.Parallel -eq $Parallel })[0]
+            $script:devices = @($script:run.Output | Where-Object -FilterScript { $_ -isnot [System.Management.Automation.InformationRecord] })
+        }
+
+        It 'does not throw, also when one target fails' {
+            $script:run.Thrown | Should-BeNull
+        }
+
+        It 'returns only Mira.Device objects with every property of New-MiraDevice' {
+            $script:devices.Count -gt 0 | Should-BeTrue
+            [string[]] $expected = @($script:reference.PSObject.Properties.Name)
+            foreach ($device in $script:devices) {
+                $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
+                Should-BeCollection -Actual @($device.PSObject.Properties.Name) -Expected $expected
+            }
+        }
+
+        It 'puts <Name> in the Sources of every device and gives it at least one alias' {
+            foreach ($device in $script:devices) {
+                $Name -cin $device.Sources | Should-BeTrue
+                @($device.Aliases).Count -gt 0 | Should-BeTrue
+            }
+        }
+
+        It 'hands only addresses in scope to Invoke-MiraWorker' {
+            [string[]] $addresses = @(foreach ($call in $script:run.Calls) { foreach ($item in $call.InputObject) { $item['Address'] } })
+
+            $addresses.Count -gt 0 | Should-BeTrue
+            foreach ($address in $addresses) {
+                $address -in $script:outOfScope | Should-BeFalse
+                InModuleScope $MiraModuleName -Parameters @{ Address = $address; Scope = $script:run.Scope } {
+                    param($Address, $Scope)
+                    Test-MiraTargetInScope -Address $Address -Scope $Scope
+                } | Should-BeTrue
+            }
+        }
+
+        It 'uses the throttle limit and the timeouts of the configuration' {
+            foreach ($call in $script:run.Calls) {
+                $call.ThrottleLimit -in $script:fixture.ThrottleLimit | Should-BeTrue
+                foreach ($item in $call.InputObject) {
+                    if ($item.ContainsKey('TimeoutMs')) {
+                        $item.TimeoutMs -in $script:fixture.TimeoutMs | Should-BeTrue
+                    }
+                }
+            }
+        }
+
+        It 'runs the workers in parallel exactly when Parallel is on' {
+            foreach ($call in $script:run.Calls) {
+                $call.Parallel | Should-Be $Parallel
+            }
+        }
+
+        It 'logs the failing target and records an event code in the Errors of its device' {
+            [string] $failing = $script:fixture.FailingAddress
+
+            [object[]] $failed = @($script:devices | Where-Object -FilterScript { "ip:$failing" -cin $_.Aliases })
+
+            @($script:run.Log | Where-Object -FilterScript { $_['Target'] -eq $failing }).Count -gt 0 | Should-BeTrue
+            $failed.Count -gt 0 | Should-Be ([bool]$script:fixture.FailingDevice)
+            foreach ($device in $failed) {
+                @($device.Errors).Count -gt 0 | Should-BeTrue
+            }
+        }
+
+        It 'writes no file and nothing to the information stream' {
+            @($script:run.Output | Where-Object -FilterScript { $_ -is [System.Management.Automation.InformationRecord] }).Count | Should-Be 0
+            Test-Path -LiteralPath $env:MIRA_HOME | Should-BeFalse
+        }
+    }
+}

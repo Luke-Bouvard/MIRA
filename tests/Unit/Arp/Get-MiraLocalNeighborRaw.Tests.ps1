@@ -3,7 +3,7 @@
 # sends nothing over the network. Every other test mocks it.
 
 BeforeAll {
-    Import-Module -Name "$PSScriptRoot/../../../Helpers/TestHelpers.psm1" -Force
+    Import-Module -Name "$PSScriptRoot/../../Helpers/TestHelpers.psm1" -Force
     Import-MiraTestModule
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
@@ -26,16 +26,20 @@ Describe 'Get-MiraLocalNeighborRaw' {
         $null = InModuleScope $MiraModuleName -Parameters @{ Output = $raw.Output } { param($Output) ConvertFrom-MiraLocalNeighbor -Platform 'Linux' -InputObject $Output }
     }
 
-    It 'reads the table with Get-NetNeighbor on Windows, as objects with text properties' -Skip:(-not $IsWindows) {
+    It 'reads the table with Get-NetNeighbor on Windows, as objects that the parser reads' -Skip:(-not $IsWindows) {
         $raw = InModuleScope $MiraModuleName { Get-MiraLocalNeighborRaw }
 
         $raw.Platform | Should-Be 'Windows'
         $raw.Command | Should-Be 'Get-NetNeighbor'
         $raw.ExitCode | Should-Be 0
         foreach ($neighbor in @($raw.Output)) {
-            Should-BeCollection -Actual @($neighbor.PSObject.Properties.Name) -Expected @('IPAddress', 'LinkLayerAddress', 'State')
-            Should-HaveType -Actual $neighbor.State -Expected ([string])
+            [string[]] $names = @($neighbor.PSObject.Properties.Name)
+            foreach ($name in @('ifIndex', 'IPAddress', 'LinkLayerAddress', 'State', 'PolicyStore')) {
+                $name -in $names | Should-BeTrue
+            }
         }
+        # Throws when the parser cannot read the objects.
+        $null = InModuleScope $MiraModuleName -Parameters @{ Output = $raw.Output } { param($Output) ConvertFrom-MiraLocalNeighbor -Platform 'Windows' -InputObject $Output }
     }
 
     It 'reads the table with arp -an on macOS' -Skip:(-not $IsMacOS) {

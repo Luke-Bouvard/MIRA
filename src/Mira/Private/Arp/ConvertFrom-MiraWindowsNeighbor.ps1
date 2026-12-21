@@ -4,8 +4,9 @@ function ConvertFrom-MiraWindowsNeighbor {
         Reads the entries of Get-NetNeighbor and drops those that say no host answered.
 
     .DESCRIPTION
-        The Windows parser of ConvertFrom-MiraLocalNeighbor. Each input object needs IPAddress,
-        LinkLayerAddress and State, as Get-MiraLocalNeighborRaw gives them. Entries in the state
+        The Windows parser of ConvertFrom-MiraLocalNeighbor. It reads the objects of Get-NetNeighbor
+        as they come: IPAddress, LinkLayerAddress and State. Other properties, such as ifIndex and
+        PolicyStore, are not used. Entries in the state
         Unreachable or Incomplete are dropped. The state may be its name in any letter case, or its
         number in MSFT_NetNeighbor: 0 is Unreachable, 1 Incomplete, 2 Probe, 3 Delay, 4 Stale,
         5 Reachable and 6 Permanent. Every other state is kept.

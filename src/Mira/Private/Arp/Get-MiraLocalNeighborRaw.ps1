@@ -7,10 +7,12 @@ function Get-MiraLocalNeighborRaw {
     .DESCRIPTION
         The transport of the local ARP provider and one of the two mock boundaries of the unit
         tests (plan section 7.3): tests mock this function and hand fixtures to the parsers. It
-        reads only the table of this machine and sends nothing over the network.
+        reads only the table of this machine and sends nothing over the network. It hands the
+        output on as the command gave it, so the parsers, which tests reach with fixtures, do all
+        the reading.
 
-        * Windows: Get-NetNeighbor -AddressFamily IPv4. Output holds one object per entry with
-          IPAddress, LinkLayerAddress and State as text.
+        * Windows: Get-NetNeighbor -AddressFamily IPv4. Output holds its objects (MSFT_NetNeighbor,
+          with ifIndex, IPAddress, LinkLayerAddress, State, PolicyStore and more).
         * Linux: ip -4 -j neigh show. Output is its JSON text.
         * macOS: arp -an. Output is its text.
 
@@ -46,15 +48,7 @@ function Get-MiraLocalNeighborRaw {
     if ($IsWindows) {
         # Module-qualified, so an alias or function named Get-NetNeighbor cannot take its place.
         [object[]] $neighbors = @(NetTCPIP\Get-NetNeighbor -AddressFamily IPv4 -ErrorAction Stop)
-        # Text, so the parser reads the state alike whether it comes as a name or a number.
-        [object[]] $output = @(foreach ($neighbor in $neighbors) {
-                [pscustomobject]@{
-                    IPAddress        = [string]$neighbor.IPAddress
-                    LinkLayerAddress = [string]$neighbor.LinkLayerAddress
-                    State            = [string]$neighbor.State
-                }
-            })
-        return [pscustomobject]@{ Platform = 'Windows'; Command = 'Get-NetNeighbor'; ExitCode = 0; Output = $output }
+        return [pscustomobject]@{ Platform = 'Windows'; Command = 'Get-NetNeighbor'; ExitCode = 0; Output = $neighbors }
     }
 
     if ($IsLinux) {

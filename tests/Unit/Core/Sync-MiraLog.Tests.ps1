@@ -347,6 +347,37 @@ Describe 'Sync-MiraLog' {
         (Get-Content -LiteralPath $log.Path -Raw).Contains('MIRA-CANARY') | Should-BeFalse
     }
 
+    It 'refuses a worker entry with an exception as <Field>, and names only its type' -ForEach @(
+        @{ Field = 'EventCode' }
+        @{ Field = 'Level' }
+        @{ Field = 'Case' }
+        @{ Field = 'DurationMs' }
+    ) {
+        $log = Open-TestLog
+        $bad = @{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('bad') }
+        $bad[$Field] = [System.InvalidOperationException]::new("MIRA-CANARY-$Field")
+        $log.Queue.Enqueue($bad)
+
+        $result = InModuleScope $MiraModuleName {
+            $DebugPreference = 'Continue'
+            $VerbosePreference = 'Continue'
+            $streams = [System.Collections.Generic.List[string]]::new()
+            $thrown = $null
+            try {
+                Sync-MiraLog *>&1 | ForEach-Object -Process { $streams.Add([string]$_) }
+            } catch {
+                $thrown = $_.Exception
+            }
+            [pscustomobject]@{ Streams = $streams.ToArray(); Thrown = $thrown }
+        }
+
+        $result.Thrown | Should-HaveType ([System.Diagnostics.UnreachableException])
+        $result.Thrown.Message | Should-BeLikeString '*System.InvalidOperationException*'
+        $result.Thrown.Message.Contains('MIRA-CANARY') | Should-BeFalse
+        ($result.Streams -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
+        Test-Path -LiteralPath $log.Path | Should-BeFalse
+    }
+
     It 'fails on an entry with an event code that is not in the catalog' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'NOT_A_CODE' })

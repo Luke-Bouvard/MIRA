@@ -41,10 +41,11 @@ function Sync-MiraLog {
 
         An entry with an event code that is not in the catalog, a level the log does not know, a
         case the strings file does not have, an argument that is an exception or a secret
-        (Assert-MiraLogArgument), or a Target or Provider that is not text is a MIRA bug and throws
-        an UnreachableException. Nothing of that entry is written or shown. The lines taken
-        from the queue before that entry are written and shown first. Without an open log the
-        function does nothing.
+        (Assert-MiraLogArgument), an EventCode, Level, Case, Target or Provider that is not text,
+        or a DurationMs that is not a whole number is a MIRA bug and throws an
+        UnreachableException that names the type of a wrong field, never its text. Nothing of
+        that entry is written or shown. The lines taken from the queue before that entry are
+        written and shown first. Without an open log the function does nothing.
 
     .EXAMPLE
         Sync-MiraLog
@@ -78,8 +79,16 @@ function Sync-MiraLog {
     [hashtable] $entry = $null
     try {
         while ($log.Queue.TryDequeue([ref]$entry)) {
+            # Plan section 5.10: the fields of an entry are text or numbers. A field of another type
+            # is named by its type only: the text of an exception or an object can hold a stack
+            # trace or a secret, so it never reaches the file, a stream or an error.
+            foreach ($field in @('EventCode', 'Level', 'Case', 'Target', 'Provider')) {
+                if ($null -ne $entry[$field] -and $entry[$field] -isnot [string]) {
+                    throw [System.Diagnostics.UnreachableException]::new("A log entry has a $field of type $($entry[$field].GetType().FullName). Pass the $field as text, never an exception or an object.")
+                }
+            }
             [object] $eventCode = $entry['EventCode']
-            if ($eventCode -isnot [string] -or -not $script:MiraEventCatalog.ContainsKey($eventCode)) {
+            if ($null -eq $eventCode -or -not $script:MiraEventCatalog.ContainsKey($eventCode)) {
                 throw [System.Diagnostics.UnreachableException]::new("A log entry has the event code '$eventCode', which is not in Data/events.psd1.")
             }
             [object] $level = if ($null -ne $entry['Level']) { $entry['Level'] } else { $script:MiraEventCatalog[$eventCode] }
@@ -88,12 +97,9 @@ function Sync-MiraLog {
             }
             [object[]] $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
             Assert-MiraLogArgument -ArgumentList $arguments -EventCode $eventCode
-            # Plan section 5.10: the target and the provider are text. The text of an exception or
-            # an object can hold a stack trace or a secret, so it never reaches the file or a stream.
-            foreach ($field in @('Target', 'Provider')) {
-                if ($null -ne $entry[$field] -and $entry[$field] -isnot [string]) {
-                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has a $field of type $($entry[$field].GetType().FullName). Pass the $field as text, never an exception or an object.")
-                }
+            [object] $duration = $entry['DurationMs']
+            if ($null -ne $duration -and -not ($duration -is [int] -or $duration -is [long])) {
+                throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has a DurationMs of type $($duration.GetType().FullName), not a whole number.")
             }
 
             [hashtable] $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
@@ -141,10 +147,9 @@ function Sync-MiraLog {
             if ($null -ne $entry['Provider']) {
                 $record['provider'] = [string]$entry['Provider']
             }
-            if ($null -ne $entry['DurationMs']) {
-                [object] $duration = $entry['DurationMs']
-                if (-not ($duration -is [int] -or $duration -is [long]) -or $duration -lt 0) {
-                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has DurationMs '$duration', not a whole number of 0 or more.")
+            if ($null -ne $duration) {
+                if ($duration -lt 0) {
+                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has DurationMs $duration, below 0.")
                 }
                 $record['durationMs'] = [long]$duration
             }

@@ -13,9 +13,9 @@ The files are written by hand from the documented output formats, not captured o
 Each file holds the same hosts, so the tests expect the same entries from every platform:
 
 * `198.18.10.1` to `198.18.10.4` and `198.18.10.7`: usable entries in every state the platform keeps.
-* `198.18.10.5` and `198.18.10.6`: failed and incomplete entries, dropped.
-* `198.18.10.8` and `198.18.12.1`: no link-layer address, or all zeros, dropped.
-* `198.18.10.255`, `224.0.0.0/4` and `255.255.255.255`: broadcast and multicast, dropped.
+* `198.18.10.5` and `198.18.10.6`: failed and incomplete entries, dropped. macOS shows both as `(incomplete)`.
+* `198.18.10.8` and `198.18.12.1`: no link-layer address, or all zeros, dropped. macOS shows an entry without an address as `(incomplete)`.
+* `198.18.10.255`, `224.0.0.0/4` and `255.255.255.255`: broadcast and multicast, dropped. Windows and macOS list two multicast entries, Linux one.
 * `198.18.11.9`: a link-layer address that is not a 48-bit MAC (a tunnel neighbor, or five groups on macOS), kept without a MAC.
 * `198.18.20.5`: a usable entry outside the scope of the provider tests.
 

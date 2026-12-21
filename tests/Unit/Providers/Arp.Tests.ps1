@@ -138,6 +138,65 @@ Describe 'Invoke-MiraArpProvider' {
         ($entries[0]['ArgumentList'] -join '|') | Should-Be '198.18.11.9|198.51.100.1'
     }
 
+    It 'shows control and format characters of a link-layer address as \uXXXX in the debug stream' {
+        # The table text comes from other hosts on the link, so it must not drive the terminal.
+        [string] $json = '[{"dst":"198.18.10.3","dev":"eth0","lladdr":"\u001b[2J\u202e","state":["PERMANENT"]}]'
+        $raw = [pscustomobject]@{ Platform = 'Linux'; Command = 'fake'; ExitCode = 0; Output = $json }
+
+        [object[]] $records = @(InModuleScope $MiraModuleName -Parameters @{ Raw = $raw } {
+                param([object] $Raw)
+                $script:TestRaw = $Raw
+                Mock Get-MiraLocalNeighborRaw { $script:TestRaw }
+                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+                $context.Scope = Resolve-MiraScope -Subnet '198.18.10.0/29' -MaxAddressCount 256
+                $DebugPreference = 'Continue'
+                Invoke-MiraArpProvider -Target @(New-MiraTarget -Address '198.18.10.3' -Source 'Scope') -Context $context -Debug 5>&1 4>$null
+            })
+
+        [string[]] $messages = @($records | Where-Object -FilterScript { $_ -is [System.Management.Automation.DebugRecord] } | ForEach-Object -Process { $_.Message })
+        [string] $entry = @($messages | Where-Object -FilterScript { $_ -like '*198.18.10.3*' })[0]
+        $entry | Should-BeLikeString '*\u001B`[2J\u202E*'
+        $entry -match '[\p{Cc}\p{Cf}]' | Should-BeFalse
+    }
+
+    It 'builds the messages of its warnings and debug entries with the real Write-MiraLog' {
+        # The other tests mock Write-MiraLog: this one checks the texts and their arguments.
+        [object[]] $records = @(InModuleScope $MiraModuleName {
+                $script:TestRaw = [pscustomobject]@{ Platform = 'Linux'; Command = '/usr/sbin/ip'; ExitCode = 255; Output = '' }
+                Mock Get-MiraLocalNeighborRaw { $script:TestRaw }
+                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+                $context.Scope = Resolve-MiraScope -Subnet '198.18.11.0/24' -MaxAddressCount 256
+                [object[]] $targets = @(New-MiraTarget -Address '198.18.11.9' -Source 'Scope')
+                $DebugPreference = 'Continue'
+                Invoke-MiraArpProvider -Target $targets -Context $context -Debug -Verbose 3>&1 4>&1 5>&1
+                $script:TestRaw = [pscustomobject]@{ Platform = 'Linux'; Command = 'fake'; ExitCode = 0; Output = '[{"dst":"198.18.11.9","lladdr":"198.51.100.1","state":["PERMANENT"]}]' }
+                Invoke-MiraArpProvider -Target $targets -Context $context -Debug -Verbose 3>&1 4>&1 5>&1
+            })
+
+        [string[]] $warnings = @($records | Where-Object -FilterScript { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object -Process { $_.Message })
+        [string[]] $debug = @($records | Where-Object -FilterScript { $_ -is [System.Management.Automation.DebugRecord] } | ForEach-Object -Process { $_.Message })
+        [string[]] $verbose = @($records | Where-Object -FilterScript { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object -Process { $_.Message })
+        @($warnings | Where-Object -FilterScript { $_ -like "*'/usr/sbin/ip' ended with exit code 255.*" }).Count | Should-Be 1
+        @($debug | Where-Object -FilterScript { $_ -like '*The ARP entry of 198.18.11.9 has a link-layer address that is not a MAC address: 198.51.100.1*' }).Count | Should-Be 1
+        @($verbose | Where-Object -FilterScript { $_ -like '*Reading the local ARP table for 1 addresses in scope.*' }).Count | Should-Be 2
+        @($verbose | Where-Object -FilterScript { $_ -like '*Local ARP table read: 1 of 1 addresses in scope have an entry.*' }).Count | Should-Be 1
+    }
+
+    It 'lets a MIRA bug in parsing end the step, instead of a warning about the table' {
+        $thrown = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName {
+                Mock Write-MiraLog
+                Mock Get-MiraLocalNeighborRaw { [pscustomobject]@{ Platform = 'Linux'; Command = 'fake'; ExitCode = 0; Output = '[]' } }
+                Mock ConvertFrom-MiraLocalNeighbor { throw [System.Diagnostics.UnreachableException]::new('parser bug') }
+                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+                $context.Scope = Resolve-MiraScope -Subnet '198.18.10.0/29' -MaxAddressCount 256
+                Invoke-MiraArpProvider -Target @(New-MiraTarget -Address '198.18.10.1' -Source 'Scope') -Context $context
+            }
+        }
+
+        $thrown | Should-BeLikeString '*parser bug*'
+    }
+
     It 'gives one device per address and MAC address: a repeated entry once, two MAC addresses twice' {
         [string] $json = @(
             '[{"dst":"198.18.10.1","dev":"eth0","lladdr":"00:00:5e:00:53:01","state":["REACHABLE"]},'

@@ -74,6 +74,8 @@ function Invoke-MiraArpProvider {
     # The single scope check (plan section 5.12).
     $requested = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($entry in $Target) {
+        # [object]: an address that is not text must reach Test-MiraTargetInScope as it is, which
+        # gives $false for it, instead of being turned into text here.
         [object] $address = $entry.Address
         if (Test-MiraTargetInScope -Address $address -Scope $Context.Scope) {
             $null = $requested.Add($address)
@@ -86,19 +88,29 @@ function Invoke-MiraArpProvider {
     [object[]] $neighbors = @()
     if ($requested.Count -gt 0) {
         # A table that cannot be read is a warning: the other steps of the scan still find hosts.
+        # Only reading and parsing are guarded, and a MIRA bug still ends the step.
+        # [object]: the result of Get-MiraLocalNeighborRaw, $null until it returned.
+        [object] $raw = $null
+        [string] $readError = $null
         try {
-            [pscustomobject] $raw = Get-MiraLocalNeighborRaw
-            if ($raw.Platform -ceq 'Unsupported') {
-                [string] $system = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
-                Write-MiraLog -EventCode 'ARP_UNSUPPORTED_PLATFORM' -ArgumentList $system -Provider 'Arp'
-            } elseif ($raw.ExitCode -ne 0) {
-                [object[]] $exitArguments = @([string]$raw.Command, [int]$raw.ExitCode)
-                Write-MiraLog -EventCode 'ARP_READ_FAILED' -Case 'ExitCode' -ArgumentList $exitArguments -Provider 'Arp'
-            } else {
+            $raw = Get-MiraLocalNeighborRaw
+            if ($raw.Platform -cne 'Unsupported' -and $raw.ExitCode -eq 0) {
                 $neighbors = @(ConvertFrom-MiraLocalNeighbor -Platform $raw.Platform -InputObject $raw.Output)
             }
+        } catch [System.Diagnostics.UnreachableException] {
+            throw
         } catch {
-            Write-MiraLog -EventCode 'ARP_READ_FAILED' -ArgumentList $_.Exception.Message -Provider 'Arp'
+            $readError = $_.Exception.Message
+        }
+
+        if ($readError) {
+            Write-MiraLog -EventCode 'ARP_READ_FAILED' -ArgumentList $readError -Provider 'Arp'
+        } elseif ($raw.Platform -ceq 'Unsupported') {
+            [string] $system = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+            Write-MiraLog -EventCode 'ARP_UNSUPPORTED_PLATFORM' -ArgumentList $system -Provider 'Arp'
+        } elseif ($raw.ExitCode -ne 0) {
+            [object[]] $exitArguments = @([string]$raw.Command, [int]$raw.ExitCode)
+            Write-MiraLog -EventCode 'ARP_READ_FAILED' -Case 'ExitCode' -ArgumentList $exitArguments -Provider 'Arp'
         }
     }
 
@@ -121,14 +133,23 @@ function Invoke-MiraArpProvider {
             $deviceParameters['MacAddress'] = $neighbor.MacAddress
         } else {
             # The entry shows a host, but its link-layer address is not a MAC (decision 2026-12-21).
-            [object[]] $entryArguments = @($address, [string]$neighbor.LinkLayerAddress)
-            Write-MiraLog -EventCode 'ARP_READ_FAILED' -Case 'Entry' -Level 'Debug' -ArgumentList $entryArguments -Target $address -Provider 'Arp'
+            [hashtable] $entryLogParameters = @{
+                Level        = 'Debug'
+                ArgumentList = @($address, [string]$neighbor.LinkLayerAddress)
+                Target       = $address
+                Provider     = 'Arp'
+            }
+            Write-MiraLog -EventCode 'ARP_READ_FAILED' -Case 'Entry' @entryLogParameters
             $deviceParameters['Alias'] = @("ip:$address")
             $deviceParameters['EventCode'] = @('ARP_READ_FAILED')
         }
         New-MiraDevice @deviceParameters
     }
 
-    [long] $durationMs = $watch.ElapsedMilliseconds
-    Write-MiraLog -EventCode 'ARP_COMPLETED' -ArgumentList $found.Count, $requested.Count -Provider 'Arp' -DurationMs $durationMs
+    [hashtable] $completedLogParameters = @{
+        ArgumentList = @($found.Count, $requested.Count)
+        Provider     = 'Arp'
+        DurationMs   = $watch.ElapsedMilliseconds
+    }
+    Write-MiraLog -EventCode 'ARP_COMPLETED' @completedLogParameters
 }

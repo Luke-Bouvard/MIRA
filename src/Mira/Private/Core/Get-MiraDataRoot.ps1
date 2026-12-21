@@ -96,10 +96,9 @@ function Get-MiraDataRoot {
         # Only a finished check counts, so an error above leaves the path to be checked again.
         $null = $script:MiraDataRootChecked.Add($root)
         if ($issues.Count -gt 0) {
-            # STORAGE_ROOT_EXPOSED: Write-MiraLog (P1.4) will log it and mirror it to the warning stream.
-            [string] $warningText = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -ArgumentList $root, ($issues -join '; ')
-            [string] $remediation = Get-MiraString -Key 'STORAGE_ROOT_EXPOSED' -Part Remediation
-            Write-Warning -Message "$warningText $remediation"
+            # Write-MiraLog shows control characters in the paths of MIRA_HOME and its links as \uXXXX.
+            # In a scan this check runs before the log is open, so the entry only reaches the stream.
+            Write-MiraLog -EventCode 'STORAGE_ROOT_EXPOSED' -ArgumentList $root, ($issues -join '; ')
         }
     }
 

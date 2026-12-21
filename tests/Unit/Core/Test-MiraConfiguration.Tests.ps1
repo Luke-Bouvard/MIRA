@@ -300,4 +300,13 @@ Describe 'Test-MiraConfiguration' {
 
         $outcome.Warnings[0].Message | Should-BeLikeString "*'Snmp.Timeout' in '$source'*"
     }
+
+    It 'shows control and format characters in the source file name as text' {
+        $source = Join-Path -Path $TestDrive -ChildPath "mira`e[2J$([char]0x202E).psd1"
+
+        $outcome = Invoke-TestConfiguration -Configuration @{ Snmp = @{ Timeout = 1 } } -Source $source
+
+        $outcome.Warnings[0].Message.Contains('mira\u001B[2J\u202E.psd1') | Should-BeTrue
+        $outcome.Warnings[0].Message | Should-NotMatchString '[\p{Cc}\p{Cf}]'
+    }
 }

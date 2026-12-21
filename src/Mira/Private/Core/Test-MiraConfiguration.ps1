@@ -143,13 +143,13 @@ function Test-MiraConfiguration {
             [string] $userPath = $item.Prefix + $key
             [hashtable] $rule = $null
             if (-not $script:MiraConfigurationRule.TryGetValue($userPath, [ref]$rule)) {
-                # CONFIG_UNKNOWN_KEY: Write-MiraLog (P1.4) will log it and mirror it to the warning stream.
-                [string] $warningText = if ($Source) {
-                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -Case 'InFile' -ArgumentList (& $quote -Text $userPath), $Source
+                # Write-MiraLog shows control characters in the file name as \uXXXX. In a scan the
+                # configuration is read before the log is open, so the entry only reaches the stream.
+                if ($Source) {
+                    Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -Case 'InFile' -ArgumentList (& $quote -Text $userPath), $Source
                 } else {
-                    Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -ArgumentList (& $quote -Text $userPath)
+                    Write-MiraLog -EventCode 'CONFIG_UNKNOWN_KEY' -ArgumentList (& $quote -Text $userPath)
                 }
-                Write-Warning -Message "$warningText $(Get-MiraString -Key 'CONFIG_UNKNOWN_KEY' -Part Remediation)"
                 continue
             }
 

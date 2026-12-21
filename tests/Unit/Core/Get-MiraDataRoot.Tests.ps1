@@ -180,6 +180,22 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$middle' belongs to*"
     }
 
+    It 'shows control and format characters in the name of a link as text' {
+        $target = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'escaped-chain-target') -Mode '700'
+        $middle = Join-Path -Path $TestDrive -ChildPath "escaped`e[2J$([char]0x202E)middle"
+        $null = New-Item -ItemType SymbolicLink -Path $middle -Target $target
+        $first = Join-Path -Path $TestDrive -ChildPath 'escaped-chain-first'
+        $null = New-Item -ItemType SymbolicLink -Path $first -Target $middle
+        $env:MIRA_HOME = $first
+        Mock Get-MiraCurrentUserId -ModuleName $MiraModuleName { [long]2147480000 }
+
+        $warnings = Get-DataRootWarning
+
+        @($warnings).Count | Should-Be 1
+        "$($warnings[0])".Contains('escaped\u001B[2J\u202Emiddle') | Should-BeTrue
+        "$($warnings[0])" | Should-NotMatchString '[\p{Cc}\p{Cf}]'
+    }
+
     It 'stops when the current user is unknown (<Failure>), so a folder of root never counts as their own' -ForEach @(
         @{ Failure = 'NoTempFolder' }
         @{ Failure = 'UnreadableStatus' }

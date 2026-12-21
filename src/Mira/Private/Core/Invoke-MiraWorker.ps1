@@ -23,7 +23,18 @@ function Invoke-MiraWorker {
         A worker reports the errors of a target as data and log entries. A worker that throws is
         a MIRA bug: the function throws an UnreachableException that names the worker and the
         type of its error, in both modes. It leaves out the message of the error, because a
-        conversion error quotes the value, which can be a secret.
+        conversion error quotes the value, which can be a secret. Workers run with
+        $ErrorActionPreference 'Stop', and their error stream goes to the same check, so an error
+        a worker writes without throwing, such as a Write-Error, a cmdlet without -ErrorAction
+        Stop or one with -ErrorAction Continue, ends the same way instead of reaching the error
+        stream with its message.
+
+        PowerShell keeps every error it raises in $Error, also one that is caught, with its full
+        message. At the end of a run, also a failed one, the function removes from $Error every
+        record added during the run, so no message of a worker stays in the session. Results
+        stream to the caller during the run, so records that the caller's own pipeline adds in
+        that time are removed as well. Records from before the run stay. An error that reaches
+        the caller is recorded again where it is caught.
 
     .PARAMETER Name
         The name of a worker that Register-MiraWorker registered.
@@ -81,7 +92,20 @@ function Invoke-MiraWorker {
         return
     }
 
-    [pscustomobject] $worker = $script:MiraWorkers[$Name]
+    [scriptblock] $block = $script:MiraWorkers[$Name].ScriptBlock
+    [string] $mode = $script:MiraWorkers[$Name].Mode
+    # Runs the worker with every error terminating, also a Write-Error or a cmdlet without
+    # -ErrorAction Stop, so each one ends in the UnreachableException below. An error written with
+    # -ErrorAction Continue still goes to the error stream, so 2>&1 sends it to the same check. A
+    # child scope, so the preference does not reach the progress and log calls of this function.
+    [scriptblock] $invokeWorker = {
+        param([hashtable] $Parameters)
+        $ErrorActionPreference = 'Stop'
+        & $block @Parameters 2>&1
+    }
+    # The newest error record from before the run. PowerShell keeps every caught error in $Error,
+    # with a message that can quote a secret, so the run removes the records it added (see the end).
+    [object] $newestError = if ($global:Error.Count -gt 0) { $global:Error[0] } else { $null }
     # Counts results as they stream in, so progress and log syncs happen during the run.
     [hashtable] $state = @{ Done = 0; SinceSync = [System.Diagnostics.Stopwatch]::StartNew() }
     [scriptblock] $track = {
@@ -113,31 +137,31 @@ function Invoke-MiraWorker {
     }
 
     try {
-        if ($worker.Mode -eq 'AllItems') {
-            [scriptblock] $block = $worker.ScriptBlock
+        if ($mode -eq 'AllItems') {
             & {
                 try {
-                    & $block -Item $InputObject -ThrottleLimit $ThrottleLimit
+                    & $invokeWorker -Parameters @{ Item = $InputObject; ThrottleLimit = $ThrottleLimit }
                 } catch {
                     $_
                 }
             } | & $track
         } elseif (-not $Parallel) {
-            [scriptblock] $block = $worker.ScriptBlock
             $InputObject | ForEach-Object -Process {
                 try {
-                    & $block -Item $_
+                    & $invokeWorker -Parameters @{ Item = $_ }
                 } catch {
                     $_
                 }
             } | & $track
         } else {
             # A script block cannot cross into another runspace with $using: (plan section 5.6).
-            [string] $workerText = $worker.ScriptBlock.ToString()
+            [string] $workerText = $block.ToString()
             $InputObject | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
-                [scriptblock] $block = [scriptblock]::Create($using:workerText)
+                # Each runspace is new, so the preference stays in it.
+                $ErrorActionPreference = 'Stop'
+                [scriptblock] $parallelBlock = [scriptblock]::Create($using:workerText)
                 try {
-                    & $block -Item $_
+                    & $parallelBlock -Item $_ 2>&1
                 } catch {
                     $_
                 }
@@ -145,6 +169,12 @@ function Invoke-MiraWorker {
         }
     } finally {
         Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Completed
+        # Removes every record the run added to $Error of the session, newest first, down to the
+        # newest one from before. An error that reaches the caller is recorded again where it is
+        # caught, and the UnreachableException names only a type.
+        while ($global:Error.Count -gt 0 -and -not [object]::ReferenceEquals($global:Error[0], $newestError)) {
+            $global:Error.RemoveAt(0)
+        }
     }
     # Not in the finally block: after a worker bug the scan stops, and Close-MiraLog writes what is
     # left. A sync there could throw over the error of the worker.

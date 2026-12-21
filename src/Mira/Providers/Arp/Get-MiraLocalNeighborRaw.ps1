@@ -14,8 +14,11 @@ function Get-MiraLocalNeighborRaw {
         * Linux: ip -4 -j neigh show. Output is its JSON text.
         * macOS: arp -an. Output is its text.
 
-        The commands ip and arp are looked up as programs only, so a function or alias with the
-        same name is never run. The result has Platform (Windows, Linux, MacOS or Unsupported),
+        A function or alias with the name of the command is never run: Get-NetNeighbor is called
+        with its module name, NetTCPIP, and ip and arp are run as programs. MIRA takes ip from
+        /usr/sbin, /sbin, /usr/bin or /bin and arp from /usr/sbin, in that order, so a program
+        with the same name earlier in PATH, for example in a folder of the user, is not run. Only
+        when none of them exists does it look the program up in PATH. The result has Platform (Windows, Linux, MacOS or Unsupported),
         Command (the command that ran), ExitCode (0 on Windows) and Output. On another platform
         nothing runs: Platform is Unsupported and the other properties are $null. When the program
         is missing or Get-NetNeighbor fails, the function throws.
@@ -39,7 +42,8 @@ function Get-MiraLocalNeighborRaw {
     param()
 
     if ($IsWindows) {
-        [object[]] $neighbors = @(Get-NetNeighbor -AddressFamily IPv4 -ErrorAction Stop)
+        # Module-qualified, so an alias or function named Get-NetNeighbor cannot take its place.
+        [object[]] $neighbors = @(NetTCPIP\Get-NetNeighbor -AddressFamily IPv4 -ErrorAction Stop)
         # Text, so the parser reads the state alike whether it comes as a name or a number.
         [object[]] $output = @(foreach ($neighbor in $neighbors) {
                 [pscustomobject]@{
@@ -54,21 +58,28 @@ function Get-MiraLocalNeighborRaw {
     if ($IsLinux) {
         [string] $platform = 'Linux'
         [string] $name = 'ip'
+        [string[]] $systemPaths = @('/usr/sbin/ip', '/sbin/ip', '/usr/bin/ip', '/bin/ip')
         [string[]] $arguments = @('-4', '-j', 'neigh', 'show')
     } elseif ($IsMacOS) {
         [string] $platform = 'MacOS'
         [string] $name = 'arp'
+        [string[]] $systemPaths = @('/usr/sbin/arp')
         [string[]] $arguments = @('-an')
     } else {
         return [pscustomobject]@{ Platform = 'Unsupported'; Command = $null; ExitCode = $null; Output = $null }
     }
 
-    [System.Management.Automation.ApplicationInfo] $application = @(Get-Command -Name $name -CommandType Application -ErrorAction Stop)[0]
-    [string[]] $lines = @(& $application.Source @arguments 2>$null)
+    # The system folders first: a folder of the user early in PATH could hold another program
+    # with the same name.
+    [string] $program = $systemPaths | Where-Object -FilterScript { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $program) {
+        $program = @(Get-Command -Name $name -CommandType Application -ErrorAction Stop)[0].Source
+    }
+    [string[]] $lines = @(& $program @arguments 2>$null)
     [int] $exitCode = $LASTEXITCODE
     [pscustomobject]@{
         Platform = $platform
-        Command  = $application.Source
+        Command  = $program
         ExitCode = $exitCode
         Output   = $lines -join "`n"
     }

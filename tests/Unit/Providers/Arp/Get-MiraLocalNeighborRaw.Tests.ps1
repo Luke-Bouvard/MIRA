@@ -55,4 +55,37 @@ Describe 'Get-MiraLocalNeighborRaw' {
 
         [System.IO.Path]::IsPathRooted($raw.Command) | Should-BeTrue
     }
+
+    It 'runs Get-NetNeighbor of NetTCPIP, never an alias or a function with the same name' -Skip:(-not $IsWindows) {
+        $raw = InModuleScope $MiraModuleName {
+            function Get-ForgedNeighbor { throw 'the alias ran' }
+            Set-Alias -Name 'Get-NetNeighbor' -Value 'Get-ForgedNeighbor' -Scope Script
+            try {
+                Get-MiraLocalNeighborRaw
+            } finally {
+                Remove-Alias -Name 'Get-NetNeighbor' -Scope Script
+            }
+        }
+
+        $raw.Platform | Should-Be 'Windows'
+    }
+
+    It 'runs ip from a system folder, not a program with the same name earlier in PATH' -Skip:(-not $IsLinux) {
+        # The planted program is never run: it only has to exist and be executable.
+        $folder = Join-Path -Path $TestDrive -ChildPath 'planted'
+        $null = New-Item -ItemType Directory -Path $folder
+        $planted = Join-Path -Path $folder -ChildPath 'ip'
+        Set-Content -LiteralPath $planted -Value "#!/bin/sh`nexit 3"
+        [System.IO.File]::SetUnixFileMode($planted, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+        $previousPath = $env:PATH
+        $env:PATH = $folder + [System.IO.Path]::PathSeparator + $env:PATH
+        try {
+            $raw = InModuleScope $MiraModuleName { Get-MiraLocalNeighborRaw }
+        } finally {
+            $env:PATH = $previousPath
+        }
+
+        $raw.Command -in @('/usr/sbin/ip', '/sbin/ip', '/usr/bin/ip', '/bin/ip') | Should-BeTrue
+        $raw.ExitCode | Should-Be 0
+    }
 }

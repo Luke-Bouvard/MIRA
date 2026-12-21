@@ -54,7 +54,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | Todo | | |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | In progress | `task/p2-1-provider-registry-worker` | |
 | P2.2 | ICMP provider | M | Todo | | |
 | P2.3 | Local ARP provider (Windows, Linux, macOS parsers) | M | Todo | | |
 

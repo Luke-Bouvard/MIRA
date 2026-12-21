@@ -122,12 +122,13 @@ MIRA/
 │       │   ├── Core/                  # config, paths, logging, errors, retry, file IO, locking
 │       │   ├── Scope/                 # CIDR parsing, allow-list, exclusions
 │       │   ├── Snmp/                  # MIB parsers and SNMP helpers (the SnmpWalk worker is in Workers/)
+│       │   ├── Arp/                   # local ARP parsers and Get-MiraLocalNeighborRaw (§5.6)
 │       │   ├── Identity/              # alias normalization, merge (union-find)
 │       │   ├── Topology/              # links, levels
 │       │   ├── Diff/                  # snapshot comparison
 │       │   ├── Workers/               # one worker script block per file (§5.6), outside the coverage gate (§7.5)
 │       │   └── Report/                # report model, HTML and CSV writers
-│       ├── Providers/                 # Icmp.ps1, Arp.ps1, Snmp.ps1 (+ later providers)
+│       ├── Providers/                 # one entry point per provider: Icmp.ps1, Arp.ps1, Snmp.ps1 (helpers in Private/<Area>/)
 │       ├── Storage/                   # Json.ps1 (+ later Sqlite.ps1)
 │       ├── Formats/Mira.format.ps1xml
 │       ├── en-US/
@@ -340,7 +341,7 @@ Start-MiraScan -Subnet 10.0.0.0/24
  │                remember the id of the previous completed scan of the same scope (§5.8, needed by step 8)
  ├─ 1 Scope      Resolve-MiraScope: CIDR → targets, exclusions, size limit, allow-list
  ├─ 2 ICMP       Invoke-MiraIcmpProvider        (parallel, throttled)
- ├─ 3 Local ARP  Invoke-MiraArpProvider         (Windows: Get-NetNeighbor, Linux: ip -j neigh, macOS: arp -an)
+ ├─ 3 Local ARP  Invoke-MiraArpProvider         (Windows: Get-NetNeighbor, Linux: ip -4 -j neigh, macOS: arp -an)
  ├─ 4 SNMP       Invoke-MiraSnmpProvider        pass 1: alive + ARP-known addresses
  │                                              pass 2: new in-scope addresses from router ARP tables
  ├─ 5 Merge      Merge-MiraDevice               identity resolution (§5.4)
@@ -487,9 +488,9 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 * Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, resolved scope; §5.3). The scope is data: a provider passes it to `Test-MiraTargetInScope`, the single check (§5.12).
 * Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias. `LastSeen` stays `$null`: the merge sets it (§5.4).
 * Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
-* Must never throw for a single failing target. Each per-target failure is logged with the address as `target`. A provider returns a device only for a target that gave evidence of a host: an echo reply, an ARP entry, an SNMP response or report. When it does, the event code of the failure goes into that device's `Errors`. A target that never answered gives no device, also when its probe failed: a failure never creates a device, because a device made for an error would count as found, and would show as added and removed in the diff whenever the dead host changes state.
+* Must never throw for a single failing target. Each per-target failure is logged with the address as `target`. A provider returns a device only for a target that gave evidence of a host: an echo reply, an ARP entry, an SNMP response or report. When it does, the event code of the failure goes into that device's `Errors`. A target that never answered gives no device, also when its probe failed: a failure never creates a device, because a device made for an error would count as found, and would show as added and removed in the diff whenever the dead host changes state. A provider that reads a table instead of probing, such as the local ARP provider, has the same kind of failure: an entry it cannot fully read still shows a host, so it gives a device with the event code in `Errors`.
 * Logs its own settings and results (for example `ICMP_STARTED` and `ICMP_COMPLETED`). The step around it, with its progress Id 1 and its `STEP_*` entries, belongs to `Start-MiraScan` (§5.1).
-* Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings.
+* Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings, and `Enabled` where its section has one: with `$false` the provider reads nothing, contacts nothing, returns nothing and logs nothing.
 * Must not write files or output anything except `Mira.Device` objects.
 
 **Parallel execution model.** `ForEach-Object -Parallel` runs script blocks in separate runspaces. Four facts shape the design:
@@ -600,6 +601,13 @@ ICMP worker for the `Ping` method, per item:
 ```
 
 `Icmp.Method` supports `'TestConnection' | 'Ping' | 'PingAsync'`. The default is `'PingAsync'` with `Icmp.ThrottleLimit` 128 (PoC 3, `docs/poc/03-icmp-sweep.md`). `PingAsync` is a sliding window, not batches: a batch waits for its slowest ping, so batches took a third longer when dead hosts time out. `Test-Connection -TimeoutSeconds` only accepts whole seconds, so `Icmp.TimeoutMs` is rounded up for that method. On Linux without `CAP_NET_RAW`, .NET starts the system `ping` once per ping and passes it the timeout in whole seconds, but it applies `Icmp.TimeoutMs` itself: with 300 ms, `Ping` and `PingAsync` reported dead hosts after 300 ms (PoC 3).
+
+**Local ARP provider details** (P2.3).
+
+* `Invoke-MiraArpProvider` reads the IPv4 neighbor table of this machine once and contacts no address. It returns a device for each target in scope that has a usable entry: aliases `ip:` and `mac:`, source `Arp`. An address with two MAC addresses gives two devices, and the merge decides (§5.4). When no target is in scope it reads nothing.
+* `Get-MiraLocalNeighborRaw` (`Private/Arp`) is the mock boundary (§7.3). It runs `Get-NetNeighbor -AddressFamily IPv4` on Windows, `ip -4 -j neigh show` on Linux and `arp -an` on macOS, and hands the output on unchanged, so the parsers do all the reading. It calls `NetTCPIP\Get-NetNeighbor` by its module name and takes `ip` and `arp` from the system folders before `PATH`, so an alias, a function or a program of the user with the same name never runs.
+* The parsers drop entries in a state without an answer (Windows `Unreachable` and `Incomplete`, by name or number; Linux `FAILED` and `INCOMPLETE`; macOS `(incomplete)`), addresses from `224.0.0.0` up, entries without a link-layer address or with all zeros, and broadcast and multicast MACs. An entry whose link-layer address is not a 48-bit MAC, such as a tunnel neighbor, still gives a device, with only its `ip:` alias and `ARP_READ_FAILED` (case `Entry`, Debug) in `Errors`.
+* A table that cannot be read (command missing, an exit code other than 0, output the parser cannot read) gives `ARP_READ_FAILED` at Warning, and a platform other than Windows, Linux and macOS gives `ARP_UNSUPPORTED_PLATFORM`. The provider then returns no device and the scan goes on. A MIRA bug (`UnreachableException`) is not turned into a warning.
 
 **SNMP provider details.**
 
@@ -820,6 +828,7 @@ ICMP worker for the `Ping` method, per item:
 * A key MIRA does not know gives a `CONFIG_UNKNOWN_KEY` warning with its full key path and is left out of the merged configuration. It does not make the configuration invalid.
 * Text given where a number, a Boolean or a section belongs is named in the error by its type only, never by its value: it could be a secret in the wrong place.
 * SNMP throttle is deliberately lower than ICMP throttle to avoid overloading weak devices.
+* `Arp.Enabled = $false` is honoured by the ARP provider itself (§5.6): it reads nothing and logs nothing, as `-NoSnmp` skips SNMP silently.
 * `Invoke-MiraWithRetry`: attempts = 1 + `Retries`, delay `BackoffBaseMs * 2^n` plus random jitter of up to 100 ms. Inside parallel workers the same logic is inlined (module functions are not available there).
 
 ### 5.12 Scope and allow-list
@@ -923,9 +932,10 @@ ICMP worker for the `Ping` method, per item:
 * **Do not use Pester's own parallel runner** (`Run.Parallel`, experimental in Pester 6.2.0). It runs every test file in a runspace of the same process, so `$env:MIRA_HOME` and other process-wide state leak between files: in PoC 6, of two files that set `MIRA_HOME` as this section asks, at least one failed in each of 20 parallel runs. It dropped no test file in those runs.
 * **Guard against silently missing tests**, whatever the runner: the `UnitTest` and `IntegrationTest` tasks fail when the Pester result has a failed or not-run container (`FailedContainersCount`), or when the number of executed tests drops below the count recorded in `tests/expected-test-count.txt` (updated deliberately in the same PR that adds or removes tests).
 * Private functions are tested with `InModuleScope Mira { ... }`.
-* Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls.
+* Network access is isolated at two mock boundaries: `Invoke-MiraWorker` (everything that runs in parallel: ICMP, SNMP) and `Get-MiraLocalNeighborRaw` (local ARP commands). Parsers are tested with fixtures, never with live calls. `Get-MiraLocalNeighborRaw` itself is tested live on its own platform only: it reads the local table and sends nothing.
 * Module tests mock no external command except those two boundaries. A test may mock one of MIRA's own private functions only to test a different function, when the test cannot produce the real behaviour (for example a folder owned by another user) or needs to count calls, as with `Write-MiraLog` in the example below. The function under test is never mocked, and every mocked function has its own tests without that mock. Tests of `build/build.ps1` in `tests/Build` may also mock external tools that would use the network, install software or nest Pester: `Invoke-WebRequest`, `Install-PSResource`, `Invoke-ScriptAnalyzer`, `Invoke-Pester`, and `Import-Module` for Pester. Tests of the lab scripts in `tests/Lab` may also mock `sudo`, `ip` and the start of the snmpsim process.
 * Fixtures in `tests/Fixtures/snmp/*.json` use the same varbind shape the worker returns, so fixtures and live data are interchangeable. `tests/Helpers/Export-MiraSnmpFixture.ps1` records them from the lab.
+* Fixtures in `tests/Fixtures/arp/` hold the output of the three ARP commands in its real shape, columns the parsers do not read included (such as `ifIndex` and `PolicyStore` of `Get-NetNeighbor`), so a real capture can replace a fixture as it is. They use lab addresses and documentation MACs (RFC 7042), never captured real ones.
 * For commands that do not exist on the test platform (`Get-NetNeighbor` on Linux, later `Get-ADComputer`), define an empty stub function in `BeforeAll` and mock it.
 * Data-driven tests use `-ForEach`.
 * Snapshot and report-model tests use golden files: the generator output is compared with `Should-BeEquivalent`. Golden files are regenerated only by a deliberate helper, never automatically.
@@ -984,7 +994,7 @@ Describe 'Merge-MiraDevice' {
 
 ### 7.5 Coverage
 
-* Target: **80 % line coverage** on core logic: the folders `Private/Scope`, `Private/Identity`, `Private/Diff`, `Private/Topology`, `Private/Snmp` and `Providers` under `src/Mira`, with their subfolders. Worker script blocks live in `Private/Workers` (§3, §5.6), outside the target: they run in other runspaces, which the coverage tracer does not see, and unit tests mock `Invoke-MiraWorker` (PoC 6). Integration tests cover them.
+* Target: **80 % line coverage** on core logic: the folders `Private/Scope`, `Private/Identity`, `Private/Diff`, `Private/Topology`, `Private/Snmp`, `Private/Arp` and `Providers` under `src/Mira`, with their subfolders. Worker script blocks live in `Private/Workers` (§3, §5.6), outside the target: they run in other runspaces, which the coverage tracer does not see, and unit tests mock `Invoke-MiraWorker` (PoC 6). Integration tests cover them.
 * Pester 6 code coverage with the Profiler tracer (the v6 default) on the whole `src/Mira` (`CodeCoverage.Path`), in Cobertura format at `out/test-results/coverage.xml`, uploaded as a CI artifact. Coverage is only measured on the files that tests actually load, which is why unit tests import `src/Mira`. `UnitTest` sums the line hits of the files under the core folders from that report and fails below 80 %. A line counts as covered when any command on it ran, as in Cobertura. The whole-module figure is printed for information.
 * While the core folders hold no script, the gate has nothing to check and passes. `UnitTest` fails when they hold scripts but the report has no lines for them: in PoC 6 an empty or wrong `CodeCoverage.Path` gave a coverage file with only a byte order mark and a passing Pester run. It also fails when the report is missing or unreadable, and deletes an old report before each run.
 
@@ -993,7 +1003,7 @@ Describe 'Merge-MiraDevice' {
 * **Canary**: integration tests use a community and v3 passwords that start with `MIRA-CANARY-`. After a scan, every file under `MIRA_HOME` plus captured streams are searched for `MIRA-CANARY`. Any hit fails the build.
 * **Injection**: the malicious-name device must appear in the report only in escaped form; the HTML must contain exactly the expected number of `</script>` tags; the CSV cell must start with `'=`.
 * **Static checks**: `report.js` contains no `innerHTML`, `insertAdjacentHTML`, `eval(`, `new Function`; `src/` contains no `Write-Host`, no `Invoke-Expression`, converts `SecureString` to plain text only inside the SNMP worker (and later the N6 notification sender), and never reads `.Body` of a SharpSnmpLib exception, because it holds the whole response, including the v1/v2c community.
-* **Scope**: contract tests assert providers never hand out-of-scope targets to `Invoke-MiraWorker` (mock it and assert the addresses in `-InputObject`).
+* **Scope**: contract tests assert providers never hand out-of-scope targets to `Invoke-MiraWorker` (mock it and assert the addresses in `-InputObject`), and never return a device for an address outside the scope. The suite mocks both boundaries of §7.3: a provider whose fixture has no fake transport for one must not use it.
 
 ---
 
@@ -1252,7 +1262,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 |---|---|---|---|
 | P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker` (§5.6) and the provider contract suite; `Initialize-MiraModule` registers the providers (§8.2); the factory of `Mira.Target` (§5.6); `Sync-MiraLog` refuses a `Target` or `Provider` of a worker entry that is not text, as a MIRA bug, like `Assert-MiraLogArgument` does for arguments (§5.10) | M | Contract suite runs against a dummy provider; a worker entry with an exception as `Target` or `Provider` throws, and none of its text reaches the log or the streams; `Invoke-MiraWorker` gives the same results in parallel and sequential mode for a test worker, and calls an all-items test worker once with every item and the throttle limit, in both modes (§5.6) |
 | P2.2 | ICMP provider with the methods from PoC 3, throttle, timeout, progress | M | Contract suite green with `Invoke-MiraWorker` mocked; integration check against the lab in P4 |
-| P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
+| P2.3 | Local ARP provider: Windows `Get-NetNeighbor` (exclude `Unreachable`, `Incomplete`, multicast, broadcast), Linux `ip -4 -j neigh show` (JSON output, exclude `FAILED`, `INCOMPLETE`), macOS `arp -an` (text parsing) | M | Parsers tested with fixtures from all three platforms; unsupported platform logs `ARP_UNSUPPORTED_PLATFORM` and continues |
 
 ### Phase 3: SNMP provider
 

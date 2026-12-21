@@ -180,6 +180,16 @@ Describe 'Get-MiraDataRoot on Unix with an existing MIRA_HOME' -Skip:$IsWindows 
         "$($warnings[0])" | Should-BeLikeString "*the symbolic link '$middle' belongs to*"
     }
 
+    It 'shows control and format characters in the name of MIRA_HOME as text' {
+        $env:MIRA_HOME = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath "home`e[2J$([char]0x202E)x") -Mode '755'
+
+        $warnings = Get-DataRootWarning
+
+        @($warnings).Count | Should-Be 1
+        "$($warnings[0])".Contains('home\u001B[2J\u202Ex') | Should-BeTrue
+        "$($warnings[0])" | Should-NotMatchString '[\p{Cc}\p{Cf}]'
+    }
+
     It 'shows control and format characters in the name of a link as text' {
         $target = Initialize-MiraTestFolder -Path (Join-Path -Path $TestDrive -ChildPath 'escaped-chain-target') -Mode '700'
         $middle = Join-Path -Path $TestDrive -ChildPath "escaped`e[2J$([char]0x202E)middle"

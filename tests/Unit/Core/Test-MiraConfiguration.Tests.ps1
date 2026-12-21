@@ -309,4 +309,27 @@ Describe 'Test-MiraConfiguration' {
         $outcome.Warnings[0].Message.Contains('mira\u001B[2J\u202E.psd1') | Should-BeTrue
         $outcome.Warnings[0].Message | Should-NotMatchString '[\p{Cc}\p{Cf}]'
     }
+
+    It 'logs an unknown key to the scan log when one is open, with the file name shown as text' {
+        $source = Join-Path -Path $TestDrive -ChildPath "logged`e[2J$([char]0x202E).psd1"
+        $scanId = '20261221T101500Z-{0:x8}' -f (Get-Random)
+        $logPath = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath '20261221', "$scanId.jsonl"
+
+        InModuleScope $MiraModuleName -Parameters @{ ScanId = $scanId; Source = $source } {
+            param($ScanId, $Source)
+            $null = Open-MiraLog -ScanId $ScanId -Level 'Debug'
+            try {
+                $null = Test-MiraConfiguration -Configuration @{ Snmp = @{ Timeout = 1 } } -Source $Source -WarningAction SilentlyContinue
+            } finally {
+                Close-MiraLog
+            }
+        }
+
+        $content = Get-Content -LiteralPath $logPath -Raw
+        $entry = $content | ConvertFrom-Json
+        $entry.event | Should-Be 'CONFIG_UNKNOWN_KEY'
+        # The file holds the characters as JSON escapes, which ConvertFrom-Json turns back.
+        $content | Should-MatchString '(?i)logged\\u001b\[2J\\u202e\.psd1'
+        $content | Should-NotMatchString '[\p{Cc}\p{Cf}](?<!\n)'
+    }
 }

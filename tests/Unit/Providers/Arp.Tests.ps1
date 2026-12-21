@@ -262,6 +262,21 @@ Describe 'Invoke-MiraArpProvider' {
         @(Get-TestLogCall -Log $run.Log -EventCode 'ARP_COMPLETED').Count | Should-Be 1
     }
 
+    It 'warns with ARP_READ_FAILED also for an error without a message, and does not throw' {
+        $run = InModuleScope $MiraModuleName {
+            $script:TestLog = [System.Collections.Generic.List[hashtable]]::new()
+            Mock Write-MiraLog { $script:TestLog.Add([hashtable]$PesterBoundParameters) }
+            Mock Get-MiraLocalNeighborRaw { throw [System.InvalidOperationException]::new('') }
+            $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+            $context.Scope = Resolve-MiraScope -Subnet '198.18.10.0/29' -MaxAddressCount 256
+            [object[]] $devices = @(Invoke-MiraArpProvider -Target @(New-MiraTarget -Address '198.18.10.1' -Source 'Scope') -Context $context)
+            [pscustomobject]@{ Devices = $devices; Log = $script:TestLog.ToArray() }
+        }
+
+        @($run.Devices).Count | Should-Be 0
+        @(Get-TestLogCall -Log $run.Log -EventCode 'ARP_READ_FAILED').Count | Should-Be 1
+    }
+
     It 'warns with ARP_READ_FAILED when the output cannot be parsed' {
         $raw = [pscustomobject]@{ Platform = 'Linux'; Command = '/usr/sbin/ip'; ExitCode = 0; Output = 'Object "neigh" is unknown' }
 

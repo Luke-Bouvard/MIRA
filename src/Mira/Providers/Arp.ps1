@@ -91,7 +91,8 @@ function Invoke-MiraArpProvider {
         # Only reading and parsing are guarded, and a MIRA bug still ends the step.
         # [object]: the result of Get-MiraLocalNeighborRaw, $null until it returned.
         [object] $raw = $null
-        [string] $readError = $null
+        [bool] $readFailed = $false
+        [string] $readError = ''
         try {
             $raw = Get-MiraLocalNeighborRaw
             if ($raw.Platform -cne 'Unsupported' -and $raw.ExitCode -eq 0) {
@@ -100,10 +101,12 @@ function Invoke-MiraArpProvider {
         } catch [System.Diagnostics.UnreachableException] {
             throw
         } catch {
+            # A flag, not the message: an exception may have an empty message.
+            $readFailed = $true
             $readError = $_.Exception.Message
         }
 
-        if ($readError) {
+        if ($readFailed) {
             Write-MiraLog -EventCode 'ARP_READ_FAILED' -ArgumentList $readError -Provider 'Arp'
         } elseif ($raw.Platform -ceq 'Unsupported') {
             [string] $system = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription

@@ -18,10 +18,12 @@ function Get-MiraLocalNeighborRaw {
         with its module name, NetTCPIP, and ip and arp are run as programs. MIRA takes ip from
         /usr/sbin, /sbin, /usr/bin or /bin and arp from /usr/sbin, in that order, so a program
         with the same name earlier in PATH, for example in a folder of the user, is not run. Only
-        when none of them exists does it look the program up in PATH. The result has Platform (Windows, Linux, MacOS or Unsupported),
-        Command (the command that ran), ExitCode (0 on Windows) and Output. On another platform
-        nothing runs: Platform is Unsupported and the other properties are $null. When the program
-        is missing or Get-NetNeighbor fails, the function throws.
+        when none of them exists does it look the program up in PATH.
+
+        The result has Platform (Windows, Linux, MacOS or Unsupported), Command (the command that
+        ran), ExitCode (0 on Windows) and Output. On another platform nothing runs: Platform is
+        Unsupported and the other properties are $null. When the program is missing or
+        Get-NetNeighbor fails, the function throws.
 
     .EXAMPLE
         $raw = Get-MiraLocalNeighborRaw

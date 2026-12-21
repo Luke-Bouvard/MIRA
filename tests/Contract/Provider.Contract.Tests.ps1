@@ -156,6 +156,13 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             }
         }
 
+        It 'leaves LastSeen empty, because the merge step sets it from the time of the scan' {
+            # Decision 2026-12-21: Merge-MiraDevice sets LastSeen, so the same input merges alike.
+            foreach ($device in $script:devices) {
+                $device.LastSeen | Should-BeNull
+            }
+        }
+
         It 'hands only addresses in scope to Invoke-MiraWorker' {
             [string[]] $addresses = @(foreach ($call in $script:run.Calls) { foreach ($item in $call.InputObject) { $item['Address'] } })
 

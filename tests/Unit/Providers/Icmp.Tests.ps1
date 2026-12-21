@@ -9,25 +9,32 @@ BeforeAll {
 
     # Runs the provider with a scope of 198.18.10.0/29 (198.18.10.1 to 198.18.10.6) and the given
     # ICMP settings. The fake worker answers for every even last byte with that byte as round trip
-    # time. Returns the devices, the worker calls and the context.
+    # time, and fails with an error for the addresses in Failing. Returns the devices, the worker
+    # calls and the context.
     function Invoke-TestIcmpProvider {
         param(
             [string[]] $Address = @('198.18.10.1', '198.18.10.2', '198.18.10.3', '198.18.10.4'),
             [hashtable] $Icmp = @{},
             [bool] $Parallel = $true,
+            [string[]] $Failing = @(),
             [switch] $NoScope
         )
-        [hashtable] $parameters = @{ Address = $Address; Icmp = $Icmp; Parallel = $Parallel; NoScope = [bool]$NoScope }
+        [hashtable] $parameters = @{ Address = $Address; Icmp = $Icmp; Parallel = $Parallel; Failing = $Failing; NoScope = [bool]$NoScope }
         InModuleScope $MiraModuleName -Parameters $parameters {
-            param([string[]] $Address, [hashtable] $Icmp, [bool] $Parallel, [bool] $NoScope)
+            param([string[]] $Address, [hashtable] $Icmp, [bool] $Parallel, [string[]] $Failing, [bool] $NoScope)
 
             $script:TestCalls = [System.Collections.Generic.List[hashtable]]::new()
+            $script:TestFailing = $Failing
             Mock Invoke-MiraWorker {
                 $script:TestCalls.Add(@{ Name = $Name; InputObject = @($InputObject); ThrottleLimit = $ThrottleLimit; Parallel = [bool]$Parallel; Activity = $Activity })
                 foreach ($item in $InputObject) {
                     [int] $lastByte = [int]$item.Address.Split('.')[3]
+                    if ($item.Address -in $script:TestFailing) {
+                        [pscustomobject]@{ Address = $item.Address; Alive = $false; RoundTripMs = $null; Error = "no ping for $($item.Address)" }
+                        continue
+                    }
                     [bool] $alive = $lastByte % 2 -eq 0
-                    [pscustomobject]@{ Address = $item.Address; Alive = $alive; RoundTripMs = $alive ? $lastByte : $null }
+                    [pscustomobject]@{ Address = $item.Address; Alive = $alive; RoundTripMs = $alive ? $lastByte : $null; Error = $null }
                 }
             }
 
@@ -173,8 +180,8 @@ Describe 'Invoke-MiraIcmpProvider' {
         InModuleScope $MiraModuleName {
             Mock Write-MiraLog
             Mock Invoke-MiraWorker {
-                [pscustomobject]@{ Address = '198.18.10.2'; Alive = $true; RoundTripMs = 1 }
-                [pscustomobject]@{ Address = '198.18.10.3'; Alive = $false; RoundTripMs = $null }
+                [pscustomobject]@{ Address = '198.18.10.2'; Alive = $true; RoundTripMs = 1; Error = $null }
+                [pscustomobject]@{ Address = '198.18.10.3'; Alive = $false; RoundTripMs = $null; Error = $null }
             }
             $config = Get-MiraConfiguration
             $config['Icmp']['ThrottleLimit'] = 9
@@ -212,10 +219,47 @@ Describe 'Invoke-MiraIcmpProvider' {
         }
     }
 
+    It 'warns once with ICMP_ERROR AllFailed, the count and the first error, when every ping failed with an error' {
+        Mock Write-MiraLog -ModuleName $MiraModuleName
+
+        $run = Invoke-TestIcmpProvider -Address '198.18.10.1', '198.18.10.2' -Failing '198.18.10.1', '198.18.10.2'
+
+        $summaryFilter = {
+            $EventCode -eq 'ICMP_ERROR' -and $Case -eq 'AllFailed' -and $Level -eq 'Warning' -and $Provider -eq 'Icmp' -and
+            ($ArgumentList -join '|') -eq '2|2|no ping for 198.18.10.1' -and -not $PesterBoundParameters.ContainsKey('Target')
+        }
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter $summaryFilter -Times 1 -Exactly
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_ERROR' } -Times 1 -Exactly
+        @($run.Devices).Count | Should-Be 0
+    }
+
+    It 'warns once with ICMP_ERROR SomeFailed when some pings failed with an error, and keeps the devices that answered' {
+        Mock Write-MiraLog -ModuleName $MiraModuleName
+
+        $run = Invoke-TestIcmpProvider -Address '198.18.10.1', '198.18.10.2', '198.18.10.3', '198.18.10.4' -Failing '198.18.10.3'
+
+        $summaryFilter = {
+            $EventCode -eq 'ICMP_ERROR' -and $Case -eq 'SomeFailed' -and $Level -eq 'Warning' -and $Provider -eq 'Icmp' -and
+            ($ArgumentList -join '|') -eq '1|4|no ping for 198.18.10.3' -and -not $PesterBoundParameters.ContainsKey('Target')
+        }
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter $summaryFilter -Times 1 -Exactly
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_ERROR' } -Times 1 -Exactly
+        Should-BeCollection -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
+    }
+
+    It 'does not warn when no ping failed with an error, also when no address answered' {
+        Mock Write-MiraLog -ModuleName $MiraModuleName
+
+        $null = Invoke-TestIcmpProvider -Address '198.18.10.1', '198.18.10.3'
+
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_ERROR' } -Times 0 -Exactly
+        Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_COMPLETED' } -Times 1 -Exactly
+    }
+
     It 'refuses a result of the worker for an address it was not given, as a MIRA bug' {
         $thrown = Get-MiraTestErrorMessage -ScriptBlock {
             InModuleScope $MiraModuleName {
-                Mock Invoke-MiraWorker { [pscustomobject]@{ Address = '198.18.20.5'; Alive = $true; RoundTripMs = 1 } }
+                Mock Invoke-MiraWorker { [pscustomobject]@{ Address = '198.18.20.5'; Alive = $true; RoundTripMs = 1; Error = $null } }
                 $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
                 $context.Scope = Resolve-MiraScope -Subnet '198.18.10.0/29' -MaxAddressCount 256
 

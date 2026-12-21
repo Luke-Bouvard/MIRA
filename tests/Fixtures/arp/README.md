@@ -5,10 +5,10 @@ Inputs for the parser tests of the local ARP provider (P2.3), one per platform, 
 | File | Platform | Command |
 |---|---|---|
 | `linux-ip-neigh.json` | Linux | `ip -4 -j neigh show` |
-| `windows-get-netneighbor.json` | Windows | `Get-NetNeighbor -AddressFamily IPv4`, with `IPAddress`, `LinkLayerAddress` and `State` as text |
+| `windows-get-netneighbor.json` | Windows | `Get-NetNeighbor -AddressFamily IPv4`, with the columns of its table: `ifIndex`, `IPAddress`, `LinkLayerAddress`, `State` (as its name) and `PolicyStore` |
 | `macos-arp-an.txt` | macOS | `arp -an` |
 
-The files are written by hand from the documented output formats, not captured on a machine. The Linux form matches a capture of iproute2 6.1 in the development container. Replace a file with a real capture when one is available, with the addresses changed as below.
+The files are written by hand from the documented output formats, not captured on a machine. The Linux form matches a capture of iproute2 6.1 in the development container. The human checked the Windows columns against the table of `Get-NetNeighbor` (2026-12-21). Replace a file with a real capture when one is available, with the addresses changed as below.
 
 Each file holds the same hosts, so the tests expect the same entries from every platform:
 

@@ -52,6 +52,13 @@ BeforeAll {
             }
             [pscustomobject]@{ Address = $Item.Address }
         }
+        Register-MiraWorker -Name 'TestWritesErrorContinue' -ScriptBlock {
+            param([hashtable] $Item)
+            if ($Item.Value -eq 2) {
+                Write-Error -Message "MIRA-CANARY-continue-$($Item.Address)" -ErrorAction Continue
+            }
+            [pscustomobject]@{ Address = $Item.Address }
+        }
         Register-MiraWorker -Name 'TestAllWritesError' -AllItems -ScriptBlock {
             param([hashtable[]] $Item, [int] $ThrottleLimit)
             Write-Error -Message "MIRA-CANARY-batch-$($Item.Count)-$ThrottleLimit"
@@ -222,33 +229,75 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
         (@($streams) -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
     }
 
-    It 'fails with an UnreachableException that names only the error type when the worker writes an error without throwing, in <Mode> mode' -ForEach @(
-        @{ Mode = 'parallel'; Parallel = $true }
-        @{ Mode = 'sequential'; Parallel = $false }
+    It 'fails with an UnreachableException that names only the error type when the <Name> worker writes an error without throwing, in <Mode> mode' -ForEach @(
+        @{ Name = 'TestWritesError'; Mode = 'parallel'; Parallel = $true }
+        @{ Name = 'TestWritesError'; Mode = 'sequential'; Parallel = $false }
+        @{ Name = 'TestWritesErrorContinue'; Mode = 'parallel'; Parallel = $true }
+        @{ Name = 'TestWritesErrorContinue'; Mode = 'sequential'; Parallel = $false }
     ) {
         $thrown = $null
         $streams = $null
         try {
-            $streams = @(Invoke-TestWorker -Name 'TestWritesError' -Item (Get-TestItem -Count 3) -Parallel $Parallel *>&1 | ForEach-Object -Process { [string]$_ })
+            $streams = @(Invoke-TestWorker -Name $Name -Item (Get-TestItem -Count 3) -Parallel $Parallel *>&1 | ForEach-Object -Process { [string]$_ })
         } catch {
             $thrown = $_.Exception
         }
 
         $thrown | Should-HaveType ([System.Diagnostics.UnreachableException])
-        $thrown.Message | Should-BeLikeString "*'TestWritesError'*WriteErrorException*"
+        $thrown.Message | Should-BeLikeString "*'$Name'*WriteErrorException*"
         $thrown.Message.Contains('MIRA-CANARY') | Should-BeFalse
         (@($streams) -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
     }
 
+    # In sequential mode these rows test the removal. A parallel runspace keeps its own $Error, so
+    # the parallel rows show that nothing comes back from it.
     It 'leaves no error of the <Name> worker in $Error and keeps the records from before, in <Mode> mode' -ForEach @(
         @{ Name = 'TestThrows'; Mode = 'parallel'; Parallel = $true }
         @{ Name = 'TestThrows'; Mode = 'sequential'; Parallel = $false }
         @{ Name = 'TestCatchesInside'; Mode = 'parallel'; Parallel = $true }
         @{ Name = 'TestCatchesInside'; Mode = 'sequential'; Parallel = $false }
+        @{ Name = 'TestWritesError'; Mode = 'parallel'; Parallel = $true }
+        @{ Name = 'TestWritesError'; Mode = 'sequential'; Parallel = $false }
+        @{ Name = 'TestWritesErrorContinue'; Mode = 'parallel'; Parallel = $true }
+        @{ Name = 'TestWritesErrorContinue'; Mode = 'sequential'; Parallel = $false }
     ) {
         $errorText = Get-TestErrorTextAfter -Name $Name -Item (Get-TestItem -Count 5) -Parallel $Parallel
 
         $errorText.Contains('MIRA-CANARY') | Should-BeFalse
+        $errorText.Contains('MIRA test record from before the call') | Should-BeTrue
+    }
+
+    It 'leaves no error of the worker in $Error when the run adds more records than $Error keeps' {
+        # Each item adds one record, so the newest record from before the run drops out of $Error.
+        # $Error keeps 256 records unless $MaximumErrorCount is set, which it is not in every host.
+        [int] $maximum = (Get-Variable -Name 'MaximumErrorCount' -ValueOnly -ErrorAction Ignore) ?? 256
+        [int] $count = $maximum + 50
+        $global:Error.Clear()
+        Write-Error -Message 'MIRA test record from before the call' -ErrorAction SilentlyContinue
+
+        $results = @(Invoke-TestWorker -Name 'TestCatchesInside' -Item (Get-TestItem -Count $count) -Parallel $false)
+        [string] $errorText = @($global:Error | ForEach-Object -Process { [string]$_ }) -join "`n"
+
+        $results.Count | Should-Be $count
+        $errorText.Contains('MIRA-CANARY') | Should-BeFalse
+    }
+
+    It 'also removes the records that the pipeline of the caller adds while results stream' {
+        $global:Error.Clear()
+        Write-Error -Message 'MIRA test record from before the call' -ErrorAction SilentlyContinue
+
+        $results = InModuleScope $MiraModuleName -Parameters @{ Item = (Get-TestItem -Count 3) } {
+            param($Item)
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-MiraWorker -Name 'TestDouble' -InputObject $Item -ThrottleLimit 4 | ForEach-Object -Process {
+                Write-Error -Message 'MIRA test record from downstream' -ErrorAction SilentlyContinue
+                $_
+            }
+        }
+        [string] $errorText = @($global:Error | ForEach-Object -Process { [string]$_ }) -join "`n"
+
+        @($results).Count | Should-Be 3
+        $errorText.Contains('MIRA test record from downstream') | Should-BeFalse
         $errorText.Contains('MIRA test record from before the call') | Should-BeTrue
     }
 }
@@ -302,10 +351,13 @@ Describe 'Invoke-MiraWorker with an all-items worker' {
         (@($streams) -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
     }
 
+    # An all-items worker runs in the runspace of the caller in both modes, so every row tests the removal.
     It 'leaves no error of the <Name> worker in $Error and keeps the records from before, in <Mode> mode' -ForEach @(
         @{ Name = 'TestAllThrows'; Mode = 'sequential'; Parallel = $false; Secret = 'broken batch' }
         @{ Name = 'TestAllCatchesInside'; Mode = 'parallel'; Parallel = $true; Secret = 'MIRA-CANARY' }
         @{ Name = 'TestAllCatchesInside'; Mode = 'sequential'; Parallel = $false; Secret = 'MIRA-CANARY' }
+        @{ Name = 'TestAllWritesError'; Mode = 'parallel'; Parallel = $true; Secret = 'MIRA-CANARY' }
+        @{ Name = 'TestAllWritesError'; Mode = 'sequential'; Parallel = $false; Secret = 'MIRA-CANARY' }
     ) {
         $errorText = Get-TestErrorTextAfter -Name $Name -Item (Get-TestItem -Count 5) -Parallel $Parallel
 

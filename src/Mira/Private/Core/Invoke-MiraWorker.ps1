@@ -24,14 +24,17 @@ function Invoke-MiraWorker {
         a MIRA bug: the function throws an UnreachableException that names the worker and the
         type of its error, in both modes. It leaves out the message of the error, because a
         conversion error quotes the value, which can be a secret. Workers run with
-        $ErrorActionPreference 'Stop', so an error a worker writes without throwing, such as a
-        Write-Error or a cmdlet without -ErrorAction Stop, ends the same way instead of reaching
-        the error stream with its message.
+        $ErrorActionPreference 'Stop', and their error stream goes to the same check, so an error
+        a worker writes without throwing, such as a Write-Error, a cmdlet without -ErrorAction
+        Stop or one with -ErrorAction Continue, ends the same way instead of reaching the error
+        stream with its message.
 
         PowerShell keeps every error it raises in $Error, also one that is caught, with its full
         message. At the end of a run, also a failed one, the function removes from $Error every
-        record that the run added, so no message of a worker stays in the session. Records from
-        before the run stay. An error that reaches the caller is recorded again where it is caught.
+        record added during the run, so no message of a worker stays in the session. Results
+        stream to the caller during the run, so records that the caller's own pipeline adds in
+        that time are removed as well. Records from before the run stay. An error that reaches
+        the caller is recorded again where it is caught.
 
     .PARAMETER Name
         The name of a worker that Register-MiraWorker registered.
@@ -92,12 +95,13 @@ function Invoke-MiraWorker {
     [scriptblock] $block = $script:MiraWorkers[$Name].ScriptBlock
     [string] $mode = $script:MiraWorkers[$Name].Mode
     # Runs the worker with every error terminating, also a Write-Error or a cmdlet without
-    # -ErrorAction Stop, so each one ends in the UnreachableException below. A child scope, so the
-    # preference does not reach the progress and log calls of this function.
+    # -ErrorAction Stop, so each one ends in the UnreachableException below. An error written with
+    # -ErrorAction Continue still goes to the error stream, so 2>&1 sends it to the same check. A
+    # child scope, so the preference does not reach the progress and log calls of this function.
     [scriptblock] $invokeWorker = {
         param([hashtable] $Parameters)
         $ErrorActionPreference = 'Stop'
-        & $block @Parameters
+        & $block @Parameters 2>&1
     }
     # The newest error record from before the run. PowerShell keeps every caught error in $Error,
     # with a message that can quote a secret, so the run removes the records it added (see the end).
@@ -157,7 +161,7 @@ function Invoke-MiraWorker {
                 $ErrorActionPreference = 'Stop'
                 [scriptblock] $parallelBlock = [scriptblock]::Create($using:workerText)
                 try {
-                    & $parallelBlock -Item $_
+                    & $parallelBlock -Item $_ 2>&1
                 } catch {
                     $_
                 }

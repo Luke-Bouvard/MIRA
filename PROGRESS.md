@@ -54,7 +54,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | In progress | `task/p2-1-provider-registry-worker` | |
+| P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | Done | `task/p2-1-provider-registry-worker` | `Initialize-MiraModule` empties the provider registry and holds one `Register-MiraProvider` line per provider (none yet). `Get-MiraProvider` lists them by phase, order and name. Workers call `Register-MiraWorker` at load in `Private/Workers/<Name>.ps1`, and the registry keeps the mode (`PerItem`, or `AllItems` with `-AllItems`), checked against the param block. `Invoke-MiraWorker` takes `-Sequential` and a throttle limit of 1 to 1024, the range of `Icmp.ThrottleLimit`. A worker that throws fails with an `UnreachableException` in every mode. `New-MiraTarget -Address -Source` builds `Mira.Target` (`Address`, `Source`). The contract suite reads one fixture per provider from `tests/Contract/Providers/`, with a fake transport behind the mock. The dummy provider is named `Lldp`, a source that no provider registers |
 | P2.2 | ICMP provider | M | Todo | | |
 | P2.3 | Local ARP provider (Windows, Linux, macOS parsers) | M | Todo | | |
 

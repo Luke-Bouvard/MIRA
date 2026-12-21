@@ -32,11 +32,11 @@ Describe 'Get-MiraLocalNeighborRaw' {
         $raw.Platform | Should-Be 'Windows'
         $raw.Command | Should-Be 'Get-NetNeighbor'
         $raw.ExitCode | Should-Be 0
+        # The properties the parser reads. ifIndex and PolicyStore are columns of the table only.
         foreach ($neighbor in @($raw.Output)) {
             [string[]] $names = @($neighbor.PSObject.Properties.Name)
-            foreach ($name in @('ifIndex', 'IPAddress', 'LinkLayerAddress', 'State', 'PolicyStore')) {
-                $name -in $names | Should-BeTrue
-            }
+            [string[]] $missing = @(@('IPAddress', 'LinkLayerAddress', 'State') | Where-Object -FilterScript { $_ -notin $names })
+            Should-BeCollection -Actual $missing -Expected @()
         }
         # Throws when the parser cannot read the objects.
         $null = InModuleScope $MiraModuleName -Parameters @{ Output = $raw.Output } { param($Output) ConvertFrom-MiraLocalNeighbor -Platform 'Windows' -InputObject $Output }

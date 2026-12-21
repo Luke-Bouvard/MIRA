@@ -1,6 +1,8 @@
 # The provider contract of plan section 5.6, run against every provider that has a fixture in
-# Providers/ (see Providers/Dummy.ps1 for its fields). Invoke-MiraWorker is mocked with the fake
-# transport of the fixture, so no test sends traffic (plan section 7.3).
+# Providers/ (see Providers/Dummy.ps1 for its fields). Both mock boundaries of plan section 7.3,
+# Invoke-MiraWorker and Get-MiraLocalNeighborRaw, are mocked with the fake transport of the
+# fixture, so no test sends traffic or reads the neighbor table of this machine. Write-MiraLog is
+# mocked to record what the provider logs itself.
 
 BeforeDiscovery {
     $script:providerCases = @(
@@ -66,12 +68,24 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
         $script:runs = InModuleScope $MiraModuleName -Parameters $runParameters {
             param($Fixture, $Subnet, $OutOfScope)
 
-            $script:ContractWorker = $Fixture.Worker
+            $script:ContractWorker = $Fixture['Worker']
+            $script:ContractNeighbor = $Fixture['LocalNeighbor']
             $script:ContractCalls = [System.Collections.Generic.List[hashtable]]::new()
+            $script:ContractWritten = [System.Collections.Generic.List[hashtable]]::new()
             Mock Invoke-MiraWorker {
+                if ($null -eq $script:ContractWorker) {
+                    throw 'The fixture has no Worker, so the provider must not run one.'
+                }
                 $script:ContractCalls.Add(@{ Name = $Name; InputObject = @($InputObject); ThrottleLimit = $ThrottleLimit; Parallel = [bool]$Parallel })
                 & $script:ContractWorker -Name $Name -InputObject $InputObject -ThrottleLimit $ThrottleLimit
             }
+            Mock Get-MiraLocalNeighborRaw {
+                if ($null -eq $script:ContractNeighbor) {
+                    throw 'The fixture has no LocalNeighbor, so the provider must not read the neighbor table.'
+                }
+                & $script:ContractNeighbor
+            }
+            Mock Write-MiraLog { $script:ContractWritten.Add([hashtable]$PesterBoundParameters) }
 
             $provider = @(Get-MiraProvider | Where-Object -FilterScript { $_.Name -eq $Fixture.Name })[0]
             foreach ($parallel in @($true, $false)) {
@@ -96,6 +110,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
                 )
 
                 $script:ContractCalls.Clear()
+                $script:ContractWritten.Clear()
                 $thrown = $null
                 $output = @()
                 try {
@@ -110,6 +125,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
                     Output   = $output
                     Calls    = $script:ContractCalls.ToArray()
                     Log      = $queue.ToArray()
+                    Written  = $script:ContractWritten.ToArray()
                     Scope    = $context.Scope
                 }
             }
@@ -164,16 +180,28 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             }
         }
 
-        It 'hands only addresses in scope to Invoke-MiraWorker' {
+        It 'hands only addresses in scope to Invoke-MiraWorker, and runs no worker without a Worker in the fixture' {
             [string[]] $addresses = @(foreach ($call in $script:run.Calls) { foreach ($item in $call.InputObject) { $item['Address'] } })
 
-            $addresses.Count -gt 0 | Should-BeTrue
+            # Not empty for a provider that contacts addresses, so the check below has something to check.
+            $addresses.Count -gt 0 | Should-Be ($null -ne $script:fixture['Worker'])
             foreach ($address in $addresses) {
                 $address -in $script:outOfScope | Should-BeFalse
                 InModuleScope $MiraModuleName -Parameters @{ Address = $address; Scope = $script:run.Scope } {
                     param($Address, $Scope)
                     Test-MiraTargetInScope -Address $Address -Scope $Scope
                 } | Should-BeTrue
+            }
+        }
+
+        It 'returns devices only for addresses in scope' {
+            foreach ($device in $script:devices) {
+                foreach ($alias in @($device.Aliases | Where-Object -FilterScript { $_ -clike 'ip:*' })) {
+                    InModuleScope $MiraModuleName -Parameters @{ Address = $alias.Substring(3); Scope = $script:run.Scope } {
+                        param($Address, $Scope)
+                        Test-MiraTargetInScope -Address $Address -Scope $Scope
+                    } | Should-BeTrue
+                }
             }
         }
 
@@ -199,7 +227,9 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
 
             [object[]] $failed = @($script:devices | Where-Object -FilterScript { "ip:$failing" -cin $_.Aliases })
 
-            @($script:run.Log | Where-Object -FilterScript { $_['Target'] -eq $failing }).Count -gt 0 | Should-BeTrue
+            # A worker queues its entries; a provider that reads without a worker calls Write-MiraLog.
+            [object[]] $entries = @(@($script:run.Log) + @($script:run.Written) | Where-Object -FilterScript { $_['Target'] -eq $failing })
+            $entries.Count -gt 0 | Should-BeTrue
             $failed.Count -gt 0 | Should-Be ([bool]$script:fixture.FailingDevice)
             foreach ($device in $failed) {
                 @($device.Errors).Count -gt 0 | Should-BeTrue

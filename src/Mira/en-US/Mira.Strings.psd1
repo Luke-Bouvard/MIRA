@@ -16,6 +16,32 @@
 # twice, as {{ or }}. A unit test checks that every key and case here is used in src/ and that every
 # key and case used in src/ is here.
 @{
+    ARP_COMPLETED         = @{
+        Message     = 'Local ARP table read: {0} of {1} addresses in scope have an entry.'
+        Remediation = 'The table holds only hosts that this machine reached recently on its own subnets. Hosts behind a router are found in the ARP table of the router over SNMP.'
+    }
+    ARP_READ_FAILED       = @{
+        Message     = 'MIRA could not read the local ARP table: {0}'
+        Remediation = 'MIRA reads the table with Get-NetNeighbor on Windows, ip from iproute2 on Linux and arp on macOS: check that the command is installed and runs for your user. The other steps of the scan still run.'
+        Cases       = @{
+            ExitCode = @{
+                Message     = 'MIRA could not read the local ARP table: ''{0}'' ended with exit code {1}.'
+                Remediation = 'Run the command yourself to see its error. The other steps of the scan still run.'
+            }
+            Entry    = @{
+                Message     = 'The ARP entry of {0} has a link-layer address that is not a MAC address: {1}'
+                Remediation = 'MIRA keeps the host without a MAC address. A tunnel or another link without Ethernet addresses gives such entries.'
+            }
+        }
+    }
+    ARP_STARTED           = @{
+        Message     = 'Reading the local ARP table for {0} addresses in scope.'
+        Remediation = 'To skip the local ARP table, set Arp.Enabled to $false in mira.config.psd1.'
+    }
+    ARP_UNSUPPORTED_PLATFORM = @{
+        Message     = 'MIRA cannot read the local ARP table on this operating system: {0}'
+        Remediation = 'MIRA reads the table on Windows, Linux and macOS. The other steps of the scan still run.'
+    }
     CONFIG_INVALID        = @{
         Message     = 'The MIRA configuration is not valid.'
         Remediation = 'Correct the setting named in the message and run the command again.'

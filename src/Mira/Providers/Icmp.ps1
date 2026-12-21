@@ -80,7 +80,9 @@ function Invoke-MiraIcmpProvider {
     [hashtable] $settings = $Context.Config['Icmp']
     [hashtable] $workers = @{ PingAsync = 'IcmpPingAsync'; Ping = 'IcmpPing'; TestConnection = 'IcmpTestConnection' }
     if (-not $workers.ContainsKey([string]$settings['Method'])) {
-        throw [System.Diagnostics.UnreachableException]::new("Icmp.Method '$($settings['Method'])' has no worker. Test-MiraConfiguration accepts only PingAsync, Ping and TestConnection.")
+        # The type only, never the value: a wrong value can be a secret in the wrong place (plan section 5.11).
+        [string] $methodType = if ($null -eq $settings['Method']) { 'null' } else { $settings['Method'].GetType().FullName }
+        throw [System.Diagnostics.UnreachableException]::new("Icmp.Method of type $methodType names no ICMP worker. Test-MiraConfiguration accepts only PingAsync, Ping and TestConnection.")
     }
     [string] $workerName = $workers[[string]$settings['Method']]
     [int] $timeoutMs = $settings['TimeoutMs']
@@ -91,9 +93,11 @@ function Invoke-MiraIcmpProvider {
     $requested = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $items = [System.Collections.Generic.List[hashtable]]::new()
     foreach ($entry in $Target) {
-        if ((Test-MiraTargetInScope -Address $entry.Address -Scope $Context.Scope) -and $requested.Add($entry.Address)) {
+        # Read once: the address that is checked is the address that is pinged.
+        [object] $address = $entry.Address
+        if ((Test-MiraTargetInScope -Address $address -Scope $Context.Scope) -and $requested.Add($address)) {
             $items.Add(@{
-                    Address        = $entry.Address
+                    Address        = $address
                     TimeoutMs      = $timeoutMs
                     TimeoutSeconds = $timeoutSeconds
                     LogQueue       = $Context.LogQueue

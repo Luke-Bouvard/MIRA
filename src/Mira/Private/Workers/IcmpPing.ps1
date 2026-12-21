@@ -20,7 +20,7 @@ Register-MiraWorker -Name 'IcmpPing' -ScriptBlock {
         }
     } catch {
         [string] $reason = $_.Exception.GetBaseException().Message
-        $Item.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $Item.Address; Arguments = @($Item.Address, $reason) })
+        $Item.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Provider = 'Icmp'; Target = $Item.Address; Arguments = @($Item.Address, $reason) })
         [pscustomobject]@{ Address = $Item.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
     } finally {
         $ping.Dispose()

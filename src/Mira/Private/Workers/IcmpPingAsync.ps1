@@ -27,7 +27,7 @@ Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
                 } catch {
                     $ping.Dispose()
                     [string] $reason = $_.Exception.GetBaseException().Message
-                    $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
+                    $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Provider = 'Icmp'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
                     [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
                     continue
                 }
@@ -39,7 +39,11 @@ Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
             }
 
             # WaitAny returns the index of a task that ended and does not throw for a faulted one.
-            [int] $index = [System.Threading.Tasks.Task]::WaitAny($tasks.ToArray())
+            # It waits in short steps, so Ctrl+C stops the sweep without waiting for Icmp.TimeoutMs.
+            [int] $index = -1
+            while ($index -lt 0) {
+                $index = [System.Threading.Tasks.Task]::WaitAny($tasks.ToArray(), 250)
+            }
             $task = $tasks[$index]
             [hashtable] $entry = $pending[$index].Item
             if ($task.IsCompletedSuccessfully) {
@@ -54,7 +58,7 @@ Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
             } else {
                 # A faulted task holds the error. A cancelled one has none, so its status stands in.
                 [string] $reason = if ($null -ne $task.Exception) { $task.Exception.GetBaseException().Message } else { [string]$task.Status }
-                $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
+                $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Provider = 'Icmp'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
                 [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
             }
             $pending[$index].Ping.Dispose()

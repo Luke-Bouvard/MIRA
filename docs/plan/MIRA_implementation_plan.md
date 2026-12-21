@@ -353,7 +353,7 @@ Start-MiraScan -Subnet 10.0.0.0/24
 
 The order of step 0 matters: the lock is taken before the log is opened, because `Lock-MiraDataStore` creates and checks the data root that the log is written in. `New-MiraScanContext` only builds the object, from the id of `New-MiraScanId` and the queue that `Open-MiraLog` returns. Step 1 fills its `Scope`.
 
-Every phase updates `Write-Progress` (activity "MIRA scan", status such as "Step 4 of 10: SNMP", percentage) and writes a `*_STARTED` and `*_COMPLETED` log entry with duration. The whole body runs in `try/finally` so that the lock is released, the log is flushed and `Write-Progress -Completed` runs even after Ctrl+C. A cancelled scan writes `SCAN_CANCELLED` and **no snapshot**.
+Every step runs through one helper of `Start-MiraScan`, as a span in tracing: the caller opens and closes it, the step adds its own events. The helper updates `Write-Progress` (Id 1, activity "MIRA scan", status such as "Step 4 of 10: SNMP", percentage), writes `STEP_STARTED` and, when the step finished, `STEP_COMPLETED` with the step and `durationMs`. It records the outcome in `finally` with a success flag, because Ctrl+C does not reach a `catch`. A step that throws ends the scan with `SCAN_FAILED`, which names the step; a stopped step ends it with `SCAN_CANCELLED`. The steps log their own settings and results: the providers `ICMP_STARTED` and `ICMP_COMPLETED`, `ARP_*` and `SNMP_*`, the other steps events such as `SNAPSHOT_SAVED` and `REPORT_WRITTEN`. They never write progress Id 1. The duration of `STEP_COMPLETED` is the time of the step; a provider's own duration covers its sweep alone. The whole body runs in `try/finally` so that the lock is released, the log is flushed and `Write-Progress -Completed` runs even after Ctrl+C. A cancelled scan writes `SCAN_CANCELLED` and **no snapshot**.
 
 ### 5.2 Public commands (MVP)
 
@@ -487,7 +487,8 @@ Register-MiraProvider -Name 'Icmp' -Phase 'Discovery' -Order 10 -Command 'Invoke
 * Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, resolved scope; §5.3). The scope is data: a provider passes it to `Test-MiraTargetInScope`, the single check (§5.12).
 * Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias. `LastSeen` stays `$null`: the merge sets it (§5.4).
 * Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
-* Must never throw for a single failing target: per-target failures become log entries plus a device `Errors` entry.
+* Must never throw for a single failing target. Each per-target failure is logged with the address as `target`. A provider returns a device only for a target that gave evidence of a host: an echo reply, an ARP entry, an SNMP response or report. When it does, the event code of the failure goes into that device's `Errors`. A target that never answered gives no device, also when its probe failed: a failure never creates a device, because a device made for an error would count as found, and would show as added and removed in the diff whenever the dead host changes state.
+* Logs its own settings and results (for example `ICMP_STARTED` and `ICMP_COMPLETED`). The step around it, with its progress Id 1 and its `STEP_*` entries, belongs to `Start-MiraScan` (§5.1).
 * Must honour `Context.Config.<Provider>.ThrottleLimit` and timeout settings.
 * Must not write files or output anything except `Mira.Device` objects.
 
@@ -730,7 +731,7 @@ ICMP worker for the `Ping` method, per item:
 * A subnet list next to the topology has an open and close button per subnet, reachable with the keyboard. A double-click on a subnet node does the same. Opening adds the subnet's endpoints and their edges to the `DataSet`, closing removes them. An endpoint linked to several subnet nodes is added once and stays while any of its subnets is open.
 * vis-network's own clustering is not used: its hierarchical layout still counts the nodes hidden in clusters, and a single layout refresh for several clusters needs an argument that vis-network does not document.
 
-**Features**: header with scan metadata and counts, topology (above), device table with free-text search and filters (level, role, source, subnet, changed only), changes panel (added, removed, changed with old and new values, or that this is the first scan of this scope, §5.8), errors panel (unreachable SNMP, timeouts). Timestamps are stored in UTC and shown in the viewer's local time.
+**Features**: header with scan metadata and counts, topology (above), device table with free-text search and filters (level, role, source, subnet, changed only), changes panel (added, removed, changed with old and new values, or that this is the first scan of this scope, §5.8), errors panel (the `Errors` of each device, such as an SNMP authentication failure or a partial walk, and the warnings and errors of the scan log, such as `ICMP_ERROR` `AllFailed`). Timestamps are stored in UTC and shown in the viewer's local time.
 
 **CSV export**:
 
@@ -1262,7 +1263,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
 | P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
-| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered |
+| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a probe timeout or an unreachable address gives no SNMP device and is logged only (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here |
 
 ### Phase 4: Lab generator and first integration test
 
@@ -1305,7 +1306,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P8.1 | `ConvertTo-MiraReportModel` with golden-file tests | M | Deterministic output |
+| P8.1 | `ConvertTo-MiraReportModel` with golden-file tests | M | Deterministic output; the errors of the model hold the device `Errors` and the warnings and errors of the scan log (§5.9) |
 | P8.2 | `template.html`, `report.css`, `report.js`, `strings/en-US.json`: topology, search, filters, changes, errors, local time display, keyboard accessible controls; all UI text from the strings file | L | Opens offline; works with 500 nodes (PoC 4 scale): every subnet starts collapsed, the subnet list and a double-click open and close it, and the hierarchical layout runs without physics (§5.9) |
 | P8.3 | `Export-MiraHtmlReport`: placeholder replacement, `EscapeHtml`, CSP with computed hashes | M | Injection tests (§7.6) green; static `report.js` checks green |
 | P8.4 | `Export-MiraCsvReport` with `Protect-MiraCsvValue`, BOM, `-UseCulture` | S | Formula test green; opens correctly in Excel with semicolon delimiter (manual check, noted in PR) |
@@ -1316,7 +1317,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P9.1 | `Start-MiraScan` pipeline (§5.1), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log |
+| P9.1 | `Start-MiraScan` pipeline (§5.1), the step helper (progress Id 1, `STEP_STARTED`, `STEP_COMPLETED`), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log; the step helper, run with a mocked step, logs `STEP_STARTED` and `STEP_COMPLETED` with `durationMs` for a step that finishes, and `SCAN_FAILED` naming the step for one that throws, also when the log is written in `finally` while the pipeline stops |
 | P9.2 | Credential prompt behaviour (interactive vs non-interactive) | S | Tests with mocked `Read-Host` and a mocked interactivity check |
 | P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do; an empty or missing list for `-Subnet` or `-Exclude` gets a MIRA message with an example |
 | P9.4 | `Get-MiraLog` | S | Filters on scan, level and code |
@@ -1462,7 +1463,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 
 | Area | Codes |
 |---|---|
-| Scan | `SCAN_STARTED`, `SCAN_COMPLETED`, `SCAN_CANCELLED`, `SCAN_FAILED`, `SCAN_LOCKED` |
+| Scan | `SCAN_STARTED`, `SCAN_COMPLETED`, `SCAN_CANCELLED`, `SCAN_FAILED`, `SCAN_LOCKED`, `STEP_STARTED`, `STEP_COMPLETED` |
 | Config | `CONFIG_INVALID`, `CONFIG_UNKNOWN_KEY` |
 | Scope | `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |

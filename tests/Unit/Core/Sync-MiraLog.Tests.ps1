@@ -311,6 +311,42 @@ Describe 'Sync-MiraLog' {
         Test-Path -LiteralPath $log.Path | Should-BeFalse
     }
 
+    It 'refuses a worker entry with <Reason> as <Field>, and none of its text reaches the log or the streams' -ForEach @(
+        @{ Field = 'Target'; Reason = 'an exception'; Value = [System.InvalidOperationException]::new('MIRA-CANARY-target') }
+        @{ Field = 'Provider'; Reason = 'an exception'; Value = [System.InvalidOperationException]::new('MIRA-CANARY-provider') }
+        @{ Field = 'Target'; Reason = 'an object'; Value = [pscustomobject]@{ Secret = 'MIRA-CANARY-object' } }
+        @{ Field = 'Target'; Reason = 'an address object'; Value = [System.Net.IPAddress]::Parse('198.18.1.1') }
+    ) {
+        $log = Open-TestLog
+        $log.Queue.Enqueue(@{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('before') })
+        $bad = @{ EventCode = 'CONFIG_UNKNOWN_KEY'; Level = 'Warning'; Arguments = @('bad') }
+        $bad[$Field] = $Value
+        $log.Queue.Enqueue($bad)
+
+        $result = InModuleScope $MiraModuleName {
+            $DebugPreference = 'Continue'
+            $VerbosePreference = 'Continue'
+            $streams = [System.Collections.Generic.List[string]]::new()
+            $thrown = $null
+            try {
+                Sync-MiraLog *>&1 | ForEach-Object -Process { $streams.Add([string]$_) }
+            } catch {
+                $thrown = $_.Exception
+            }
+            [pscustomobject]@{ Streams = $streams.ToArray(); Thrown = $thrown }
+        }
+
+        $result.Thrown | Should-HaveType ([System.Diagnostics.UnreachableException])
+        $result.Thrown.Message | Should-BeLikeString "*$Field*"
+        $result.Thrown.Message.Contains('MIRA-CANARY') | Should-BeFalse
+        @($result.Streams | Where-Object -FilterScript { $_ -like 'Unknown configuration key before is ignored.*' }).Count | Should-Be 1
+        @($result.Streams | Where-Object -FilterScript { $_ -like '*key bad*' }).Count | Should-Be 0
+        ($result.Streams -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
+        $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
+        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key before is ignored.')
+        (Get-Content -LiteralPath $log.Path -Raw).Contains('MIRA-CANARY') | Should-BeFalse
+    }
+
     It 'fails on an entry with an event code that is not in the catalog' {
         $log = Open-TestLog
         $log.Queue.Enqueue(@{ EventCode = 'NOT_A_CODE' })

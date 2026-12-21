@@ -40,8 +40,9 @@ function Sync-MiraLog {
         scan: a later sync would find the refused folder in place and write in it.
 
         An entry with an event code that is not in the catalog, a level the log does not know, a
-        case the strings file does not have, or an argument that is an exception or a secret
-        (Assert-MiraLogArgument) is a MIRA bug and throws an UnreachableException. The lines taken
+        case the strings file does not have, an argument that is an exception or a secret
+        (Assert-MiraLogArgument), or a Target or Provider that is not text is a MIRA bug and throws
+        an UnreachableException. Nothing of that entry is written or shown. The lines taken
         from the queue before that entry are written and shown first. Without an open log the
         function does nothing.
 
@@ -87,6 +88,13 @@ function Sync-MiraLog {
             }
             [object[]] $arguments = if ($null -eq $entry['Arguments']) { [object[]]@() } else { [object[]]@($entry['Arguments']) }
             Assert-MiraLogArgument -ArgumentList $arguments -EventCode $eventCode
+            # Plan section 5.10: the target and the provider are text. The text of an exception or
+            # an object can hold a stack trace or a secret, so it never reaches the file or a stream.
+            foreach ($field in @('Target', 'Provider')) {
+                if ($null -ne $entry[$field] -and $entry[$field] -isnot [string]) {
+                    throw [System.Diagnostics.UnreachableException]::new("The log entry of '$eventCode' has a $field of type $($entry[$field].GetType().FullName). Pass the $field as text, never an exception or an object.")
+                }
+            }
 
             [hashtable] $textParameters = @{ Key = $eventCode; ArgumentList = $arguments }
             if ($null -ne $entry['Case']) {

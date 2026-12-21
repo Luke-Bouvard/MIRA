@@ -99,7 +99,8 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
                 $thrown = $null
                 $output = @()
                 try {
-                    $output = @(& $provider.Command -Target $targets -Context $context 6>&1)
+                    # Warnings about the failing target are expected; the provider's own tests check them.
+                    $output = @(& $provider.Command -Target $targets -Context $context 6>&1 3>$null)
                 } catch {
                     $thrown = $_
                 }

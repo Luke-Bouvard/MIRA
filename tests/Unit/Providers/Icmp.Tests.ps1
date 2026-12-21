@@ -133,6 +133,33 @@ Describe 'Invoke-MiraIcmpProvider' {
         Should-BeCollection -Actual @($run.Calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
     }
 
+    It 'checks and pings the same address, also when a target gives another address on a second read' {
+        $output = InModuleScope $MiraModuleName {
+            $script:TestCalls = [System.Collections.Generic.List[hashtable]]::new()
+            Mock Invoke-MiraWorker { $script:TestCalls.Add(@{ InputObject = @($InputObject) }) }
+            $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config (Get-MiraConfiguration) -LogQueue ([System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new())
+            $context.Scope = Resolve-MiraScope -Subnet '198.18.10.0/29' -MaxAddressCount 256
+            $target = [pscustomobject]@{ PSTypeName = 'Mira.Target'; Source = 'Scope'; Reads = 0 }
+            $target | Add-Member -MemberType ScriptProperty -Name 'Address' -Value {
+                $this.Reads++
+                if ($this.Reads -eq 1) { '198.18.10.2' } else { '10.0.0.1' }
+            }
+
+            $null = Invoke-MiraIcmpProvider -Target $target -Context $context
+            $script:TestCalls.ToArray()
+        }
+        # @() keeps the one call an array: the pipeline unrolls a single hashtable.
+        $calls = @($output)
+
+        Should-BeCollection -Actual @($calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
+    }
+
+    It 'puts only the address, the timeouts and the log queue in a work item, never the context or a credential' {
+        $run = Invoke-TestIcmpProvider -Address '198.18.10.2'
+
+        Should-BeCollection -Actual @($run.Calls[0].InputObject[0].Keys | Sort-Object) -Expected @('Address', 'LogQueue', 'TimeoutMs', 'TimeoutSeconds')
+    }
+
     It 'contacts nothing and returns nothing when the context has no scope yet' {
         $run = Invoke-TestIcmpProvider -NoScope
 
@@ -247,6 +274,10 @@ Describe 'Invoke-MiraIcmpProvider' {
         Should-BeCollection -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
     }
 
+    It 'keeps the ICMP_ERROR entry of each address at Debug, so only the summary warns' {
+        InModuleScope $MiraModuleName { $script:MiraEventCatalog['ICMP_ERROR'] } | Should-Be 'Debug'
+    }
+
     It 'does not warn when no ping failed with an error, also when no address answered' {
         Mock Write-MiraLog -ModuleName $MiraModuleName
 
@@ -254,6 +285,15 @@ Describe 'Invoke-MiraIcmpProvider' {
 
         Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_ERROR' } -Times 0 -Exactly
         Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_COMPLETED' } -Times 1 -Exactly
+    }
+
+    It 'refuses an Icmp.Method without a worker as a MIRA bug, naming its type and never its value' {
+        $thrown = Get-MiraTestErrorMessage -ScriptBlock {
+            Invoke-TestIcmpProvider -Icmp @{ Method = 'MIRA-CANARY-method' }
+        }
+
+        $thrown | Should-BeLikeString '*Icmp.Method of type System.String*'
+        $thrown | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
     It 'refuses a result of the worker for an address it was not given, as a MIRA bug' {

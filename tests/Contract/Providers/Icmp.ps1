@@ -14,7 +14,7 @@
         foreach ($item in $InputObject) {
             [int] $lastByte = [int]$item.Address.Split('.')[3]
             if ($item.Address -eq '198.18.10.3') {
-                $item.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $item.Address; Arguments = @($item.Address, "fake failure in $Name at $ThrottleLimit") })
+                $item.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Provider = 'Icmp'; Target = $item.Address; Arguments = @($item.Address, "fake failure in $Name at $ThrottleLimit") })
                 [pscustomobject]@{ Address = $item.Address; Alive = $false; RoundTripMs = $null; Error = 'fake failure' }
             } elseif ($lastByte % 2 -eq 0) {
                 [pscustomobject]@{ Address = $item.Address; Alive = $true; RoundTripMs = $lastByte; Error = $null }

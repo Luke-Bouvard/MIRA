@@ -1,15 +1,20 @@
 BeforeDiscovery {
-    # The private and public scripts, listed at discovery for -ForEach. Workers run in other runspaces without
-    # the module functions (plan section 5.6), so they cannot use Get-MiraString and are left out.
+    # Every script of the module, listed at discovery for -ForEach. Workers in Private/Workers are
+    # included (plan section 5.10): they cannot call Get-MiraString, so they hold no text for the
+    # user at all and only enqueue event codes and arguments.
     Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
     $moduleRoot = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$(Get-MiraTestModuleName)"
-    $folders = @('Private', 'Public' | ForEach-Object { Join-Path -Path $moduleRoot -ChildPath $_ })
+    $folders = @(
+        foreach ($folder in @('Private', 'Providers', 'Storage', 'Public')) {
+            [string] $path = Join-Path -Path $moduleRoot -ChildPath $folder
+            if (Test-Path -LiteralPath $path -PathType Container) {
+                $path
+            }
+        }
+    )
     $script:moduleScripts = @(
         foreach ($file in @(Get-ChildItem -LiteralPath $folders -Filter '*.ps1' -File -Recurse)) {
-            $relative = [System.IO.Path]::GetRelativePath($moduleRoot, $file.FullName).Replace('\', '/')
-            if ($relative -notlike 'Private/Workers/*') {
-                @{ Relative = $relative }
-            }
+            @{ Relative = [System.IO.Path]::GetRelativePath($moduleRoot, $file.FullName).Replace('\', '/') }
         }
     )
 }

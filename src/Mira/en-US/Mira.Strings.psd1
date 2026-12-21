@@ -128,6 +128,28 @@
             }
         }
     }
+    ICMP_COMPLETED        = @{
+        Message     = 'ICMP sweep finished: {0} of {1} addresses answered a ping.'
+        Remediation = 'A host that blocks ping is not found by the sweep. Hosts that answer SNMP or are in the ARP table are still found. Run the scan with -Debug to see each ping that failed with an error.'
+    }
+    ICMP_ERROR            = @{
+        Message     = 'The ping to {0} failed with an error: {1}'
+        Remediation = 'Check that this machine may send ICMP echo requests. On Linux, .NET starts the ping program for each ping when it cannot open a raw socket: check that ping is installed.'
+        Cases       = @{
+            AllFailed  = @{
+                Message     = 'Every ping failed with an error ({0} of {1}), so the ICMP sweep found no host. First error: {2}'
+                Remediation = 'Check that this machine may send ICMP echo requests. On Linux, .NET starts the ping program for each ping when it cannot open a raw socket: check that ping is installed. The ARP and SNMP steps of the scan still run.'
+            }
+            SomeFailed = @{
+                Message     = '{0} of {1} pings failed with an error, so hosts at those addresses may be missing. First error: {2}'
+                Remediation = 'Run the scan with -Debug to see each address and its error. If the error is about resources or processes, lower Icmp.ThrottleLimit in mira.config.psd1.'
+            }
+        }
+    }
+    ICMP_STARTED          = @{
+        Message     = 'ICMP sweep started. Addresses to ping: {0}. Method: {1}, up to {2} pings at once, timeout {3} ms.'
+        Remediation = 'To change the method, the number of pings at once or the timeout, set Icmp.Method, Icmp.ThrottleLimit or Icmp.TimeoutMs in mira.config.psd1.'
+    }
     LOG_PRUNE_FAILED      = @{
         Message     = 'MIRA could not remove the old log folder ''{0}'': {1}'
         Remediation = 'Check that you can delete the folder and the files in it. MIRA tries again after the next scan.'
@@ -240,5 +262,8 @@
     }
     TEXT_ACTION_REMOVE_LOG_FOLDER = @{
         Message = 'Remove old log folder'
+    }
+    TEXT_PROGRESS_ICMP    = @{
+        Message = 'ICMP sweep'
     }
 }

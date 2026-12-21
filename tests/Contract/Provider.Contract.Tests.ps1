@@ -99,7 +99,8 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
                 $thrown = $null
                 $output = @()
                 try {
-                    $output = @(& $provider.Command -Target $targets -Context $context 6>&1)
+                    # Warnings about the failing target are expected; the provider's own tests check them.
+                    $output = @(& $provider.Command -Target $targets -Context $context 6>&1 3>$null)
                 } catch {
                     $thrown = $_
                 }
@@ -153,6 +154,13 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             foreach ($device in $script:devices) {
                 $Name -cin $device.Sources | Should-BeTrue
                 @($device.Aliases).Count -gt 0 | Should-BeTrue
+            }
+        }
+
+        It 'leaves LastSeen empty, because the merge step sets it from the time of the scan' {
+            # Decision 2026-12-21: Merge-MiraDevice sets LastSeen, so the same input merges alike.
+            foreach ($device in $script:devices) {
+                $device.LastSeen | Should-BeNull
             }
         }
 

@@ -344,6 +344,14 @@ Describe 'New-MiraTarget' {
         Should-BeCollection -Actual @($targets | ForEach-Object -Process { $_.Source } | Sort-Object -Unique) -Expected @('Scope')
     }
 
+    It 'accepts the edge address <Address>' -ForEach @(
+        @{ Address = '0.0.0.0' }
+        @{ Address = '255.255.255.255' }
+        @{ Address = '10.200.249.9' }
+    ) {
+        (InModuleScope $MiraModuleName -Parameters @{ Address = $Address } { param($Address) New-MiraTarget -Address $Address -Source 'Scope' }).Address | Should-Be $Address
+    }
+
     It 'accepts every source: <Source>' -ForEach @(
         @{ Source = 'Scope' }
         @{ Source = 'Icmp' }
@@ -357,6 +365,9 @@ Describe 'New-MiraTarget' {
         @{ Reason = 'a host name'; Address = 'printer.example'; Source = 'Scope'; Expected = '*Address*' }
         @{ Reason = 'an address with a trailing newline'; Address = "198.18.1.1`n"; Source = 'Scope'; Expected = '*Address*' }
         @{ Reason = 'a subnet'; Address = '198.18.1.0/24'; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'an octet above 255'; Address = '999.18.1.1'; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'a last octet of 256'; Address = '198.18.1.256'; Source = 'Scope'; Expected = '*Address*' }
+        @{ Reason = 'an octet with a leading zero'; Address = '198.18.01.1'; Source = 'Scope'; Expected = '*Address*' }
         @{ Reason = 'empty text'; Address = ''; Source = 'Scope'; Expected = '*Address*' }
         @{ Reason = 'an unknown source'; Address = '198.18.1.1'; Source = 'Snmp'; Expected = '*Source*' }
         @{ Reason = 'a source in lower case'; Address = '198.18.1.1'; Source = 'arp'; Expected = '*Source*' }

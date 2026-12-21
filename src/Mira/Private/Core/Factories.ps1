@@ -640,7 +640,8 @@ function New-MiraTarget {
         (plan section 5.12).
 
     .PARAMETER Address
-        One or more IPv4 addresses as text, such as 198.18.10.5.
+        One or more IPv4 addresses as text, such as 198.18.10.5: four numbers from 0 to 255,
+        without leading zeros.
 
     .PARAMETER Source
         Scope, Icmp, Arp or RouterArp.
@@ -663,7 +664,8 @@ function New-MiraTarget {
     [OutputType('Mira.Target')]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z', Options = 'None', ErrorMessage = 'Address "{0}" is not an IPv4 address such as 198.18.10.5.')]
+        # The rule of ConvertFrom-MiraIpAddress: four numbers from 0 to 255 without leading zeros.
+        [ValidatePattern('\A(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}\z', Options = 'None', ErrorMessage = 'Address "{0}" is not an IPv4 address such as 198.18.10.5.')]
         [string[]] $Address,
 
         [Parameter(Mandatory)]

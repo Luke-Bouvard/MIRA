@@ -55,7 +55,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | P2.1 | `Register-MiraProvider`, `Invoke-MiraWorker`, provider contract suite | M | Done | `task/p2-1-provider-registry-worker` | `Initialize-MiraModule` registers the providers of `$script:MiraProviderList` (none yet) into a new registry and keeps the old one when a registration fails. `Get-MiraProvider` lists them by phase and order, which `Register-MiraProvider` keeps unique. Workers call `Register-MiraWorker` at load in `Private/Workers/<Name>.ps1`, and the registry keeps the mode (`PerItem`, or `AllItems` with `-AllItems`), checked against the param block. `Invoke-MiraWorker` runs per-item workers in a loop unless `-Parallel` is passed, and takes a throttle limit of 1 to 1024, the range of `Icmp.ThrottleLimit`. A worker that throws fails with an `UnreachableException` that names the error type only, in every mode. `Sync-MiraLog` refuses a non-text `EventCode`, `Level`, `Case`, `Target` or `Provider` by type, without its text. `New-MiraTarget -Address -Source` builds `Mira.Target` (`Address`, `Source`). The contract suite reads one fixture per provider from `tests/Contract/Providers/`, with a fake transport behind the mock. The dummy provider is named `Lldp`, a source that no provider registers |
-| P2.2 | ICMP provider | M | Todo | | |
+| P2.2 | ICMP provider | M | In progress | `task/p2-2-icmp-provider` | |
 | P2.3 | Local ARP provider (Windows, Linux, macOS parsers) | M | Todo | | |
 
 ## Phase 3: SNMP provider

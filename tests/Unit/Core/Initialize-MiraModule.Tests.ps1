@@ -103,16 +103,74 @@ Describe 'Initialize-MiraModule and the providers' {
     BeforeAll {
         InModuleScope $MiraModuleName {
             function script:Invoke-MiraLeftoverProvider { [CmdletBinding()] param() }
+            function script:Invoke-MiraEarlyProvider { [CmdletBinding()] param() }
+            function script:Invoke-MiraLateProvider { [CmdletBinding()] param() }
         }
         # Plan section 5.6: one file Providers/<Name>.ps1 per provider.
-        $providerFolder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Providers"
-        $script:providerFiles = [string[]]@(Get-ChildItem -LiteralPath $providerFolder -Filter '*.ps1' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+        $script:providerFolder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Providers"
+        $script:providerFiles = [string[]]@(Get-ChildItem -LiteralPath $script:providerFolder -Filter '*.ps1' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+
+        # Runs Initialize-MiraModule with another list of providers and gives back the error, if
+        # any. The real list is put back and registered again afterwards.
+        function Invoke-InitializeWithList {
+            param([hashtable[]] $List)
+            InModuleScope $MiraModuleName -Parameters @{ List = $List } {
+                param($List)
+                $saved = $script:MiraProviderList
+                $script:MiraProviderList = $List
+                try {
+                    Initialize-MiraModule
+                    $null
+                } catch {
+                    $_.Exception.Message
+                } finally {
+                    $script:MiraProviderList = $saved
+                }
+            }
+        }
+    }
+
+    AfterEach {
+        InModuleScope $MiraModuleName { Initialize-MiraModule }
     }
 
     It 'has registered one provider per file in Providers/ when the module was imported' {
         $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } } | Sort-Object)
 
         Should-BeCollection -Actual $names -Expected $script:providerFiles
+    }
+
+    It 'finds in each file of Providers/ exactly one function, the provider command of its file name' {
+        foreach ($file in @(Get-ChildItem -LiteralPath $script:providerFolder -Filter '*.ps1' -File)) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+            $functions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object -Process { $_.Name })
+
+            Should-BeCollection -Actual $functions -Expected @("Invoke-Mira$($file.BaseName)Provider")
+        }
+    }
+
+    It 'registers the providers of its list in the order of the scan' {
+        $failure = Invoke-InitializeWithList -List @(
+            @{ Name = 'Late'; Phase = 'Discovery'; Order = 30; Command = 'Invoke-MiraLateProvider' }
+            @{ Name = 'Early'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraEarlyProvider' }
+        )
+        $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
+
+        $failure | Should-BeNull
+        Should-BeCollection -Actual $names -Expected @('Early', 'Late')
+    }
+
+    It 'keeps the providers registered before when a registration fails' {
+        $null = Invoke-InitializeWithList -List @(@{ Name = 'Leftover'; Phase = 'Discovery'; Order = 99; Command = 'Invoke-MiraLeftoverProvider' })
+
+        $failure = Invoke-InitializeWithList -List @(
+            @{ Name = 'Early'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraEarlyProvider' }
+            @{ Name = 'Missing'; Phase = 'Discovery'; Order = 20; Command = 'Invoke-MiraMissingProvider' }
+        )
+        $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
+
+        $failure | Should-BeLikeString "*'Invoke-MiraMissingProvider'*"
+        Should-BeCollection -Actual $names -Expected @('Leftover')
     }
 
     It 'starts from an empty registry, so a second run registers each provider once' {

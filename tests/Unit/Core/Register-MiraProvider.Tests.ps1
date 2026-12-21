@@ -8,6 +8,7 @@ BeforeAll {
     InModuleScope $MiraModuleName {
         function script:Invoke-MiraTestOneProvider { [CmdletBinding()] param() }
         function script:Invoke-MiraTestTwoProvider { [CmdletBinding()] param() }
+        function script:Invoke-MiraTestThreeProvider { [CmdletBinding()] param() }
     }
 }
 
@@ -32,15 +33,15 @@ Describe 'Register-MiraProvider and Get-MiraProvider' {
         Should-BeCollection -Actual @($provider.PSObject.Properties.Value) -Expected @('TestOne', 'Discovery', 10, 'Invoke-MiraTestOneProvider')
     }
 
-    It 'lists the providers by phase, then by order, then by name' {
+    It 'lists the providers by phase, then by order, whatever the order of registration' {
         $names = InModuleScope $MiraModuleName {
-            Register-MiraProvider -Name 'Late' -Phase 'Discovery' -Order 30 -Command 'Invoke-MiraTestOneProvider'
-            Register-MiraProvider -Name 'Beta' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestTwoProvider'
-            Register-MiraProvider -Name 'Alpha' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestOneProvider'
+            Register-MiraProvider -Name 'TestThree' -Phase 'Discovery' -Order 30 -Command 'Invoke-MiraTestThreeProvider'
+            Register-MiraProvider -Name 'TestOne' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestOneProvider'
+            Register-MiraProvider -Name 'TestTwo' -Phase 'Discovery' -Order 20 -Command 'Invoke-MiraTestTwoProvider'
             @(Get-MiraProvider | ForEach-Object -Process { $_.Name })
         }
 
-        Should-BeCollection -Actual $names -Expected @('Alpha', 'Beta', 'Late')
+        Should-BeCollection -Actual $names -Expected @('TestOne', 'TestTwo', 'TestThree')
     }
 
     It 'lists nothing when no provider is registered' {
@@ -51,21 +52,44 @@ Describe 'Register-MiraProvider and Get-MiraProvider' {
         $thrown = Get-MiraTestErrorMessage -ScriptBlock {
             InModuleScope $MiraModuleName {
                 Register-MiraProvider -Name 'TestOne' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestOneProvider'
-                Register-MiraProvider -Name 'TESTONE' -Phase 'Discovery' -Order 20 -Command 'Invoke-MiraTestTwoProvider'
+                Register-MiraProvider -Name 'TESTONE' -Phase 'Discovery' -Order 20 -Command 'Invoke-MiraTestOneProvider'
             }
         }
 
         $thrown | Should-BeLikeString "*'TESTONE'*already registered*"
     }
 
-    It 'refuses a command that the module does not have' {
+    It 'refuses a second provider with the same phase and order, because the run order would be a guess' {
         $thrown = Get-MiraTestErrorMessage -ScriptBlock {
             InModuleScope $MiraModuleName {
-                Register-MiraProvider -Name 'TestOne' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraMissingProvider'
+                Register-MiraProvider -Name 'TestOne' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestOneProvider'
+                Register-MiraProvider -Name 'TestTwo' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestTwoProvider'
             }
         }
 
-        $thrown | Should-BeLikeString "*'Invoke-MiraMissingProvider'*"
+        $thrown | Should-BeLikeString "*'TestTwo'*order 10*'TestOne'*"
+        Should-BeCollection -Actual @(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } }) -Expected @('TestOne')
+    }
+
+    It 'refuses a command that does not carry the name of the provider, as in Invoke-MiraIcmpProvider for Icmp' {
+        $thrown = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName {
+                Register-MiraProvider -Name 'TestOne' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraTestTwoProvider'
+            }
+        }
+
+        $thrown | Should-BeLikeString "*'Invoke-MiraTestTwoProvider'*'Invoke-MiraTestOneProvider'*"
+        @(InModuleScope $MiraModuleName { Get-MiraProvider }).Count | Should-Be 0
+    }
+
+    It 'refuses a command that the module does not have' {
+        $thrown = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName {
+                Register-MiraProvider -Name 'Missing' -Phase 'Discovery' -Order 10 -Command 'Invoke-MiraMissingProvider'
+            }
+        }
+
+        $thrown | Should-BeLikeString "*'Invoke-MiraMissingProvider'*does not have*"
         @(InModuleScope $MiraModuleName { Get-MiraProvider }).Count | Should-Be 0
     }
 

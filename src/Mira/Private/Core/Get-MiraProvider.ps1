@@ -5,7 +5,7 @@ function Get-MiraProvider {
 
     .DESCRIPTION
         Returns one object per provider that Register-MiraProvider registered, with Name, Phase,
-        Order and Command, sorted by phase, then by order, then by name. Without providers it
+        Order and Command, sorted by phase, then by order. Without providers it
         returns nothing.
 
     .EXAMPLE
@@ -22,5 +22,6 @@ function Get-MiraProvider {
     [OutputType([pscustomobject])]
     param()
 
-    $script:MiraProviders.Values | Sort-Object -Property 'Phase', 'Order', 'Name'
+    # Register-MiraProvider refuses two providers with the same phase and order, so this order is unique.
+    $script:MiraProviders.Values | Sort-Object -Property 'Phase', 'Order'
 }

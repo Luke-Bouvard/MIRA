@@ -49,6 +49,15 @@ Describe 'Built module in out/' {
         $record.ErrorDetails.RecommendedAction | Should-Be 'Check the path given to -ConfigPath.'
     }
 
+    It 'registered one provider per file in Providers/ of the source, as the source module does' {
+        $providerFolder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Providers"
+        $expected = [string[]]@(Get-ChildItem -LiteralPath $providerFolder -Filter '*.ps1' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+
+        $registered = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } } | Sort-Object)
+
+        Should-BeCollection -Actual $registered -Expected $expected
+    }
+
     It 'reads the default configuration from its own Data folder' {
         $config = InModuleScope $MiraModuleName { Get-MiraConfiguration }
 

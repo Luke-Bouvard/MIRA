@@ -29,15 +29,25 @@ AfterAll {
 }
 
 Describe 'Provider contract fixtures' {
-    It 'has a fixture for every provider of the module' {
-        $registered = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
-        $fixtures = [string[]]@(
+    BeforeAll {
+        $script:registered = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
+        $script:fixtures = @(
             foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Providers') -Filter '*.ps1' -File)) {
-                (& $file.FullName).Name
+                & $file.FullName
             }
         )
+    }
 
-        Should-BeCollection -Actual @($registered | Where-Object -FilterScript { $_ -notin $fixtures }) -Expected @()
+    It 'has a fixture for every provider of the module' {
+        [string[]] $names = @($script:fixtures | ForEach-Object -Process { $_.Name })
+
+        Should-BeCollection -Actual @($script:registered | Where-Object -FilterScript { $_ -notin $names }) -Expected @()
+    }
+
+    It 'has no fixture of a provider that the module does not register, except test providers with a Setup' {
+        [string[]] $orphans = @($script:fixtures | Where-Object -FilterScript { -not $_.ContainsKey('Setup') -and $_.Name -notin $script:registered } | ForEach-Object -Process { $_.Name })
+
+        Should-BeCollection -Actual $orphans -Expected @()
     }
 }
 

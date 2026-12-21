@@ -1,5 +1,5 @@
-# The providers of plan section 5.6 by name. Initialize-MiraModule empties it and registers every
-# provider of the module (decision 2026-12-21).
+# The providers of plan section 5.6 by name. Initialize-MiraModule replaces it on every run with a
+# registry of the providers in $script:MiraProviderList (decision 2026-12-21).
 $script:MiraProviders = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Register-MiraProvider {
@@ -9,14 +9,19 @@ function Register-MiraProvider {
 
     .DESCRIPTION
         A provider is a private function Invoke-Mira<Name>Provider in Providers/<Name>.ps1 (plan
-        section 5.6). Initialize-MiraModule registers every provider with this function, once all
-        functions of the module are defined, so the command must exist. The scan runs the
-        providers of a phase in the order that Get-MiraProvider gives, and the contract suite in
+        section 5.6). Initialize-MiraModule registers every provider with this function from one
+        list, once all functions of the module are defined, so the command must exist.
+        Get-MiraProvider lists them in the order of the scan, and the contract suite in
         tests/Contract checks every registered provider.
 
-        A second provider with the same name, whatever its case, or a command that the module
-        does not have, is a MIRA bug: the function throws an UnreachableException and registers
-        nothing.
+        Providers are registered in that one list, not by their own files: an entry is data about
+        a function, and the order is a choice about the whole scan (plan section 5.1), so it is
+        read in one place. A worker is code, so its own file registers it (Register-MiraWorker).
+
+        Each of these is a MIRA bug: a second provider with the same name, whatever its case; a
+        command other than Invoke-Mira<Name>Provider; a command that the module does not have; a
+        second provider with the same phase and order, because the run order would be a guess.
+        The function then throws an UnreachableException and registers nothing.
 
     .PARAMETER Name
         The name of the provider, in PascalCase. It is also the source that its devices carry in
@@ -63,9 +68,18 @@ function Register-MiraProvider {
     if ($script:MiraProviders.ContainsKey($Name)) {
         throw [System.Diagnostics.UnreachableException]::new("The provider '$Name' is already registered.")
     }
+    [string] $expectedCommand = 'Invoke-Mira' + $Name + 'Provider'
+    if ($Command -cne $expectedCommand) {
+        throw [System.Diagnostics.UnreachableException]::new("The provider '$Name' names the command '$Command'. Its command is '$expectedCommand', in Providers/$Name.ps1.")
+    }
     # The session state of this function is the module's, so private functions are found here.
     if ($null -eq $ExecutionContext.InvokeCommand.GetCommand($Command, [System.Management.Automation.CommandTypes]::Function)) {
         throw [System.Diagnostics.UnreachableException]::new("The provider '$Name' names the command '$Command', which the module does not have.")
+    }
+    foreach ($other in $script:MiraProviders.Values) {
+        if ($other.Phase -ceq $Phase -and $other.Order -eq $Order) {
+            throw [System.Diagnostics.UnreachableException]::new("The provider '$Name' has phase $Phase and order $Order, like the provider '$($other.Name)'. Give each provider of a phase its own order.")
+        }
     }
 
     $script:MiraProviders[$Name] = [pscustomobject]@{

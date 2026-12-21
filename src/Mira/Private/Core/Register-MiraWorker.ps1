@@ -11,7 +11,10 @@ function Register-MiraWorker {
         A worker is the part of a provider that contacts a target (plan section 5.6). It runs in
         other runspaces, so it is a self-contained script block: it calls no module function and
         reads nothing outside its parameters. Each worker sits in its own file in
-        Private/Workers, which calls this function once at module load.
+        Private/Workers, which calls this function once at module load. Workers register in their
+        own file because the entry is the code itself and has no place in a run order. Providers
+        differ: their entry is data about a function, so Initialize-MiraModule registers them from
+        one list (Register-MiraProvider).
 
         The registry keeps the script block and its mode, so Invoke-MiraWorker knows how to call
         it (plan section 5.6 leaves to P2.1 where the mode is stored):

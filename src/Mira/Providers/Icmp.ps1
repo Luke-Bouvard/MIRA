@@ -28,6 +28,12 @@ function Invoke-MiraIcmpProvider {
         logged by the worker as ICMP_ERROR (Debug) and counts as no answer, so one failing address
         never stops the sweep.
 
+        A ping that throws is a failure of the tool, not a host that does not answer, so the
+        function also warns once per sweep when any ping failed with an error: ICMP_ERROR with
+        the case AllFailed when every ping failed, else SomeFailed, with the number of errors, the
+        number of addresses and the message of the first error. Without that warning a sweep on a
+        machine where ping does not work would look like a network without hosts.
+
         The function logs ICMP_STARTED with the number of addresses and the settings, and
         ICMP_COMPLETED with the number of answers and the duration. It writes no file and returns
         nothing but Mira.Device objects.
@@ -101,6 +107,8 @@ function Invoke-MiraIcmpProvider {
     Write-MiraLog -EventCode 'ICMP_STARTED' -ArgumentList $startedArguments -Provider 'Icmp'
 
     [int] $aliveCount = 0
+    # The pings that failed with an error, and the message of the first one.
+    [hashtable] $failures = @{ Count = 0; First = $null }
     if ($items.Count -gt 0) {
         [hashtable] $workerParameters = @{
             Name          = $workerName
@@ -115,6 +123,12 @@ function Invoke-MiraIcmpProvider {
             if (-not $requested.Contains($address)) {
                 throw [System.Diagnostics.UnreachableException]::new("The worker '$workerName' returned a result for '$address', an address it was not given.")
             }
+            if ($null -ne $_.Error) {
+                $failures.Count++
+                if ($failures.Count -eq 1) {
+                    $failures.First = [string]$_.Error
+                }
+            }
             if ($_.Alive) {
                 $aliveCount++
                 [hashtable] $deviceParameters = @{
@@ -128,6 +142,15 @@ function Invoke-MiraIcmpProvider {
                 New-MiraDevice @deviceParameters
             }
         }
+    }
+
+    # One summary per sweep at Warning (decision 2026-12-21): a ping that throws is a failure of the
+    # tool, not a host that does not answer. Each address is logged at Debug by its worker.
+    [object[]] $failureArguments = @($failures.Count, $items.Count, $failures.First)
+    if ($failures.Count -gt 0 -and $failures.Count -eq $items.Count) {
+        Write-MiraLog -EventCode 'ICMP_ERROR' -Case 'AllFailed' -Level 'Warning' -ArgumentList $failureArguments -Provider 'Icmp'
+    } elseif ($failures.Count -gt 0) {
+        Write-MiraLog -EventCode 'ICMP_ERROR' -Case 'SomeFailed' -Level 'Warning' -ArgumentList $failureArguments -Provider 'Icmp'
     }
 
     [long] $durationMs = $watch.ElapsedMilliseconds

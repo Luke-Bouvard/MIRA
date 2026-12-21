@@ -5,9 +5,11 @@
 # one ends, a sliding window. Batches would wait for their slowest ping, and parallel runspaces pay
 # a dispatch cost per item (PoC 3).
 #
-# Each item holds Address, TimeoutMs and LogQueue. Each item gives one result with Address, Alive
-# and RoundTripMs, in the order the pings end. A ping that fails with an error queues ICMP_ERROR
-# with the address and the message of the error, and counts as no answer.
+# Each item holds Address, TimeoutMs and LogQueue. Each item gives one result with Address, Alive,
+# RoundTripMs and Error, in the order the pings end. A ping that fails with an error queues
+# ICMP_ERROR with the address and the message of the error, counts as no answer, and carries that
+# message in Error, which is $null otherwise. The provider counts these errors (decision
+# 2026-12-21).
 Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
     param([hashtable[]] $Item, [int] $ThrottleLimit)
 
@@ -24,8 +26,9 @@ Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
                     [System.Threading.Tasks.Task[System.Net.NetworkInformation.PingReply]] $task = $ping.SendPingAsync([System.Net.IPAddress]$entry.Address, [int]$entry.TimeoutMs)
                 } catch {
                     $ping.Dispose()
-                    $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $entry.Address; Arguments = @($entry.Address, $_.Exception.GetBaseException().Message) })
-                    [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null }
+                    [string] $reason = $_.Exception.GetBaseException().Message
+                    $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
+                    [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
                     continue
                 }
                 $tasks.Add($task)
@@ -46,12 +49,13 @@ Register-MiraWorker -Name 'IcmpPingAsync' -AllItems -ScriptBlock {
                     Address     = $entry.Address
                     Alive       = $alive
                     RoundTripMs = if ($alive) { [int]$reply.RoundtripTime } else { $null }
+                    Error       = $null
                 }
             } else {
                 # A faulted task holds the error. A cancelled one has none, so its status stands in.
                 [string] $reason = if ($null -ne $task.Exception) { $task.Exception.GetBaseException().Message } else { [string]$task.Status }
                 $entry.LogQueue.Enqueue(@{ EventCode = 'ICMP_ERROR'; Target = $entry.Address; Arguments = @($entry.Address, $reason) })
-                [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null }
+                [pscustomobject]@{ Address = $entry.Address; Alive = $false; RoundTripMs = $null; Error = $reason }
             }
             $pending[$index].Ping.Dispose()
             $tasks.RemoveAt($index)

@@ -135,6 +135,16 @@
     ICMP_ERROR            = @{
         Message     = 'The ping to {0} failed with an error: {1}'
         Remediation = 'Check that this machine may send ICMP echo requests. On Linux, .NET starts the ping program for each ping when it cannot open a raw socket: check that ping is installed.'
+        Cases       = @{
+            AllFailed  = @{
+                Message     = 'Every ping failed with an error ({0} of {1}), so the ICMP sweep found no host. First error: {2}'
+                Remediation = 'Check that this machine may send ICMP echo requests. On Linux, .NET starts the ping program for each ping when it cannot open a raw socket: check that ping is installed. The ARP and SNMP steps of the scan still run.'
+            }
+            SomeFailed = @{
+                Message     = '{0} of {1} pings failed with an error, so hosts at those addresses may be missing. First error: {2}'
+                Remediation = 'Run the scan with -Debug to see each address and its error. If the error is about resources or processes, lower Icmp.ThrottleLimit in mira.config.psd1.'
+            }
+        }
     }
     ICMP_STARTED          = @{
         Message     = 'ICMP sweep started. Addresses to ping: {0}. Method: {1}, up to {2} pings at once, timeout {3} ms.'

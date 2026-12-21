@@ -8,6 +8,7 @@
 # order of the whole scan can be read. A worker is code, so its file registers it (Register-MiraWorker).
 [hashtable[]] $script:MiraProviderList = @(
     @{ Name = 'Icmp'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraIcmpProvider' }
+    @{ Name = 'Arp'; Phase = 'Discovery'; Order = 20; Command = 'Invoke-MiraArpProvider' }
 )
 
 function Initialize-MiraModule {

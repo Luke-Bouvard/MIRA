@@ -170,6 +170,7 @@ Describe 'build.ps1 -Task UnitTest coverage gate' {
         @{ Folder = 'Private/Diff' }
         @{ Folder = 'Private/Topology' }
         @{ Folder = 'Private/Snmp' }
+        @{ Folder = 'Private/Arp' }
         @{ Folder = 'Providers' }
     ) {
         $state.Coverage = ConvertTo-TestCoverageXml -File ([ordered]@{ "src/Mira/$Folder/Low.ps1" = @(1, 10) })

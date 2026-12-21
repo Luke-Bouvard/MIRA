@@ -9,9 +9,13 @@
 #   provider uses them.
 # * ThrottleLimit and TimeoutMs: the values that every Invoke-MiraWorker call and every work item
 #   with a TimeoutMs may carry, taken from Config.
-# * Worker: the fake transport behind the Invoke-MiraWorker mock. It returns the plain data the
-#   real worker would, and enqueues the log entries the real worker would.
-# * FailingAddress: an in-scope address for which Worker reports a failure.
+# * Worker (optional): the fake transport behind the Invoke-MiraWorker mock. It returns the plain
+#   data the real worker would, and enqueues the log entries the real worker would. Without it the
+#   provider must run no worker.
+# * LocalNeighbor (optional): the fake transport behind the Get-MiraLocalNeighborRaw mock, for a
+#   provider that reads the neighbor table of this machine. Without it the provider must not read
+#   the table.
+# * FailingAddress: an in-scope address for which the fake transport reports a failure.
 # * FailingDevice: $true when the provider still returns a device for FailingAddress, which must
 #   then carry an event code in Errors. $false when a failed target gives no device, as a host that
 #   does not answer a ping gives none.

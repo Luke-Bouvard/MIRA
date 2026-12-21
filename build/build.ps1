@@ -69,7 +69,7 @@ if (-not $PSBoundParameters.ContainsKey('InformationAction')) {
 # Worker script blocks live in Private/Workers, outside the gate: they run in other runspaces,
 # which the coverage tracer does not see (PoC 6).
 [int] $script:CoverageTarget = 80
-[string[]] $script:CoverageFolders = @('Private/Scope', 'Private/Identity', 'Private/Diff', 'Private/Topology', 'Private/Snmp', 'Providers')
+[string[]] $script:CoverageFolders = @('Private/Scope', 'Private/Identity', 'Private/Diff', 'Private/Topology', 'Private/Snmp', 'Private/Arp', 'Providers')
 
 function Get-MiraBuildDependency {
     # Reads the dependency file once.

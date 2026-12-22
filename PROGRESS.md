@@ -62,7 +62,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P3.1 | `SnmpWalk` worker | M | Todo | | |
+| P3.1 | `SnmpWalk` worker | M | In progress | `task/p3-1-snmpwalk-worker` | |
 | P3.2 | System, interface, address, forwarding, bridge and entity parsers | M | Todo | | |
 | P3.3 | LLDP parsers | M | Todo | | |
 | P3.4 | Router ARP parsers | S | Todo | | |

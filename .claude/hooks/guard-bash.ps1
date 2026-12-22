@@ -243,7 +243,8 @@ try {
             $segment -match '(?i)(Get-ChildItem|gci|dir|ls)\s+env:' -or
             $segment -match '(?i)GetEnvironmentVariables\s*\(' -or
             $segment -match '/proc/\S*environ' -or
-            $segment -match '\.config/gh/|/dev/shm/|\.credentials\.json|\.ssh/') {
+            $segment -match '\.config/gh/|/dev/shm/|\.credentials\.json|\.ssh/' -or
+            $segment -match '(^|[\s''"/\\=<(])\.env(?![\w.-])') {
             $reasons.Add('This command could expose tokens or credentials. Read only the variables you need by name, and never tokens.')
         }
 

@@ -50,6 +50,9 @@ function Invoke-Pwsh {
     if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE from: $CommandText" }
 }
 
+# Taken before the checks, so an edit made while they run is not stamped as verified.
+$fingerprint = Get-HarnessFingerprint -ProjectDir $projectDir
+
 $buildScript = Join-Path -Path $projectDir -ChildPath 'build/build.ps1'
 
 if (Test-Path -LiteralPath $buildScript) {
@@ -71,6 +74,9 @@ if (Test-Path -LiteralPath $buildScript) {
     foreach ($t in @('Build', 'Analyze', 'UnitTest')) { $wanted.Add($t) }
     if ($IncludeIntegration) { $wanted.Add('IntegrationTest') }
     $tasks = if ($declared.Count -gt 0) { @($wanted | Where-Object { $_ -in $declared }) } else { @($wanted) }
+    if ($IncludeIntegration -and $tasks -notcontains 'IntegrationTest') {
+        $failures.Add('IntegrationTest: build.ps1 has no such task yet, so no integration test ran. Run verify without -IncludeIntegration, and run the files in tests/Integration by hand.')
+    }
     if ($tasks.Count -gt 0) {
         Invoke-Step -Name "build.ps1 -Task $($tasks -join ', ')" -Action {
             Invoke-Pwsh -CommandText "`$ErrorActionPreference = 'Stop'; & ./build/build.ps1 -Task $($tasks -join ', ')"
@@ -135,11 +141,14 @@ if ($failures.Count -gt 0) {
 $stampPath = Get-VerifyStampPath -ProjectDir $projectDir
 New-Item -ItemType Directory -Path (Split-Path -Path $stampPath -Parent) -Force | Out-Null
 [ordered]@{
-    Fingerprint = Get-HarnessFingerprint -ProjectDir $projectDir
+    Fingerprint = $fingerprint
     Time = (Get-Date).ToString('o')
     Branch = Get-CurrentBranch -ProjectDir $projectDir
     Steps = @($ran)
 } | ConvertTo-Json | Set-Content -LiteralPath $stampPath -Encoding utf8NoBOM
 
 Write-Information -MessageData "`nVERIFY PASSED: $($ran -join '; ')" -InformationAction Continue
+if ((Get-HarnessFingerprint -ProjectDir $projectDir) -ne $fingerprint) {
+    Write-Information -MessageData 'The code changed while verify ran. This result covers the code as it was at the start: run verify again.' -InformationAction Continue
+}
 exit 0

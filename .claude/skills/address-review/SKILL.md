@@ -17,4 +17,4 @@ Requested changes: $ARGUMENTS
 4. **Change:** test first where behaviour changes. Run `/verify`.
 5. **Commit and push:** a message that names the review (`fix(scope): address review on <id>`). Do not force push and do not rewrite history.
 6. **PR body:** if the change affects the acceptance criteria, reviewer findings or open questions, update the body with `gh pr edit <n> --body-file /tmp/pr-body.md`. Do not post comments on the PR.
-7. **CI:** when CI exists, find the run of the pushed commit with `gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml --json databaseId --jq '.[0].databaseId'` (empty means it has not started yet: wait a few seconds and list again), then run `gh run watch <id> --exit-status`.
+7. **CI:** when CI exists, find the run of the pushed commit with `gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml --json databaseId --jq '.[0].databaseId'` (empty means it has not started yet: wait a few seconds and list again), then run `gh run watch <id> --exit-status > /dev/null`.

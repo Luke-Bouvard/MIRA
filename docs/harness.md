@@ -104,7 +104,7 @@ Comments from a teacher or co-reviewer reach the agent only through you: type wh
 | The agent reads no PR comments, reviews or issues | Bash guard blocks comments, reviews, issues and foreign PR lists; settings deny WebFetch on GitHub pages | | Interaction limits | `CLAUDE.md` |
 | Task order, scope, acceptance criteria | | | | `CLAUDE.md`, skills, plan reviewer |
 
-sudo inside the container is limited to the exact `ip` commands the lab needs on `mira-lab0` (addresses only inside 198.18.0.0/15) and to rerunning the firewall script. The base image's unrestricted sudo is removed at build time.
+sudo inside the container is limited to the exact `ip` commands the lab needs on `mira-lab0` (addresses only inside 198.18.0.0/15), to rerunning the firewall script and to listing what the firewall blocked. The base image's unrestricted sudo is removed at build time.
 
 ## Limits worth knowing
 

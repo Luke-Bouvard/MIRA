@@ -12,6 +12,8 @@ argument-hint: "[--integration]"
 pwsh -NoProfile -File ./.claude/scripts/verify.ps1
 ```
 
+A full run took about two minutes on 2026-12-22 (1254 tests) and grows with the test count. The Bash tool stops waiting after two minutes by default, so pass a longer `timeout` with the call.
+
 With `--integration` in the arguments (`$ARGUMENTS`), also run the integration tests. Start the lab first and stop it afterwards:
 
 ```bash
@@ -32,7 +34,7 @@ Not allowed, unless the human agrees in this session:
 
 * deleting, skipping or loosening a test, or marking it pending;
 * `[Diagnostics.CodeAnalysis.SuppressMessageAttribute]` without a justification in its `Justification` argument;
-* lowering the coverage target, `tests/expected-test-count.txt` or the analyzer settings;
+* lowering the coverage target, `tests/expected-test-count.txt` or the analyzer settings (the edit guard always refuses a lower test count, so the human changes that file);
 * changing a golden file without regenerating it through its helper and explaining the diff in the PR.
 
 If a failure is outside your task (for example CI on Windows only, or a flaky lab start), say so plainly in your reply with the evidence, and do not hide it.

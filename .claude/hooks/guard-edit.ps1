@@ -132,7 +132,7 @@ try {
             if ($oldText -match '^\s*(\d+)' ) {
                 $oldCount = [int]$Matches[1]
                 if ($resulting -match '^\s*(\d+)' -and [int]$Matches[1] -lt $oldCount) {
-                    $reasons.Add("Lowering the expected test count ($oldCount to $($Matches[1])) needs the human. Explain which tests were removed and why, and ask first (plan 7.3).")
+                    $reasons.Add("Lowering the expected test count ($oldCount to $($Matches[1])) is refused here, also after approval. Explain which tests were removed and why, and ask the human to change the file themselves (plan 7.3).")
                 }
             }
         }

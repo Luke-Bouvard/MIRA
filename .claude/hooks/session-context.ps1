@@ -97,7 +97,7 @@ try {
         } else {
             $job = Start-ThreadJob -ScriptBlock {
                 Set-Location -LiteralPath $using:projectDir
-                $lines = @(& gh pr list --author '@me' --state open --json number, title, headRefName --jq '.[] | "#\(.number) \(.headRefName): \(.title)"' 2>$null)
+                $lines = @(& gh pr list --author '@me' --state open --json 'number,title,headRefName' --jq '.[] | "#\(.number) \(.headRefName): \(.title)"' 2>$null)
                 [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Lines = $lines }
             }
             if (-not (Wait-Job -Job $job -Timeout 8)) {
@@ -121,7 +121,7 @@ try {
     $out.Add('')
     $out.Add('Hard rules: scan traffic only to 198.18.0.0/15; no downloads outside build.ps1 Bootstrap/Fetch and the hashed lab/requirements.txt; no credentials or canary values outside tests/ and lab/; no new dependencies without the human; read-only toward devices; one task per branch and PR, then stop; never merge; ask when the plan is unclear.')
     if ($source -eq 'compact') {
-        $out.Add('Context was compacted: re-read CLAUDE.md, your task row in PROGRESS.md and the plan sections for the task before continuing.')
+        $out.Add('Context was compacted, and Claude Code has loaded CLAUDE.md again. Before you rely on a detail of the task or the plan that the summary does not state in full, look it up in PROGRESS.md or the plan.')
     } elseif (-not $branch -or $branch -eq 'main') {
         $out.Add('Start with /next-task unless the human asked for something else.')
     }

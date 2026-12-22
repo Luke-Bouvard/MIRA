@@ -16,6 +16,13 @@ try {
     $hook = Read-HookInput
     if ((Get-HookValue -InputObject $hook -Path 'stop_hook_active') -eq $true) { exit 0 }
 
+    # While verify still runs in the background, the turn is paused, not finished. Claude Code wakes the
+    # session when the task ends, and this hook checks again at the next stop.
+    foreach ($task in @(Get-HookValue -InputObject $hook -Path 'background_tasks')) {
+        if ((Get-HookValue -InputObject $task -Path 'status') -eq 'running' -and
+            [string](Get-HookValue -InputObject $task -Path 'command') -match 'verify\.ps1') { exit 0 }
+    }
+
     $projectDir = Get-ProjectDir -HookInput $hook
     if ($null -eq (Invoke-Git -ProjectDir $projectDir -Arguments @('rev-parse', '--git-dir'))) { exit 0 }
 

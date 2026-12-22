@@ -251,7 +251,7 @@ function Find-PlanRuleIssue {
             }
             $plainSecret = '(?i)(ConvertFrom-SecureString\b.*-AsPlainText|SecureStringToBSTR|PtrToStringBSTR|PtrToStringAuto|NetworkCredential\b.*\.Password|GetNetworkCredential\(\)\.Password)'
             if ($rel -notmatch '^src/Mira/Private/Workers/SnmpWalk\.ps1$' -and $rel -notmatch '(?i)Notification') {
-                Add-LineIssue -Pattern $plainSecret -Message 'SecureString is converted to plain text only inside the SNMP worker (plan 6, 7.6). Move this into the worker or explain in the PR.'
+                Add-LineIssue -Pattern $plainSecret -Message 'SecureString is converted to plain text only inside the SNMP worker (plan 6, 7.6). Move this into the worker. verify.ps1 fails on this line, so if it has to stay here, stop and ask the human.'
             }
         }
 
@@ -259,7 +259,7 @@ function Find-PlanRuleIssue {
             Add-LineIssue -Pattern '(?i)(?<![\w-])Assert-MockCalled(?![\w-])' -Message 'Assert-MockCalled was removed in Pester 6. Use Should -Invoke.'
             Add-LineIssue -Pattern '(?i)Run\.Parallel' -Message 'Do not use Pester Run.Parallel (plan 7.3).'
             Add-LineIssue -Pattern '(?i)\|\s*Should\s+-(Be|BeExactly|BeNullOrEmpty|BeTrue|BeFalse|BeOfType|BeGreaterThan|BeLessThan|HaveCount|Contain|Match|Throw|Not)\b' -Message 'Use the Pester 6 Should-* assertions for new tests (for example Should-Be, Should-BeEquivalent, Should-Throw). Should -Invoke stays (plan 7.3).'
-            Add-LineIssue -Pattern '(?i)(\s-Skip\b(?!:\s*\(?\s*(-not\s+|!)?\$Is(Windows|Linux|MacOS)\b)(?!(?<=\bSelect(-Object)?\s[^|;]*)\s+[\d$(])|Set-ItResult\s+-Skipped|\s-Pending\b)' -Message 'A skipped or pending test hides a gap (platform skips such as -Skip:$IsWindows are fine). Fix the cause, or explain it in the PR and ask the human.'
+            Add-LineIssue -Pattern '(?i)(\s-Skip\b(?!:\s*\(?\s*(-not\s+|!)?\$Is(Windows|Linux|MacOS)\b)(?!(?<=\bSelect(-Object)?\s[^|;]*)\s+[\d$(])|Set-ItResult\s+-Skipped|\s-Pending\b)' -Message 'A skipped or pending test hides a gap (platform skips such as -Skip:$IsWindows are fine). Fix the cause. verify.ps1 fails on this line, so if the skip has to stay, stop and ask the human.'
         }
     }
 

@@ -16,7 +16,7 @@ Commits on this branch:
 
 Files changed:
 
-!`git diff --stat origin/main...HEAD 2>/dev/null | tail -30 || echo "no origin/main yet"`
+!`git diff --stat origin/main...HEAD 2>/dev/null || echo "no origin/main yet"`
 
 ## Steps
 
@@ -29,5 +29,5 @@ Files changed:
 7. **Commit and push.** Conventional Commit messages, for example `feat(snmp): parse LLDP remote table (P3.3)`. Then `git push -u origin HEAD`.
 8. **Write the PR body** to a temp file (for example `/tmp/pr-body.md`) following `.github/pull_request_template.md`. Fill in every section. Write "None" where a section has nothing.
 9. **Open the PR:** `gh pr create --base main --title "<type>(<scope>): <summary> (<id>)" --body-file /tmp/pr-body.md`.
-10. **CI.** Once the workflow exists (P0.3), find the run of the pushed commit with `gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml --json databaseId --jq '.[0].databaseId'`. If that prints nothing, the run has not started yet: wait a few seconds and list again. Then run `gh run watch <id> --exit-status`. Do not use `gh pr checks`: the token cannot read check runs. If a check fails, read the log with `gh run view <id> --log-failed`, fix the cause, run `/verify`, push and watch the new run.
+10. **CI.** Once the workflow exists (P0.3), find the run of the pushed commit with `gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml --json databaseId --jq '.[0].databaseId'`. If that prints nothing, the run has not started yet: wait a few seconds and list again. Then run `gh run watch <id> --exit-status > /dev/null` (without the redirect it prints the whole job list every 3 seconds). Do not use `gh pr checks`: the token cannot read check runs. If a check fails, read the log with `gh run view <id> --log-failed`, fix the cause, run `/verify`, push and watch the new run.
 11. **Stop.** Your final reply has: the PR link, one or two lines on what changed, CI status, the open reviewer findings, and your questions for the human. Do not start the next task.

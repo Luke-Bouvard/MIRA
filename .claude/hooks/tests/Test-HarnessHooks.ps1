@@ -109,6 +109,10 @@ try {
     Assert-Bash -Command 'sudo /usr/local/bin/mira-fw-blocked.sh' -Expect allow -Why 'sudo firewall block record'
     Assert-Bash -Command 'sudo /usr/local/bin/mira-fw-blocked.sh --flush' -Expect deny -Why 'sudo block record with arguments'
     Assert-Bash -Command 'cat /dev/shm/gh/hosts.yml' -Expect deny -Why 'gh token in memory'
+    Assert-Bash -Command 'cat .env' -Expect deny -Why 'gh token in .env'
+    Assert-Bash -Command 'grep GH_TOKEN .env' -Expect deny -Why 'search that prints the token from .env'
+    Assert-Bash -Command "pwsh -c 'Get-Content ./.env'" -Expect deny -Why 'gh token in .env through pwsh'
+    Assert-Bash -Command 'git commit -m "docs: explain .env"' -Expect allow -Why 'commit message that names .env'
     Assert-Bash -Command 'sudo iptables -F' -Expect deny -Why 'sudo iptables'
     Assert-Bash -Command 'sudo bash' -Expect deny -Why 'sudo shell'
     Assert-Bash -Command 'iptables -L' -Expect deny -Why 'iptables'
@@ -248,6 +252,9 @@ try {
     Write-Result -Ok ($r.Output -match '"decision":"block"' -and $r.Output -match 'verify') -Name 'stop blocks when code changed without verify' -Detail $r.Output
     $r = Invoke-Hook -Script 'stop-gate.ps1' -InputData @{ hook_event_name = 'Stop'; stop_hook_active = $true; cwd = $repo }
     Write-Result -Ok ($r.Output -notmatch '"decision":"block"') -Name 'stop lets through when stop_hook_active' -Detail $r.Output
+    $verifyTask = @{ id = 'task-001'; type = 'shell'; status = 'running'; description = 'verify'; command = 'pwsh -NoProfile -File ./.claude/scripts/verify.ps1' }
+    $r = Invoke-Hook -Script 'stop-gate.ps1' -InputData @{ hook_event_name = 'Stop'; stop_hook_active = $false; background_tasks = @($verifyTask); cwd = $repo }
+    Write-Result -Ok ($r.Output -notmatch '"decision":"block"') -Name 'stop waits while verify runs in the background' -Detail $r.Output
     New-Item -ItemType Directory -Path .claude/scripts -Force | Out-Null
     Copy-Item -Path (Join-Path -Path $hooksDir -ChildPath '../scripts/verify.ps1') -Destination .claude/scripts/verify.ps1
     # Files written from the shell never pass the edit hooks, so verify must find these itself.

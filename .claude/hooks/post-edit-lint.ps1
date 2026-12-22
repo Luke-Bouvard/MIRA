@@ -51,7 +51,7 @@ try {
     if ($issues.Count -gt 0) {
         $shown = @($issues | Select-Object -First 30)
         $more = if ($issues.Count -gt 30) { "`n... and $($issues.Count - 30) more, not shown. They appear after you fix these and save the file again." } else { '' }
-        Write-BlockDecision -Reason ("Post-edit checks for ${rel}:`n" + ($shown -join "`n") + $more + "`nFix these before moving on.")
+        Write-BlockDecision -Reason ("Post-edit checks for ${rel}:`n" + ($shown -join "`n") + $more + "`nIf the next edit of the same change resolves an item, make that edit first. Fix the rest before you run verify.ps1, which checks the same rules.")
     }
     exit 0
 } catch {

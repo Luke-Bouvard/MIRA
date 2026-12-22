@@ -1,0 +1,612 @@
+# Integration test of the SnmpWalk worker against the PoC lab: the P3.1 smoke test (plan section
+# 5.6, PoC 1 and PoC 2). It runs the real worker through Invoke-MiraWorker, in a loop and in
+# parallel runspaces, against snmpsim with the hand-written devices of poc/02-snmpsim-lab and
+# poc/01-sharpsnmplib.
+#
+# Linux only. Needs snmpsim from lab/requirements.txt in .venv and the limited sudo for mira-lab0.
+# Sends SNMP only to 198.18.1.0/24, on mira-lab0, and removes the lab network afterwards when it
+# created it. The credentials are canary values (plan section 7.6). The lab folder under TestDrive
+# holds the community in file names, as snmpsim needs (plan section 7.2), so the canary search
+# covers MIRA_HOME, the results, the log entries, the streams and $Error, not that folder.
+#
+# Run it by hand until P4 adds the IntegrationTest task and the generated lab:
+#   Invoke-Pester -Path ./tests/Integration/SnmpWalk.Tests.ps1 -Output Detailed
+
+BeforeAll {
+    Import-Module -Name "$PSScriptRoot/../Helpers/TestHelpers.psm1" -Force
+    Import-MiraTestModule
+    $script:previousHome = $env:MIRA_HOME
+    $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
+}
+
+AfterAll {
+    Remove-Module -Name $MiraModuleName -Force -ErrorAction SilentlyContinue
+    $env:MIRA_HOME = $script:previousHome
+}
+
+Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
+    BeforeAll {
+        $script:repositoryRoot = Get-MiraTestRepositoryRoot
+        $responderPath = Join-Path -Path $repositoryRoot -ChildPath '.venv/bin/snmpsim-command-responder'
+        if (-not (Test-Path -LiteralPath $responderPath -PathType Leaf)) {
+            throw 'snmpsim is not installed. Run: .venv/bin/pip install --require-hashes -r lab/requirements.txt'
+        }
+        $script:labPath = Join-Path -Path $TestDrive -ChildPath 'lab'
+        # Start-Process joins arguments with spaces, so whitespace or quotes could inject snmpsim options.
+        if ($labPath -notmatch '\A[^\s"'']+\z') {
+            throw "The lab folder $labPath must not contain whitespace or quotes."
+        }
+
+        $script:communityText = 'MIRA-CANARY-community-p31'
+        $script:authText = 'MIRA-CANARY-auth-p31'
+        $script:privacyText = 'MIRA-CANARY-privacy-p31'
+        # No secret outside ASCII: snmpsim stores keys as ISO-8859-1 (pyasn1), MIRA sends UTF-8.
+        $script:address = @{
+            core1    = '198.18.1.11'
+            dist1    = '198.18.1.12'
+            printer1 = '198.18.1.14'
+            server1  = '198.18.1.15'
+            types1   = '198.18.1.17'
+        }
+        $script:unassigned = '198.18.1.200'
+        $script:malformed = '198.18.1.18'
+        $script:deviceFile = @{
+            core1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/core1.snmprec'
+            dist1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/dist1.snmprec'
+            printer1 = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/printer1.snmprec'
+            server1  = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/server1.snmprec'
+            types1   = Join-Path -Path $repositoryRoot -ChildPath 'poc/01-sharpsnmplib/devices/types1.snmprec'
+        }
+        $script:system = '1.3.6.1.2.1.1'
+        $script:lldpRemote = '1.0.8802.1.1.2.1.4.1.1'
+        $script:mib2 = '1.3.6.1.2.1'
+        $script:hostResources = '1.3.6.1.2.1.25'
+        $script:allEntries = [System.Collections.Generic.List[hashtable]]::new()
+        $script:allResults = [System.Collections.Generic.List[object]]::new()
+
+        function Assert-TestLabAddress {
+            param([string] $Address)
+            if (-not $Address.StartsWith('198.18.1.')) {
+                throw "Address $Address is outside the lab subnet 198.18.1.0/24."
+            }
+        }
+
+        function Invoke-TestSudoIp {
+            # One of the ip commands the limited sudo allows for the lab interface.
+            param([string[]] $ArgumentList)
+            & sudo -n ip @ArgumentList
+            if ($LASTEXITCODE -ne 0) {
+                throw "sudo ip $($ArgumentList -join ' ') failed with exit code $LASTEXITCODE."
+            }
+        }
+
+        function Get-TestRecordOid {
+            # The OIDs of a device file under the roots: the oracle for a walk.
+            param([string] $Device, [string[]] $Root)
+            foreach ($line in @(Get-Content -LiteralPath $deviceFile[$Device])) {
+                $oid = $line.Split('|')[0]
+                if (@($Root | Where-Object { $oid.StartsWith("$_.") }).Count -gt 0) {
+                    $oid
+                }
+            }
+        }
+
+        function Get-TestCredential {
+            param([hashtable] $Parameter)
+            InModuleScope $MiraModuleName -Parameters @{ Parameter = $Parameter } {
+                param([hashtable] $Parameter)
+                # An AuthNoPriv credential warns with SNMP_NO_PRIVACY: expected here.
+                New-MiraSnmpCredential @Parameter 3> $null
+            }
+        }
+
+        function Invoke-TestWorker {
+            # Runs the worker on one or more addresses with one credential: a probe without Root,
+            # else walks. Returns the results, the queued entries and the time taken.
+            param(
+                [string[]] $Address,
+                [pscustomobject] $SnmpCredential,
+                [string[]] $Root = @(),
+                [hashtable] $Snmp = @{},
+                [bool] $Parallel = $false
+            )
+            foreach ($entry in $Address) {
+                Assert-TestLabAddress -Address $entry
+            }
+            [hashtable] $arguments = @{ Address = $Address; SnmpCredential = $SnmpCredential; Root = $Root; Snmp = $Snmp; Parallel = $Parallel }
+            $run = InModuleScope $MiraModuleName -Parameters $arguments {
+                param([string[]] $Address, [pscustomobject] $SnmpCredential, [string[]] $Root, [hashtable] $Snmp, [bool] $Parallel)
+                $config = Get-MiraConfiguration
+                $config['Snmp']['Port'] = 1161
+                foreach ($key in $Snmp.Keys) {
+                    $config['Snmp'][$key] = $Snmp[$key]
+                }
+                $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+                [hashtable[]] $items = @(
+                    foreach ($entry in $Address) {
+                        [hashtable] $itemParameters = @{ Address = $entry; SnmpCredential = $SnmpCredential; Config = $config; LogQueue = $queue }
+                        if ($Root.Count -gt 0) {
+                            $itemParameters['Root'] = $Root
+                        } else {
+                            $itemParameters['Probe'] = $true
+                        }
+                        New-MiraSnmpWorkItem @itemParameters
+                    }
+                )
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                [object[]] $results = @(Invoke-MiraWorker -Name 'SnmpWalk' -InputObject $items -ThrottleLimit 16 -Parallel:$Parallel)
+                [pscustomobject]@{
+                    Results   = @($results | Sort-Object -Property Address)
+                    Entries   = @($queue.ToArray())
+                    ElapsedMs = $watch.ElapsedMilliseconds
+                }
+            }
+            $allEntries.AddRange([hashtable[]]@($run.Entries))
+            $allResults.AddRange([object[]]@($run.Results))
+            $run
+        }
+
+        # The lab network: one /32 per device on mira-lab0, and the blackhole route, so an
+        # unassigned lab address fails at once.
+        $null = & ip link show dev mira-lab0 2>&1
+        $script:createdNetwork = $LASTEXITCODE -ne 0
+        if ($createdNetwork) {
+            Invoke-TestSudoIp -ArgumentList @('link', 'add', 'mira-lab0', 'type', 'dummy')
+        }
+        Invoke-TestSudoIp -ArgumentList @('link', 'set', 'mira-lab0', 'up')
+        $script:createdRoute = -not (& ip route show '198.18.0.0/15' | Select-String -SimpleMatch -Pattern 'blackhole')
+        if ($createdRoute) {
+            Invoke-TestSudoIp -ArgumentList @('route', 'add', 'blackhole', '198.18.0.0/15')
+        }
+        # Only what this test adds is removed afterwards.
+        $script:addedAddresses = [System.Collections.Generic.List[string]]::new()
+        $present = (& ip -o -4 addr show dev mira-lab0) -join "`n"
+        foreach ($entry in $address.Values) {
+            Assert-TestLabAddress -Address $entry
+            if ($present -notmatch "inet $([regex]::Escape($entry))/32 ") {
+                Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$entry/32", 'dev', 'mira-lab0')
+                $addedAddresses.Add($entry)
+            }
+        }
+
+        # A stand-in for a faulty device: it answers every datagram on its address with the bytes in
+        # Reply, and keeps the requests. It listens before the first test and ends with the socket.
+        Assert-TestLabAddress -Address $malformed
+        if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
+            Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$malformed/32", 'dev', 'mira-lab0')
+            $addedAddresses.Add($malformed)
+        }
+        $script:faulty = [hashtable]::Synchronized(@{ Reply = [byte[]]@(); Requests = [System.Collections.Concurrent.ConcurrentQueue[string]]::new() })
+        $script:faultySocket = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($malformed), 1161))
+        $script:faultyShell = [powershell]::Create().AddScript({
+                param($Socket, $State)
+                while ($true) {
+                    $client = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+                    try {
+                        $request = $Socket.Receive([ref]$client)
+                    } catch {
+                        # The test closed the socket.
+                        return
+                    }
+                    $State.Requests.Enqueue([System.Convert]::ToHexString($request))
+                    $null = $Socket.Send($State.Reply, $State.Reply.Length, $client)
+                }
+            }).AddArgument($faultySocket).AddArgument($faulty)
+        $null = $faultyShell.BeginInvoke()
+
+        # The snmpsim data, laid out as in PoC 1: one engine for the v2c devices, selected by
+        # transport, and one engine for the v3 device with three users.
+        $cache = Join-Path -Path $labPath -ChildPath 'cache'
+        $v2cFolder = Join-Path -Path $labPath -ChildPath 'data-v2c'
+        $v3Folder = Join-Path -Path $labPath -ChildPath 'data-v3'
+        $hash = [System.Convert]::ToHexString([System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::ASCII.GetBytes($communityText))).ToLowerInvariant()
+        $selected = Join-Path -Path $v2cFolder -ChildPath $hash
+        $null = New-Item -ItemType Directory -Path $cache, $selected, $v3Folder
+        Set-Content -LiteralPath (Join-Path -Path $v2cFolder -ChildPath "$communityText.snmprec") -Value '1.3.6.1.2.1.1.5.0|4|unmapped-endpoint'
+        $responderArguments = [System.Collections.Generic.List[string]]::new()
+        $responderArguments.AddRange([string[]]@("--cache-dir=$cache", "--logging-method=file:$(Join-Path -Path $labPath -ChildPath 'responder.log')", '--log-level=error'))
+        $responderArguments.AddRange([string[]]@('--v3-engine-id=auto', "--data-dir=$v2cFolder"))
+        $transport = 0
+        foreach ($device in @('core1', 'dist1', 'printer1', 'types1')) {
+            Copy-Item -LiteralPath $deviceFile[$device] -Destination (Join-Path -Path $selected -ChildPath "1.3.6.1.6.1.1.$transport.snmprec")
+            $responderArguments.Add("--agent-udpv4-endpoint=$($address[$device]):1161")
+            $transport++
+        }
+        Copy-Item -LiteralPath $deviceFile['server1'] -Destination (Join-Path -Path $v3Folder -ChildPath "1.3.6.1.6.1.1.$transport.snmprec")
+        $responderArguments.AddRange([string[]]@('--v3-engine-id=auto', "--data-dir=$v3Folder"))
+        $responderArguments.AddRange([string[]]@('--v3-user=sha256-aes', '--v3-auth-proto=SHA256', "--v3-auth-key=$authText", '--v3-priv-proto=AES', "--v3-priv-key=$privacyText"))
+        $responderArguments.AddRange([string[]]@('--v3-user=sha1-aes', '--v3-auth-proto=SHA', "--v3-auth-key=$authText", '--v3-priv-proto=AES', "--v3-priv-key=$privacyText"))
+        $responderArguments.AddRange([string[]]@('--v3-user=sha256-none', '--v3-auth-proto=SHA256', "--v3-auth-key=$authText"))
+        $responderArguments.Add("--agent-udpv4-endpoint=$($address['server1']):1161")
+        [hashtable] $processParameters = @{
+            FilePath               = $responderPath
+            ArgumentList           = $responderArguments.ToArray()
+            RedirectStandardOutput = Join-Path -Path $labPath -ChildPath 'responder.stdout.txt'
+            RedirectStandardError  = Join-Path -Path $labPath -ChildPath 'responder.stderr.txt'
+            PassThru               = $true
+            # The ShouldProcess target of Start-Process holds every argument, keys included.
+            WhatIf                 = $false
+            Confirm                = $false
+        }
+        $script:responder = Start-Process @processParameters
+
+        # The credentials, all from canary values.
+        $community = ConvertTo-MiraTestSecureString -Text $communityText
+        $authPassword = ConvertTo-MiraTestSecureString -Text $authText
+        $privacyPassword = ConvertTo-MiraTestSecureString -Text $privacyText
+        $wrong = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-wrong-p31'
+        $script:v2c = Get-TestCredential -Parameter @{ Community = $community; Name = 'Lab v2c' }
+        $script:v2cWrong = Get-TestCredential -Parameter @{ Community = $wrong; Name = 'Wrong community' }
+        [hashtable] $authPriv = @{ UserName = 'sha256-aes'; AuthProtocol = 'SHA256'; AuthPassword = $authPassword; PrivacyProtocol = 'AES128'; PrivacyPassword = $privacyPassword }
+        $script:v3 = Get-TestCredential -Parameter $authPriv
+        $script:v3Sha1 = Get-TestCredential -Parameter @{ UserName = 'sha1-aes'; AuthProtocol = 'SHA1'; AuthPassword = $authPassword; PrivacyProtocol = 'AES128'; PrivacyPassword = $privacyPassword }
+        $script:v3WrongAuth = Get-TestCredential -Parameter @{ UserName = 'sha256-aes'; AuthProtocol = 'SHA256'; AuthPassword = $wrong; PrivacyProtocol = 'AES128'; PrivacyPassword = $privacyPassword }
+        $script:v3WrongPrivacy = Get-TestCredential -Parameter @{ UserName = 'sha256-aes'; AuthProtocol = 'SHA256'; AuthPassword = $authPassword; PrivacyProtocol = 'AES128'; PrivacyPassword = $wrong }
+        $script:v3UnknownUser = Get-TestCredential -Parameter @{ UserName = 'nobody'; AuthProtocol = 'SHA256'; AuthPassword = $authPassword; PrivacyProtocol = 'AES128'; PrivacyPassword = $privacyPassword }
+        $script:v3NoPrivacy = Get-TestCredential -Parameter @{ UserName = 'sha256-aes'; AuthProtocol = 'SHA256'; AuthPassword = $authPassword }
+        $script:v3PrivacyForNoPrivacyUser = Get-TestCredential -Parameter @{ UserName = 'sha256-none'; AuthProtocol = 'SHA256'; AuthPassword = $authPassword; PrivacyProtocol = 'AES128'; PrivacyPassword = $privacyPassword }
+
+        # Ready when every device answers a probe. The first answer can take more than 1 s (PoC 2).
+        $ready = [System.Diagnostics.Stopwatch]::StartNew()
+        $pending = [System.Collections.Generic.List[string]]::new()
+        $pending.AddRange([string[]]@('core1', 'dist1', 'printer1', 'types1', 'server1'))
+        while ($pending.Count -gt 0) {
+            if ($ready.Elapsed.TotalSeconds -gt 120 -or $responder.HasExited) {
+                throw "The lab did not get ready: $($pending -join ', ') did not answer."
+            }
+            foreach ($device in @($pending)) {
+                $probeCredential = ($device -eq 'server1') ? $v3 : $v2c
+                $probe = InModuleScope $MiraModuleName -Parameters @{ Address = $address[$device]; SnmpCredential = $probeCredential } {
+                    param([string] $Address, [pscustomobject] $SnmpCredential)
+                    $config = Get-MiraConfiguration
+                    $config['Snmp']['Port'] = 1161
+                    $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+                    Invoke-MiraWorker -Name 'SnmpWalk' -InputObject (New-MiraSnmpWorkItem -Address $Address -SnmpCredential $SnmpCredential -Config $config -LogQueue $queue -Probe) -ThrottleLimit 1
+                }
+                if (@($probe.Varbinds).Count -gt 0) {
+                    $null = $pending.Remove($device)
+                }
+            }
+        }
+    }
+
+    AfterAll {
+        if ($null -ne $responder -and -not $responder.HasExited) {
+            $responder.Kill()
+            $null = $responder.WaitForExit(10000)
+        }
+        if ($null -ne $faultySocket) {
+            $faultySocket.Close()
+        }
+        if ($null -ne $faultyShell) {
+            $faultyShell.Dispose()
+        }
+        if ($createdNetwork) {
+            Invoke-TestSudoIp -ArgumentList @('link', 'del', 'mira-lab0')
+        } else {
+            foreach ($entry in $addedAddresses) {
+                Invoke-TestSudoIp -ArgumentList @('addr', 'del', "$entry/32", 'dev', 'mira-lab0')
+            }
+        }
+        if ($createdRoute) {
+            Invoke-TestSudoIp -ArgumentList @('route', 'del', 'blackhole', '198.18.0.0/15')
+        }
+    }
+
+    Context 'Probe' {
+        It 'reads sysObjectID with SNMPv2c' {
+            $run = Invoke-TestWorker -Address $address['core1'] -SnmpCredential $v2c
+
+            $result = $run.Results[0]
+            $result.Mode | Should-Be 'Probe'
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            @($result.Varbinds).Count | Should-Be 1
+            $result.Varbinds[0].Oid | Should-Be '1.3.6.1.2.1.1.2.0'
+            $result.Varbinds[0].Type | Should-Be 'ObjectIdentifier'
+            @($run.Entries).Count | Should-Be 0
+        }
+
+        It 'reads sysObjectID with SNMPv3 <Name>' -ForEach @(
+            @{ Name = 'SHA-256 and AES-128'; Credential = 'v3' }
+            @{ Name = 'SHA-1 and AES-128, the minimum'; Credential = 'v3Sha1' }
+        ) {
+            $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential (Get-Variable -Name $Credential -ValueOnly)
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            $result.Varbinds[0].Text | Should-Be '1.3.6.1.4.1.8072.3.2.10'
+        }
+
+        It 'reports SNMP_TIMEOUT for a wrong SNMPv2c community after one attempt within the probe timeout' {
+            $run = Invoke-TestWorker -Address $address['core1'] -SnmpCredential $v2cWrong -Snmp @{ ProbeTimeoutMs = 500 }
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeFalse
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_TIMEOUT'
+            $run.Entries[0].ContainsKey('Case') | Should-BeFalse
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['core1'], 500, 'Wrong community', 1161, 1)
+            $run.ElapsedMs | Should-BeLessThan 2000
+        }
+
+        It 'reports SNMP_UNREACHABLE at once for an address without a route' {
+            $run = Invoke-TestWorker -Address $unassigned -SnmpCredential $v2c
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeFalse
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_UNREACHABLE')
+            $run.Entries[0].EventCode | Should-Be 'SNMP_UNREACHABLE'
+            $run.Entries[0].Arguments[2] | Should-NotBeEmptyString
+            $run.ElapsedMs | Should-BeLessThan 500
+        }
+
+        It 'reports SNMP_AUTH_FAILED with the case <Case> for <Name>, after the agent answered' -ForEach @(
+            @{ Name = 'a wrong authentication password'; Credential = 'v3WrongAuth'; Case = 'WrongDigest' }
+            @{ Name = 'a wrong privacy password'; Credential = 'v3WrongPrivacy'; Case = 'DecryptionError' }
+            @{ Name = 'an unknown user'; Credential = 'v3UnknownUser'; Case = 'UnknownUserName' }
+            @{ Name = 'a credential without privacy for a user with privacy'; Credential = 'v3NoPrivacy'; Case = 'UnsupportedSecLevel' }
+        ) {
+            $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential (Get-Variable -Name $Credential -ValueOnly)
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_AUTH_FAILED'
+            $run.Entries[0].Case | Should-Be $Case
+        }
+
+        It 'reports SNMP_TIMEOUT for a credential with privacy against a user without privacy, which snmpsim drops' {
+            $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential $v3PrivacyForNoPrivacyUser -Snmp @{ ProbeTimeoutMs = 500 }
+
+            $result = $run.Results[0]
+            # The engine discovery got its REPORT, so the agent did answer.
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
+        }
+    }
+
+    Context 'Walk' {
+        It 'walks every record under the roots with SNMPv2c' {
+            $run = Invoke-TestWorker -Address $address['core1'] -SnmpCredential $v2c -Root $system, $lldpRemote
+
+            $result = $run.Results[0]
+            $result.Mode | Should-Be 'Walk'
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @()
+            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'core1' -Root $system, $lldpRemote | Sort-Object)
+            [string[]] $neighbors = @($result.Varbinds | Where-Object { $_.Oid -like '1.0.8802.1.1.2.1.4.1.1.9.*' } | ForEach-Object -MemberName Text | Sort-Object)
+            Should-BeCollection -Actual $neighbors -Expected @('dist1', 'dist2')
+        }
+
+        It 'walks every record under the roots with SNMPv3 after the check for a REPORT' {
+            $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential $v3 -Root $mib2
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'server1' -Root $mib2 | Sort-Object)
+        }
+
+        It 'starts no walk when the SNMPv3 check gets a REPORT' {
+            $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential $v3WrongAuth -Root $mib2
+
+            $result = $run.Results[0]
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @()
+        }
+
+        It 'converts every value type as plan section 5.6 says' {
+            $run = Invoke-TestWorker -Address $address['types1'] -SnmpCredential $v2c -Root $mib2
+
+            [hashtable] $byOid = @{}
+            foreach ($varbind in $run.Results[0].Varbinds) {
+                $byOid[$varbind.Oid] = $varbind
+            }
+            $byOid['1.3.6.1.2.1.1.4.0'].Type | Should-Be 'OctetString'
+            # The French word for pupil, with e-acute and e-grave as code points, so the file stays ASCII.
+            $byOid['1.3.6.1.2.1.1.4.0'].Text | Should-Be "$([char]0x00E9)l$([char]0x00E8)ve"
+            $byOid['1.3.6.1.2.1.1.4.0'].Hex | Should-Be 'C3A96CC3A87665'
+            $byOid['1.3.6.1.2.1.2.2.1.6.1'].Hex | Should-Be '00005E0001FF'
+            $byOid['1.3.6.1.2.1.31.1.1.1.18.1'].Hex | Should-Be '6C696E6B0A00FF'
+            $byOid['1.3.6.1.2.1.1.6.0'].Text | Should-Be ''
+            $byOid['1.3.6.1.2.1.1.6.0'].Hex | Should-Be ''
+            $byOid['1.3.6.1.2.1.1.3.0'].Type | Should-Be 'TimeTicks'
+            $byOid['1.3.6.1.2.1.1.3.0'].Text | Should-Be '123456789'
+            $byOid['1.3.6.1.2.1.1.3.0'].Hex | Should-BeNull
+            $byOid['1.3.6.1.2.1.1.2.0'].Text | Should-Be '1.3.6.1.4.1.32473.1.9'
+            $byOid['1.3.6.1.2.1.1.7.0'].Text | Should-Be '-5'
+            $byOid['1.3.6.1.2.1.2.2.1.10.1'].Text | Should-Be '4294967295'
+            $byOid['1.3.6.1.2.1.31.1.1.1.6.1'].Text | Should-Be '18446744073709551615'
+            $byOid['1.3.6.1.2.1.4.20.1.1.198.18.1.17'].Text | Should-Be '198.18.1.17'
+        }
+
+        It 'gives the same results in parallel runspaces as in a loop' {
+            [string[]] $targets = @($address['core1'], $address['dist1'], $address['types1'])
+
+            $loop = Invoke-TestWorker -Address $targets -SnmpCredential $v2c -Root $system, $lldpRemote -Parallel $false
+            $parallel = Invoke-TestWorker -Address $targets -SnmpCredential $v2c -Root $system, $lldpRemote -Parallel $true
+
+            @($parallel.Results).Count | Should-Be 3
+            ($parallel.Results | ConvertTo-Json -Depth 5) | Should-Be ($loop.Results | ConvertTo-Json -Depth 5)
+        }
+
+        It 'keeps the other walks and reports SNMP_WALK_PARTIAL when one walk times out after its retries' {
+            # snmpsim drops a whole bulk response that holds the dropped record. With 25 repetitions
+            # the system walk reads past its subtree into that record, so it would time out too.
+            $run = Invoke-TestWorker -Address $address['printer1'] -SnmpCredential $v2c -Root $hostResources, $system -Snmp @{ Retries = 1; MaxRepetitions = 5 }
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($hostResources)
+            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'printer1' -Root $system | Sort-Object)
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].Case | Should-Be 'Timeout'
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], $hostResources, 2000, 2)
+        }
+
+        It 'reports SNMP_WALK_PARTIAL for each walk to an address without a route' {
+            $run = Invoke-TestWorker -Address $unassigned -SnmpCredential $v2c -Root $system, $lldpRemote
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeFalse
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Should-BeCollection -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Unreachable', 'Unreachable')
+        }
+
+        It 'stops at the device budget with SNMP_DEVICE_BUDGET_EXCEEDED only, within the budget plus one timeout' {
+            # Budget 3 s: the first attempt of the slow walk times out at 2 s, its first retry starts
+            # before 3 s and times out at about 4.3 s, and the second retry would start after the budget.
+            $run = Invoke-TestWorker -Address $address['printer1'] -SnmpCredential $v2c -Root $hostResources, $system -Snmp @{ DeviceTimeBudgetSeconds = 3 }
+
+            $result = $run.Results[0]
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($hostResources, $system)
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_DEVICE_BUDGET_EXCEEDED'
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], 3, "$hostResources, $system")
+            $run.ElapsedMs | Should-BeLessThan 6000
+        }
+    }
+
+    Context 'Malformed reply' {
+        It 'reports SNMP_DECODE_ERROR once, without a retry, for a <Version> probe answered with <Name>' -ForEach @(
+            @{ Version = 'v2c'; Name = 'text'; Hex = '68656C6C6F20776F726C64' }
+            @{ Version = 'v2c'; Name = 'an empty datagram'; Hex = '' }
+            @{ Version = 'v2c'; Name = 'a request id of the wrong type'; Hex = '3016020101040141A20E0401010201000201003003020101' }
+            @{ Version = 'v2c'; Name = 'a list of varbinds of the wrong type'; Hex = '3015020101040141A20D02010102010002010030020500' }
+            @{ Version = 'v3'; Name = 'text'; Hex = '68656C6C6F20776F726C64' }
+            @{ Version = 'v3'; Name = 'an empty datagram'; Hex = '' }
+        ) {
+            $faulty.Reply = [System.Convert]::FromHexString($Hex)
+            $faulty.Requests.Clear()
+            $credential = ($Version -eq 'v3') ? $v3 : $v2c
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DECODE_ERROR')
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_DECODE_ERROR'
+            $run.Entries[0].Arguments[1] | Should-NotBeEmptyString
+            $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'takes no data from a <Version> reply with another request id, which the library reports as an error of the agent' -ForEach @(
+            @{ Version = 'v2c' }
+            @{ Version = 'v3' }
+        ) {
+            # A GetResponse with request id 1 and sysObjectID.0 = 1.3.6.1.4.1.
+            $faulty.Reply = [System.Convert]::FromHexString('3026020101040141A21E020101020100020100301330' + '1106082B0601020101020006052B06010401')
+            $credential = ($Version -eq 'v3') ? $v3 : $v2c
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            $run.Results[0].Responded | Should-BeTrue
+            Should-BeCollection -Actual @($run.Results[0].Varbinds) -Expected @()
+            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @()
+        }
+
+        It 'reports SNMP_WALK_PARTIAL with the case Malformed for each walk, and goes on with the next' {
+            $faulty.Reply = [System.Text.Encoding]::ASCII.GetBytes('hello world')
+            $faulty.Requests.Clear()
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system, $lldpRemote
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Should-BeCollection -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Malformed', 'Malformed')
+            $faulty.Requests.Count | Should-Be 2
+        }
+
+        It 'starts no walk after a malformed answer to the SNMPv3 engine discovery' {
+            $faulty.Reply = [System.Text.Encoding]::ASCII.GetBytes('hello world')
+            $faulty.Requests.Clear()
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @('SNMP_DECODE_ERROR')
+            $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'does not end the run for the other devices, with Parallel <Parallel>' -ForEach @(
+            @{ Parallel = $false }
+            @{ Parallel = $true }
+        ) {
+            $faulty.Reply = [System.Convert]::FromHexString('3016020101040141A20E0401010201000201003003020101')
+
+            $run = Invoke-TestWorker -Address $malformed, $address['core1'] -SnmpCredential $v2c -Parallel $Parallel
+
+            @($run.Results).Count | Should-Be 2
+            $core = $run.Results | Where-Object { $_.Address -eq $address['core1'] }
+            Should-BeCollection -Actual @($core.Errors) -Expected @()
+            @($core.Varbinds).Count | Should-Be 1
+        }
+    }
+
+    Context 'Encoding' {
+        It 'sends a community outside ASCII as UTF-8' {
+            # e-acute as a code point, so the file stays ASCII.
+            $community = ConvertTo-MiraTestSecureString -Text "MIRA-CANARY-caf$([char]0x00E9)"
+            $credential = Get-TestCredential -Parameter @{ Community = $community; Name = 'Lab UTF-8' }
+            $faulty.Reply = [byte[]]@()
+            $faulty.Requests.Clear()
+
+            $null = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            [string] $request = @($faulty.Requests.ToArray())[0]
+            $request.Contains([System.Convert]::ToHexString([System.Text.Encoding]::UTF8.GetBytes("caf$([char]0x00E9)"))) | Should-BeTrue
+        }
+    }
+
+    Context 'Secrets' {
+        It 'renders every queued entry in the scan log, and no secret reaches the log, the results, the streams or $Error' {
+            @($allEntries).Count | Should-BeGreaterThan 10
+            [hashtable[]] $entries = $allEntries.ToArray()
+
+            $streams = @(
+                InModuleScope $MiraModuleName -Parameters @{ Entries = $entries } {
+                    param([hashtable[]] $Entries)
+                    $queue = Open-MiraLog -ScanId '20261222T120000Z-5a5a5a5a' -Level 'Debug'
+                    try {
+                        foreach ($entry in $Entries) {
+                            $queue.Enqueue($entry)
+                        }
+                        Sync-MiraLog
+                    } finally {
+                        Close-MiraLog
+                    }
+                } *>&1
+            )
+
+            $logFiles = @(Get-ChildItem -LiteralPath $env:MIRA_HOME -Filter '*.jsonl' -File -Recurse)
+            $logFiles.Count | Should-Be 1
+            $lines = @(Get-Content -LiteralPath $logFiles[0].FullName | ForEach-Object { $_ | ConvertFrom-Json })
+            $lines.Count | Should-Be $entries.Count
+            @($lines | Where-Object { [string]::IsNullOrWhiteSpace($_.message) }).Count | Should-Be 0
+            [string[]] $texts = @(
+                @(Get-ChildItem -LiteralPath $env:MIRA_HOME -File -Recurse | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) })
+                @($streams | ForEach-Object { "$_" })
+                ($allResults | ConvertTo-Json -Depth 6)
+                ($entries | ConvertTo-Json -Depth 6)
+                # Every property of each record and its exception, not only the message.
+                @($global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String; $_.Exception | Format-List -Property * -Force | Out-String })
+            )
+            @($texts | Where-Object { $_ -like '*MIRA-CANARY*' }).Count | Should-Be 0
+        }
+    }
+}

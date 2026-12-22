@@ -208,9 +208,85 @@
             }
         }
     }
+    SNMP_AUTH_FAILED      = @{
+        Message     = 'The SNMPv3 agent at {0} refused the credential ''{1}'' with the report {2}.'
+        Remediation = 'Check the user name, protocols and passwords of the credential against the SNMPv3 settings of the device.'
+        Cases       = @{
+            UnknownUserName     = @{
+                Message     = 'The SNMPv3 agent at {0} does not know the user name of the credential ''{1}''.'
+                Remediation = 'Check the user name of the credential against the SNMPv3 users set up on the device.'
+            }
+            WrongDigest         = @{
+                Message     = 'The SNMPv3 agent at {0} rejected the authentication of the credential ''{1}'': the authentication password or protocol is wrong.'
+                Remediation = 'Check -AuthPassword and -AuthProtocol of New-MiraSnmpCredential against the settings of the device. MIRA sends a password with characters outside ASCII as UTF-8, and a device that stores it in another encoding rejects it.'
+            }
+            DecryptionError     = @{
+                Message     = 'The SNMPv3 agent at {0} could not decrypt the requests of the credential ''{1}'': the privacy password or protocol is wrong.'
+                Remediation = 'Check -PrivacyPassword and -PrivacyProtocol of New-MiraSnmpCredential against the settings of the device. With SHA1 and AES192 or AES256 this also happens with the right passwords, when the device extends the key in the Blumenthal way, which MIRA does not support. Use SHA256 or longer, or AES128.'
+            }
+            UnsupportedSecLevel = @{
+                Message     = 'The SNMPv3 agent at {0} does not accept the security level of the credential ''{1}''.'
+                Remediation = 'Create the credential with privacy (AuthPriv) or without it (AuthNoPriv), as the user is set up on the device.'
+            }
+            UnknownEngineId     = @{
+                Message     = 'The SNMPv3 agent at {0} reported an unknown engine ID for the credential ''{1}'', also after a new discovery.'
+                Remediation = 'The engine ID of the device may have changed during the scan, or another device answers at this address. Scan again, and check the SNMPv3 engine settings of the device if it happens again.'
+            }
+            EmptyReport         = @{
+                Message = 'The SNMPv3 agent at {0} refused the credential ''{1}'' with a report that names no reason.'
+            }
+            NotInTimeWindow     = @{
+                Message     = 'The SNMPv3 agent at {0} reported that the requests of the credential ''{1}'' are outside its time window, also after a new discovery.'
+                Remediation = 'The engine time of the device may have jumped, for example after a restart during the scan. Scan again, and check the device if it happens again.'
+            }
+        }
+    }
+    SNMP_DECODE_ERROR     = @{
+        Message     = 'The answer of {0} to an SNMP request cannot be read: {1} ({2})'
+        Remediation = 'Another service than an SNMP agent may use UDP port {3} of the device, or its agent has a fault. Check the device, or exclude it from the scan. MIRA does not retry this error.'
+    }
+    SNMP_DEVICE_BUDGET_EXCEEDED = @{
+        Message     = 'The SNMP walks of {0} used up the time budget of {1} s. Skipped walks: {2}.'
+        Remediation = 'The device keeps the data of the walks that finished. If the device is slow but healthy, raise Snmp.DeviceTimeBudgetSeconds in mira.config.psd1.'
+    }
     SNMP_NO_PRIVACY       = @{
         Message     = 'SNMP credential ''{0}'' has no privacy password, so its SNMPv3 traffic is not encrypted (AuthNoPriv).'
         Remediation = 'Anyone who can capture the traffic can read what the devices answer. Add -PrivacyProtocol and -PrivacyPassword if the devices support it.'
+    }
+    SNMP_TIMEOUT          = @{
+        Message     = 'No SNMP response from {0} within {1} ms with the credential ''{2}''.'
+        Remediation = 'Check that SNMP is enabled on the device and that UDP port {3} is reachable from this machine. A wrong SNMPv2c community looks the same, because agents drop such requests without an answer: check the community or user of the credential too.'
+        Cases       = @{
+            Retried = @{
+                Message = 'No SNMP response from {0} within {1} ms, in {4} attempts with the credential ''{2}''.'
+            }
+        }
+    }
+    SNMP_UNREACHABLE      = @{
+        Message     = 'SNMP requests to {0} cannot be sent: {1} ({2})'
+        Remediation = 'This machine has no route to the address, or its network refused the request at once. Check the routes and the firewall of this machine. MIRA does not retry this error.'
+    }
+    SNMP_WALK_PARTIAL     = @{
+        Message     = 'The SNMP walk of {1} on {0} stopped before its end.'
+        Remediation = 'The device keeps the data of its other walks. Scan again to read the missing data.'
+        Cases       = @{
+            Timeout     = @{
+                Message     = 'The SNMP walk of {1} on {0} got no answer within {2} ms, in {3} attempts.'
+                Remediation = 'The device keeps the data of its other walks. A slow or busy device may need a higher Snmp.TimeoutMs or Snmp.Retries, or a lower Snmp.MaxRepetitions, in mira.config.psd1.'
+            }
+            Unreachable = @{
+                Message     = 'The SNMP walk of {1} on {0} stopped, because requests cannot be sent: {2} ({3})'
+                Remediation = 'The device keeps the data of its other walks. Check the routes and the firewall of this machine.'
+            }
+            ErrorStatus = @{
+                Message     = 'The SNMP agent at {0} answered the walk of {1} with an error: {2}'
+                Remediation = 'The device keeps the data of its other walks. The agent may not support this table, or may limit the size of its answers: a lower Snmp.MaxRepetitions in mira.config.psd1 can help.'
+            }
+            Malformed   = @{
+                Message     = 'The SNMP walk of {1} on {0} got an answer that cannot be read: {2} ({3})'
+                Remediation = 'The device keeps the data of its other walks. The SNMP agent of the device may have a fault: check for a firmware update.'
+            }
+        }
     }
     STORAGE_FOLDER_UNSAFE = @{
         Message     = 'MIRA created the folder ''{0}'', but it is not private: {1}.'

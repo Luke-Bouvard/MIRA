@@ -315,12 +315,13 @@ foreach ($action in 'SilentlyContinue', 'Ignore', 'Continue') {
             $text.Contains('MIRA-CANARY') | Should-BeFalse
         }
 
-        It 'is never converted to plain text in src/ outside Private/Workers' {
+        It 'is converted to plain text only in the SnmpWalk worker (plan section 7.6)' {
             $source = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName"
+            $worker = Join-Path -Path $source -ChildPath 'Private/Workers/SnmpWalk.ps1'
             $pattern = 'ConvertFrom-SecureString|SecureStringTo|PtrToString|NetworkCredential'
             $files = @(
                 Get-ChildItem -LiteralPath $source -Include '*.ps1', '*.psm1' -File -Recurse |
-                    Where-Object { $_.Directory.Name -ne 'Workers' -and [System.IO.File]::ReadAllText($_.FullName) -match $pattern } |
+                    Where-Object { $_.FullName -ne $worker -and [System.IO.File]::ReadAllText($_.FullName) -match $pattern } |
                     ForEach-Object { $_.Name }
             )
 

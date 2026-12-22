@@ -241,6 +241,10 @@
             }
         }
     }
+    SNMP_DECODE_ERROR     = @{
+        Message     = 'The answer of {0} to an SNMP request cannot be read: {1} ({2})'
+        Remediation = 'Another service than an SNMP agent may use UDP port {3} of the device, or its agent has a fault. Check the device, or exclude it from the scan. MIRA does not retry this error.'
+    }
     SNMP_DEVICE_BUDGET_EXCEEDED = @{
         Message     = 'The SNMP walks of {0} used up the time budget of {1} s. Skipped walks: {2}.'
         Remediation = 'The device keeps the data of the walks that finished. If the device is slow but healthy, raise Snmp.DeviceTimeBudgetSeconds in mira.config.psd1.'
@@ -277,6 +281,10 @@
             ErrorStatus = @{
                 Message     = 'The SNMP agent at {0} answered the walk of {1} with an error: {2}'
                 Remediation = 'The device keeps the data of its other walks. The agent may not support this table, or may limit the size of its answers: a lower Snmp.MaxRepetitions in mira.config.psd1 can help.'
+            }
+            Malformed   = @{
+                Message     = 'The SNMP walk of {1} on {0} got an answer that cannot be read: {2} ({3})'
+                Remediation = 'The device keeps the data of its other walks. The SNMP agent of the device may have a fault: check for a firmware update.'
             }
         }
     }

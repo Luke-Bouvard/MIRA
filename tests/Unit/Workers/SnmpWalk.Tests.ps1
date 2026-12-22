@@ -111,6 +111,49 @@ Describe 'SnmpWalk worker' {
             Should-BeCollection -Actual $wrong -Expected @()
         }
 
+        It 'reads replies only inside the requests of $send, which catches whatever a malformed reply throws' {
+            # A device can make the library throw almost any type (SnmpException, InvalidCastException,
+            # ArgumentException, IndexOutOfRangeException), and an error outside $send ends the run.
+            $requests = @($workerAst.FindAll({
+                        param($node)
+                        $node -is [System.Management.Automation.Language.CommandAst] -and
+                        $node.CommandElements[0].Extent.Text -eq '$send'
+                    }, $true))
+            $reads = @($workerAst.FindAll({
+                        param($node)
+                        ($node -is [System.Management.Automation.Language.TypeExpressionAst] -and $node.TypeName.FullName -in @('Lextm.SharpSnmpLib.Messaging.Messenger', 'Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension')) -or
+                        ($node -is [System.Management.Automation.Language.CommandAst] -and $node.CommandElements[0].Extent.Text -eq '$convert')
+                    }, $true))
+
+            $outside = @(
+                foreach ($read in $reads) {
+                    $inside = @($requests | Where-Object { $_.Extent.StartOffset -le $read.Extent.StartOffset -and $_.Extent.EndOffset -ge $read.Extent.EndOffset })
+                    if ($inside.Count -eq 0) {
+                        "line $($read.Extent.StartLineNumber)"
+                    }
+                }
+            )
+            $try = @($workerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] }, $true))
+
+            $reads.Count | Should-BeGreaterThan 5
+            Should-BeCollection -Actual $outside -Expected @()
+            $try.Count | Should-Be 1
+            $try[0].CatchClauses[-1].IsCatchAll | Should-BeTrue
+        }
+
+        It 'gives every text for SharpSnmpLib an encoding, because the default turns characters outside ASCII into ?' {
+            $constructors = @($workerAst.FindAll({
+                        param($node)
+                        $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+                        $node.Expression.Extent.Text -eq '[Lextm.SharpSnmpLib.OctetString]' -and $node.Member.Extent.Text -eq 'new'
+                    }, $true))
+
+            $wrong = @($constructors | Where-Object { $_.Arguments.Count -ne 2 -or $_.Arguments[1].Extent.Text -ne '[System.Text.Encoding]::UTF8' } | ForEach-Object { "line $($_.Extent.StartLineNumber)" })
+
+            $constructors.Count | Should-Be 2
+            Should-BeCollection -Actual $wrong -Expected @()
+        }
+
         It 'reads no .Body anywhere in src/, which holds the community of a response' {
             # The member syntax, and the name as text, as in -ExpandProperty Body or Properties['Body'].
             $reads = @(

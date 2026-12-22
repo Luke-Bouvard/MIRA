@@ -49,6 +49,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             types1   = '198.18.1.17'
         }
         $script:unassigned = '198.18.1.200'
+        $script:malformed = '198.18.1.18'
         $script:deviceFile = @{
             core1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/core1.snmprec'
             dist1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/dist1.snmprec'
@@ -168,6 +169,31 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             }
         }
 
+        # A stand-in for a faulty device: it answers every datagram on its address with the bytes in
+        # Reply, and keeps the requests. It listens before the first test and ends with the socket.
+        Assert-TestLabAddress -Address $malformed
+        if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
+            Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$malformed/32", 'dev', 'mira-lab0')
+            $addedAddresses.Add($malformed)
+        }
+        $script:faulty = [hashtable]::Synchronized(@{ Reply = [byte[]]@(); Requests = [System.Collections.Concurrent.ConcurrentQueue[string]]::new() })
+        $script:faultySocket = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($malformed), 1161))
+        $script:faultyShell = [powershell]::Create().AddScript({
+                param($Socket, $State)
+                while ($true) {
+                    $client = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+                    try {
+                        $request = $Socket.Receive([ref]$client)
+                    } catch {
+                        # The test closed the socket.
+                        return
+                    }
+                    $State.Requests.Enqueue([System.Convert]::ToHexString($request))
+                    $null = $Socket.Send($State.Reply, $State.Reply.Length, $client)
+                }
+            }).AddArgument($faultySocket).AddArgument($faulty)
+        $null = $faultyShell.BeginInvoke()
+
         # The snmpsim data, laid out as in PoC 1: one engine for the v2c devices, selected by
         # transport, and one engine for the v3 device with three users.
         $cache = Join-Path -Path $labPath -ChildPath 'cache'
@@ -248,6 +274,12 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         if ($null -ne $responder -and -not $responder.HasExited) {
             $responder.Kill()
             $null = $responder.WaitForExit(10000)
+        }
+        if ($null -ne $faultySocket) {
+            $faultySocket.Close()
+        }
+        if ($null -ne $faultyShell) {
+            $faultyShell.Dispose()
         }
         if ($createdNetwork) {
             Invoke-TestSudoIp -ArgumentList @('link', 'del', 'mira-lab0')
@@ -444,6 +476,100 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run.Entries[0].EventCode | Should-Be 'SNMP_DEVICE_BUDGET_EXCEEDED'
             Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], 3, "$hostResources, $system")
             $run.ElapsedMs | Should-BeLessThan 6000
+        }
+    }
+
+    Context 'Malformed reply' {
+        It 'reports SNMP_DECODE_ERROR once, without a retry, for a <Version> probe answered with <Name>' -ForEach @(
+            @{ Version = 'v2c'; Name = 'text'; Hex = '68656C6C6F20776F726C64' }
+            @{ Version = 'v2c'; Name = 'an empty datagram'; Hex = '' }
+            @{ Version = 'v2c'; Name = 'a request id of the wrong type'; Hex = '3016020101040141A20E0401010201000201003003020101' }
+            @{ Version = 'v2c'; Name = 'a list of varbinds of the wrong type'; Hex = '3015020101040141A20D02010102010002010030020500' }
+            @{ Version = 'v3'; Name = 'text'; Hex = '68656C6C6F20776F726C64' }
+            @{ Version = 'v3'; Name = 'an empty datagram'; Hex = '' }
+        ) {
+            $faulty.Reply = [System.Convert]::FromHexString($Hex)
+            $faulty.Requests.Clear()
+            $credential = ($Version -eq 'v3') ? $v3 : $v2c
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DECODE_ERROR')
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_DECODE_ERROR'
+            $run.Entries[0].Arguments[1] | Should-NotBeEmptyString
+            $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'takes no data from a <Version> reply with another request id, which the library reports as an error of the agent' -ForEach @(
+            @{ Version = 'v2c' }
+            @{ Version = 'v3' }
+        ) {
+            # A GetResponse with request id 1 and sysObjectID.0 = 1.3.6.1.4.1.
+            $faulty.Reply = [System.Convert]::FromHexString('3026020101040141A21E020101020100020100301330' + '1106082B0601020101020006052B06010401')
+            $credential = ($Version -eq 'v3') ? $v3 : $v2c
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            $run.Results[0].Responded | Should-BeTrue
+            Should-BeCollection -Actual @($run.Results[0].Varbinds) -Expected @()
+            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @()
+        }
+
+        It 'reports SNMP_WALK_PARTIAL with the case Malformed for each walk, and goes on with the next' {
+            $faulty.Reply = [System.Text.Encoding]::ASCII.GetBytes('hello world')
+            $faulty.Requests.Clear()
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system, $lldpRemote
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Should-BeCollection -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Malformed', 'Malformed')
+            $faulty.Requests.Count | Should-Be 2
+        }
+
+        It 'starts no walk after a malformed answer to the SNMPv3 engine discovery' {
+            $faulty.Reply = [System.Text.Encoding]::ASCII.GetBytes('hello world')
+            $faulty.Requests.Clear()
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @('SNMP_DECODE_ERROR')
+            $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'does not end the run for the other devices, with Parallel <Parallel>' -ForEach @(
+            @{ Parallel = $false }
+            @{ Parallel = $true }
+        ) {
+            $faulty.Reply = [System.Convert]::FromHexString('3016020101040141A20E0401010201000201003003020101')
+
+            $run = Invoke-TestWorker -Address $malformed, $address['core1'] -SnmpCredential $v2c -Parallel $Parallel
+
+            @($run.Results).Count | Should-Be 2
+            $core = $run.Results | Where-Object { $_.Address -eq $address['core1'] }
+            Should-BeCollection -Actual @($core.Errors) -Expected @()
+            @($core.Varbinds).Count | Should-Be 1
+        }
+    }
+
+    Context 'Encoding' {
+        It 'sends a community outside ASCII as UTF-8' {
+            # e-acute as a code point, so the file stays ASCII.
+            $community = ConvertTo-MiraTestSecureString -Text "MIRA-CANARY-caf$([char]0x00E9)"
+            $credential = Get-TestCredential -Parameter @{ Community = $community; Name = 'Lab UTF-8' }
+            $faulty.Reply = [byte[]]@()
+            $faulty.Requests.Clear()
+
+            $null = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            [string] $request = @($faulty.Requests.ToArray())[0]
+            $request.Contains([System.Convert]::ToHexString([System.Text.Encoding]::UTF8.GetBytes("caf$([char]0x00E9)"))) | Should-BeTrue
         }
     }
 

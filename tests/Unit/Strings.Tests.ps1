@@ -103,6 +103,40 @@ BeforeAll {
                     IsConstant    = $keyAst -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($null -eq $caseAst -or $caseAst -is [System.Management.Automation.Language.StringConstantExpressionAst])
                 }
             }
+
+            # Every log entry written as a table with an EventCode key, as workers queue them (plan
+            # section 5.6). Outside the forwarding functions, its code and case are constant text too.
+            $tables = $file.Ast.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.HashtableAst] -and
+                    @($node.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'EventCode' }).Count -gt 0
+                }, $true)
+            foreach ($table in $tables) {
+                if (@($forwardingFunctions | Where-Object { Test-InsideFunction -Node $table -Name $_ }).Count -gt 0) {
+                    continue
+                }
+                $keyAst = $null
+                $caseAst = $null
+                foreach ($pair in $table.KeyValuePairs) {
+                    # The value of a pair is a statement. A constant text is its only expression.
+                    $value = $pair.Item2
+                    if ($value -is [System.Management.Automation.Language.PipelineAst] -and $null -ne $value.GetPureExpression()) {
+                        $value = $value.GetPureExpression()
+                    }
+                    if ($pair.Item1.Extent.Text -eq 'EventCode') {
+                        $keyAst = $value
+                    } elseif ($pair.Item1.Extent.Text -eq 'Case') {
+                        $caseAst = $value
+                    }
+                }
+                [pscustomobject]@{
+                    Command    = 'LogQueue'
+                    Location   = Get-SourceLocation -Node $table -File $file
+                    Key        = if ($keyAst -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $keyAst.Value } else { $null }
+                    Case       = if ($caseAst -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $caseAst.Value } else { $null }
+                    IsConstant = $keyAst -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($null -eq $caseAst -or $caseAst -is [System.Management.Automation.Language.StringConstantExpressionAst])
+                }
+            }
         }
     )
 
@@ -157,11 +191,12 @@ Describe 'Event catalog and strings' {
         @{ Command = 'New-MiraErrorRecord' }
         @{ Command = 'Write-MiraLog' }
         @{ Command = 'Write-MiraLogStream' }
+        @{ Command = 'LogQueue' }
     ) {
         @($usages | Where-Object { $_.Command -eq $Command }).Count | Should-BeGreaterThan 0
     }
 
-    It 'names the key and the case of every Get-MiraString, New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream call as constant text' {
+    It 'names the key and the case of every Get-MiraString, New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream call and every queued log entry as constant text' {
         $dynamic = @($usages | Where-Object { -not $_.IsConstant } | ForEach-Object { $_.Location })
 
         Should-BeCollection -Actual $dynamic -Expected @()

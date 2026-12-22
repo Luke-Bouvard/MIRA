@@ -1,0 +1,326 @@
+# The SNMP worker (plan section 5.6, PoC 1): probes or walks one device with one credential.
+#
+# A per-item worker. New-MiraSnmpWorkItem builds its items, with the keys Mode, Address, Port,
+# Credential, TimeoutMs, Retries, BackoffBaseMs, MaxRepetitions, DeviceTimeBudgetSeconds, Root and
+# LogQueue. The provider tries several credentials by sending one item per credential.
+#
+# * Probe: one GET for sysObjectID.0, without retries. SNMPv3 first runs an engine discovery and
+#   sends the GET as a message, because Messenger.BulkWalk drops a REPORT and returns an empty
+#   list: a wrong v3 credential would look like a device with empty tables (PoC 1).
+# * Walk: SNMPv3 runs the same discovery and GET first, with retries, and walks only when the GET
+#   gets no REPORT. Then one Messenger.BulkWalk (WalkMode.WithinSubtree) per root. Each request of
+#   the setup and each walk gets 1 + Retries attempts for a timeout, with a delay of
+#   BackoffBaseMs * 2^n plus up to 100 ms of jitter before retry n (plan section 5.11, inlined:
+#   module functions are not available here). Messenger.BulkWalk does not retry, and TimeoutMs
+#   applies to each of its requests. The device budget is checked before each request and each
+#   retry: once it is spent, no further walk or retry starts, the walks that finished keep their
+#   data, and SNMP_DEVICE_BUDGET_EXCEEDED names the walks that were skipped, the one cut off
+#   included, which logs nothing else.
+#
+# Failures, each queued as one log entry and added to Errors (decisions 2026-12-22):
+# * The probe, and the v3 setup of a walk, give SNMP_TIMEOUT (no answer: also a wrong v2c
+#   community, which agents drop), SNMP_UNREACHABLE (a SocketException, at once, not retried) or
+#   SNMP_AUTH_FAILED (a REPORT whose usmStats counter names the reason, not retried). An unknown
+#   engine ID or a request outside the time window triggers one more discovery first. No walk runs
+#   after such a failure.
+# * Inside a walk, a timeout after its retries, a SocketException and an error status of the agent
+#   (ErrorException, not retried, because the agent would answer the same) give SNMP_WALK_PARTIAL.
+#   The other walks still run, and the failed walk keeps none of its varbinds.
+# * The worker keeps only the type, the message and the SocketErrorCode of an exception. It never
+#   reads ErrorException.Body: the body is the whole response, including the community.
+# * An error status in answer to the probe GET means the agent answered: no code, no varbinds.
+#
+# The result has Address, Mode, Responded (the agent sent at least one answer, a REPORT included),
+# Varbinds (Oid, Type, Text and Hex, in the order received), Errors (event codes, each once) and
+# IncompleteRoots (the roots that failed or were skipped). For an OctetString, Text is the UTF-8
+# text and Hex the bytes in upper case without separators. For TimeTicks, Text is the number of
+# hundredths of a second. Other types use ToString(), and Hex is $null.
+#
+# The secrets become plain text only inside the SharpSnmpLib constructors below, and are never
+# assigned to anything that is returned or logged (plan section 5.6).
+Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
+    param([hashtable] $Item)
+
+    [System.Diagnostics.Stopwatch] $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    [string] $address = $Item.Address
+    [pscustomobject] $credential = $Item.Credential
+    [bool] $isProbe = $Item.Mode -eq 'Probe'
+    [bool] $isV3 = $credential.Version -eq 'V3'
+    [string[]] $roots = @($Item.Root)
+    [int] $timeoutMs = $Item.TimeoutMs
+    [int] $retries = $Item.Retries
+    # The budget limits the walks of a device. A probe sends at most three requests, without retries.
+    [long] $budgetMs = $isProbe ? [long]::MaxValue : [long]$Item.DeviceTimeBudgetSeconds * 1000
+    $varbinds = [System.Collections.Generic.List[object]]::new()
+    $errors = [System.Collections.Generic.List[string]]::new()
+    $incomplete = [System.Collections.Generic.List[string]]::new()
+    [string[]] $skipped = @()
+    [bool] $responded = $false
+    [bool] $ready = $true
+
+    # NetworkCredential also takes plain text, so a secret that is not a SecureString would pass
+    # unnoticed. New-MiraSnmpCredential makes only SecureString values: anything else is a MIRA bug.
+    foreach ($secret in @($credential.Community, $credential.AuthPassword, $credential.PrivacyPassword)) {
+        if ($null -ne $secret -and $secret -isnot [System.Security.SecureString]) {
+            throw [System.Diagnostics.UnreachableException]::new('The SNMP credential holds a secret that is not a SecureString.')
+        }
+    }
+
+    [scriptblock] $addError = {
+        param([string] $Code)
+        if (-not $errors.Contains($Code)) {
+            $errors.Add($Code)
+        }
+    }
+
+    # The key or community for SharpSnmpLib. The plain text exists only inside this expression.
+    [scriptblock] $toOctetString = {
+        param([System.Security.SecureString] $Secret)
+        [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Secret).Password)
+    }
+
+    # One varbind as plain data. ToString() decodes an OctetString as ASCII, which turns every other
+    # character into ?, and gives TimeTicks as the text of a TimeSpan (PoC 1).
+    [scriptblock] $convert = {
+        param([Lextm.SharpSnmpLib.Variable] $Variable)
+        [Lextm.SharpSnmpLib.ISnmpData] $data = $Variable.Data
+        [string] $type = $data.TypeCode.ToString()
+        [pscustomobject]@{
+            Oid  = $Variable.Id.ToString()
+            Type = $type
+            Text = switch ($type) {
+                'OctetString' { $data.ToString([System.Text.Encoding]::UTF8) }
+                'TimeTicks' { [string]$data.ToUInt32() }
+                default { $data.ToString() }
+            }
+            Hex  = ($type -eq 'OctetString') ? $data.ToHexString() : $null
+        }
+    }
+
+    # Sends one request with the retries and the budget described above. Returns the outcome: Ok
+    # with the value, Timeout, Unreachable, ErrorStatus or Budget, with the attempts made.
+    [scriptblock] $send = {
+        param([scriptblock] $Request)
+        [int] $attempt = 0
+        if ($clock.ElapsedMilliseconds -ge $budgetMs) {
+            return [pscustomobject]@{ Outcome = 'Budget'; Value = $null; Attempts = $attempt; Reason = $null; Code = $null }
+        }
+        while ($true) {
+            $attempt++
+            try {
+                # Untyped: a SharpSnmpLib message or a list of varbinds, depending on the request.
+                $value = & $Request
+                return [pscustomobject]@{ Outcome = 'Ok'; Value = $value; Attempts = $attempt; Reason = $null; Code = $null }
+            } catch [Lextm.SharpSnmpLib.Messaging.TimeoutException] {
+                if ($attempt -gt $retries) {
+                    return [pscustomobject]@{ Outcome = 'Timeout'; Value = $null; Attempts = $attempt; Reason = $null; Code = $null }
+                }
+                [int] $delayMs = [int]($Item.BackoffBaseMs * [math]::Pow(2, $attempt - 1)) + [System.Random]::Shared.Next(0, 101)
+                if ($clock.ElapsedMilliseconds + $delayMs -ge $budgetMs) {
+                    return [pscustomobject]@{ Outcome = 'Budget'; Value = $null; Attempts = $attempt; Reason = $null; Code = $null }
+                }
+                Start-Sleep -Milliseconds $delayMs
+            } catch [System.Net.Sockets.SocketException] {
+                # This machine cannot send to the address, for example without a route. Not retried.
+                [System.Net.Sockets.SocketException] $socketError = $_.Exception
+                return [pscustomobject]@{ Outcome = 'Unreachable'; Value = $null; Attempts = $attempt; Reason = $socketError.Message; Code = [string]$socketError.SocketErrorCode }
+            } catch [Lextm.SharpSnmpLib.Messaging.ErrorException] {
+                # Only the message. The Body of this exception holds the whole response, with the community.
+                [string] $reason = $_.Exception.Message
+                return [pscustomobject]@{ Outcome = 'ErrorStatus'; Value = $null; Attempts = $attempt; Reason = $reason; Code = $null }
+            }
+        }
+    }
+
+    $endpoint = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($address), [int]$Item.Port)
+    [Lextm.SharpSnmpLib.OctetString] $context = [Lextm.SharpSnmpLib.OctetString]::Empty
+    $probeList = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+    $probeList.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new('1.3.6.1.2.1.1.2.0')))
+    [Lextm.SharpSnmpLib.VersionCode] $version = [Lextm.SharpSnmpLib.VersionCode]::V2
+    [Lextm.SharpSnmpLib.OctetString] $name = $null
+    [Lextm.SharpSnmpLib.Security.IPrivacyProvider] $privacy = $null
+    [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $report = $null
+    if ($isV3) {
+        $version = [Lextm.SharpSnmpLib.VersionCode]::V3
+        $name = [Lextm.SharpSnmpLib.OctetString]::new([string]$credential.UserName)
+        [Lextm.SharpSnmpLib.Security.IAuthenticationProvider] $authentication = switch ($credential.AuthProtocol) {
+            'SHA1' { [Lextm.SharpSnmpLib.Security.SHA1AuthenticationProvider]::new((& $toOctetString -Secret $credential.AuthPassword)) }
+            'SHA256' { [Lextm.SharpSnmpLib.Security.SHA256AuthenticationProvider]::new((& $toOctetString -Secret $credential.AuthPassword)) }
+            'SHA384' { [Lextm.SharpSnmpLib.Security.SHA384AuthenticationProvider]::new((& $toOctetString -Secret $credential.AuthPassword)) }
+            'SHA512' { [Lextm.SharpSnmpLib.Security.SHA512AuthenticationProvider]::new((& $toOctetString -Secret $credential.AuthPassword)) }
+            default { throw [System.Diagnostics.UnreachableException]::new('The SNMP credential has an authentication protocol that MIRA does not offer.') }
+        }
+        $privacy = if ($null -eq $credential.PrivacyProtocol) {
+            [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::new($authentication)
+        } else {
+            switch ($credential.PrivacyProtocol) {
+                'AES128' { [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new((& $toOctetString -Secret $credential.PrivacyPassword), $authentication) }
+                'AES192' { [Lextm.SharpSnmpLib.Security.AES192PrivacyProvider]::new((& $toOctetString -Secret $credential.PrivacyPassword), $authentication) }
+                'AES256' { [Lextm.SharpSnmpLib.Security.AES256PrivacyProvider]::new((& $toOctetString -Secret $credential.PrivacyPassword), $authentication) }
+                default { throw [System.Diagnostics.UnreachableException]::new('The SNMP credential has a privacy protocol that MIRA does not offer.') }
+            }
+        }
+    } else {
+        $name = & $toOctetString -Secret $credential.Community
+    }
+
+    # The probe, and the v3 setup before any walk.
+    if ($isProbe -or $isV3) {
+        [pscustomobject] $sent = $null
+        if (-not $isV3) {
+            $sent = & $send -Request { , [Lextm.SharpSnmpLib.Messaging.Messenger]::Get($version, $endpoint, $name, $probeList, $timeoutMs) }
+        } else {
+            [int] $discoveries = 0
+            while ($true) {
+                if ($null -eq $report) {
+                    $sent = & $send -Request { [Lextm.SharpSnmpLib.Messaging.Messenger]::GetNextDiscovery([Lextm.SharpSnmpLib.SnmpType]::GetBulkRequestPdu).GetResponse($timeoutMs, $endpoint) }
+                    if ($sent.Outcome -ne 'Ok') {
+                        break
+                    }
+                    $responded = $true
+                    $report = $sent.Value
+                    $discoveries++
+                }
+                $sent = & $send -Request {
+                    $request = [Lextm.SharpSnmpLib.Messaging.GetRequestMessage]::new(
+                        $version,
+                        [Lextm.SharpSnmpLib.Messaging.Messenger]::NextMessageId,
+                        [Lextm.SharpSnmpLib.Messaging.Messenger]::NextRequestId,
+                        $name,
+                        $context,
+                        $probeList,
+                        $privacy,
+                        [Lextm.SharpSnmpLib.Messaging.Messenger]::MaxMessageSize,
+                        $report)
+                    [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($request, $timeoutMs, $endpoint)
+                }
+                if ($sent.Outcome -ne 'Ok' -or [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($sent.Value) -ne [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
+                    break
+                }
+                $responded = $true
+                [string] $reportOid = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($sent.Value)[0].Id.ToString()
+                # usmStatsUnknownEngineIDs and usmStatsNotInTimeWindows belong to engine discovery:
+                # discover once more and send the GET again.
+                if ($reportOid -in @('1.3.6.1.6.3.15.1.1.4.0', '1.3.6.1.6.3.15.1.1.2.0') -and $discoveries -lt 2) {
+                    $report = $null
+                    continue
+                }
+                $sent = [pscustomobject]@{ Outcome = 'Report'; Value = $null; Attempts = $sent.Attempts; Reason = $reportOid; Code = $null }
+                break
+            }
+        }
+
+        switch ($sent.Outcome) {
+            'Ok' {
+                $responded = $true
+                if ($isProbe) {
+                    # Untyped: the list of varbinds of a v2c GET, or the response message of a v3 GET.
+                    $answer = $isV3 ? [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($sent.Value) : $sent.Value
+                    foreach ($variable in $answer) {
+                        $varbinds.Add((& $convert -Variable $variable))
+                    }
+                }
+            }
+            'ErrorStatus' {
+                $responded = $true
+            }
+            'Timeout' {
+                $ready = $false
+                [object[]] $timeoutArguments = @($address, $timeoutMs, [string]$credential.Name, [int]$Item.Port, $sent.Attempts)
+                if ($sent.Attempts -gt 1) {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_TIMEOUT'; Case = 'Retried'; Provider = 'Snmp'; Target = $address; Arguments = $timeoutArguments })
+                } else {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_TIMEOUT'; Provider = 'Snmp'; Target = $address; Arguments = $timeoutArguments })
+                }
+                & $addError -Code 'SNMP_TIMEOUT'
+            }
+            'Unreachable' {
+                $ready = $false
+                $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_UNREACHABLE'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $sent.Reason, $sent.Code) })
+                & $addError -Code 'SNMP_UNREACHABLE'
+            }
+            'Report' {
+                $ready = $false
+                [object[]] $reportArguments = @($address, [string]$credential.Name, $sent.Reason)
+                switch ($sent.Reason) {
+                    '1.3.6.1.6.3.15.1.1.1.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'UnsupportedSecLevel'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '1.3.6.1.6.3.15.1.1.2.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'NotInTimeWindow'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '1.3.6.1.6.3.15.1.1.3.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'UnknownUserName'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '1.3.6.1.6.3.15.1.1.4.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'UnknownEngineId'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '1.3.6.1.6.3.15.1.1.5.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'WrongDigest'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '1.3.6.1.6.3.15.1.1.6.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'DecryptionError'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    default { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                }
+                & $addError -Code 'SNMP_AUTH_FAILED'
+            }
+            'Budget' {
+                $ready = $false
+                $skipped = $roots
+            }
+        }
+    }
+
+    # The walks, each independent: a failed walk keeps none of its varbinds, and the next one runs.
+    if ($ready -and -not $isProbe) {
+        for ([int] $index = 0; $index -lt $roots.Count; $index++) {
+            [string] $root = $roots[$index]
+            [pscustomobject] $walk = & $send -Request {
+                $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+                $null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
+                    $version,
+                    $endpoint,
+                    $name,
+                    $context,
+                    [Lextm.SharpSnmpLib.ObjectIdentifier]::new($root),
+                    $list,
+                    $timeoutMs,
+                    [int]$Item.MaxRepetitions,
+                    [Lextm.SharpSnmpLib.Messaging.WalkMode]::WithinSubtree,
+                    $privacy,
+                    $report)
+                , $list
+            }
+            if ($walk.Outcome -eq 'Budget') {
+                $skipped = $roots[$index..($roots.Count - 1)]
+                break
+            }
+            switch ($walk.Outcome) {
+                'Ok' {
+                    $responded = $true
+                    foreach ($variable in $walk.Value) {
+                        $varbinds.Add((& $convert -Variable $variable))
+                    }
+                }
+                'Timeout' {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'Timeout'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $timeoutMs, $walk.Attempts) })
+                }
+                'Unreachable' {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'Unreachable'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $walk.Reason, $walk.Code) })
+                }
+                'ErrorStatus' {
+                    $responded = $true
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'ErrorStatus'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $walk.Reason) })
+                }
+            }
+            if ($walk.Outcome -ne 'Ok') {
+                $incomplete.Add($root)
+                & $addError -Code 'SNMP_WALK_PARTIAL'
+            }
+        }
+    }
+
+    if ($skipped.Count -gt 0) {
+        $incomplete.AddRange($skipped)
+        $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_DEVICE_BUDGET_EXCEEDED'; Provider = 'Snmp'; Target = $address; Arguments = @($address, [int]$Item.DeviceTimeBudgetSeconds, ($skipped -join ', ')) })
+        & $addError -Code 'SNMP_DEVICE_BUDGET_EXCEEDED'
+    }
+
+    [pscustomobject]@{
+        Address         = $address
+        Mode            = [string]$Item.Mode
+        Responded       = $responded
+        Varbinds        = $varbinds.ToArray()
+        Errors          = $errors.ToArray()
+        IncompleteRoots = $incomplete.ToArray()
+    }
+}

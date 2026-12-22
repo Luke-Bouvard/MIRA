@@ -12,15 +12,16 @@
 #   the setup and each walk gets 1 + Retries attempts for a timeout, with a delay of
 #   BackoffBaseMs * 2^n plus up to 100 ms of jitter before retry n (plan section 5.11, inlined:
 #   module functions are not available here). Messenger.BulkWalk does not retry, and TimeoutMs
-#   applies to each of its requests. The device budget is checked before each request and each
-#   retry: once it is spent, no further walk or retry starts, the walks that finished keep their
+#   applies to each of its requests. The device budget is checked before each walk, each setup
+#   request and each retry, not between the requests inside a walk: once it is spent, no further walk or retry starts, the walks that finished keep their
 #   data, and SNMP_DEVICE_BUDGET_EXCEEDED names the walks that were skipped, the one cut off
 #   included, which logs nothing else.
 #
 # Failures, each queued as one log entry and added to Errors (decisions 2026-12-22):
 # * The probe, and the v3 setup of a walk, give SNMP_TIMEOUT (no answer: also a wrong v2c
 #   community, which agents drop), SNMP_UNREACHABLE (a SocketException, at once, not retried) or
-#   SNMP_AUTH_FAILED (a REPORT whose usmStats counter names the reason, not retried). An unknown
+#   SNMP_AUTH_FAILED (a REPORT whose usmStats counter names the reason, or that names none, not
+#   retried). An unknown
 #   engine ID or a request outside the time window triggers one more discovery first. No walk runs
 #   after such a failure.
 # * Inside a walk, a timeout after its retries, a SocketException and an error status of the agent
@@ -28,7 +29,8 @@
 #   The other walks still run, and the failed walk keeps none of its varbinds.
 # * The worker keeps only the type, the message and the SocketErrorCode of an exception. It never
 #   reads ErrorException.Body: the body is the whole response, including the community.
-# * An error status in answer to the probe GET means the agent answered: no code, no varbinds.
+# * An error status in answer to the probe GET, v2c or v3, means the agent answered: no code, no
+#   varbinds, and the walks still run.
 #
 # The result has Address, Mode, Responded (the agent sent at least one answer, a REPORT included),
 # Varbinds (Oid, Type, Text and Hex, in the order received), Errors (event codes, each once) and
@@ -37,7 +39,7 @@
 # hundredths of a second. Other types use ToString(), and Hex is $null.
 #
 # The secrets become plain text only inside the SharpSnmpLib constructors below, and are never
-# assigned to anything that is returned or logged (plan section 5.6).
+# assigned to anything that is returned or logged (plan section 5.6). They are sent as UTF-8.
 Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     param([hashtable] $Item)
 
@@ -65,6 +67,14 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
             throw [System.Diagnostics.UnreachableException]::new('The SNMP credential holds a secret that is not a SecureString.')
         }
     }
+    [bool] $secretMissing = if ($isV3) {
+        $null -eq $credential.AuthPassword -or ($null -ne $credential.PrivacyProtocol -and $null -eq $credential.PrivacyPassword)
+    } else {
+        $null -eq $credential.Community
+    }
+    if ($secretMissing) {
+        throw [System.Diagnostics.UnreachableException]::new('The SNMP credential lacks a secret that its version or protocols need.')
+    }
 
     [scriptblock] $addError = {
         param([string] $Code)
@@ -74,9 +84,13 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     }
 
     # The key or community for SharpSnmpLib. The plain text exists only inside this expression.
+    # OctetString from text alone encodes ASCII and turns every other character into ?, so a password
+    # such as one with an umlaut could never match. UTF-8 gives the bytes a Net-SNMP agent reads from
+    # a UTF-8 configuration file, and leaves ASCII secrets unchanged. RFC 3414 names no encoding, and
+    # an agent that stores the key another way (snmpsim uses ISO-8859-1) answers usmStatsWrongDigests.
     [scriptblock] $toOctetString = {
         param([System.Security.SecureString] $Secret)
-        [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Secret).Password)
+        [Lextm.SharpSnmpLib.OctetString]::new([System.Net.NetworkCredential]::new('', $Secret).Password, [System.Text.Encoding]::UTF8)
     }
 
     # One varbind as plain data. ToString() decodes an OctetString as ASCII, which turns every other
@@ -194,11 +208,22 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                         $report)
                     [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($request, $timeoutMs, $endpoint)
                 }
-                if ($sent.Outcome -ne 'Ok' -or [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($sent.Value) -ne [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
+                if ($sent.Outcome -ne 'Ok') {
+                    break
+                }
+                if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($sent.Value) -ne [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
+                    # GetResponse does not check the error status, which Messenger.Get turns into an
+                    # ErrorException for v2c. Both end alike: the agent answered, without varbinds.
+                    if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($sent.Value).ErrorStatus.ToInt32() -ne 0) {
+                        $sent = [pscustomobject]@{ Outcome = 'ErrorStatus'; Value = $null; Attempts = $sent.Attempts; Reason = $null; Code = $null }
+                    }
                     break
                 }
                 $responded = $true
-                [string] $reportOid = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($sent.Value)[0].Id.ToString()
+                # A REPORT without a varbind names no reason. Any device can send one, so it is a
+                # refusal like the others, never a MIRA bug.
+                [System.Collections.Generic.IList[Lextm.SharpSnmpLib.Variable]] $reportVariables = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($sent.Value)
+                [string] $reportOid = ($reportVariables.Count -gt 0) ? $reportVariables[0].Id.ToString() : ''
                 # usmStatsUnknownEngineIDs and usmStatsNotInTimeWindows belong to engine discovery:
                 # discover once more and send the GET again.
                 if ($reportOid -in @('1.3.6.1.6.3.15.1.1.4.0', '1.3.6.1.6.3.15.1.1.2.0') -and $discoveries -lt 2) {
@@ -249,6 +274,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                     '1.3.6.1.6.3.15.1.1.4.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'UnknownEngineId'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
                     '1.3.6.1.6.3.15.1.1.5.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'WrongDigest'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
                     '1.3.6.1.6.3.15.1.1.6.0' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'DecryptionError'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
+                    '' { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'EmptyReport'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
                     default { $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Provider = 'Snmp'; Target = $address; Arguments = $reportArguments }) }
                 }
                 & $addError -Code 'SNMP_AUTH_FAILED'

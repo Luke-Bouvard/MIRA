@@ -66,6 +66,7 @@ function New-MiraSnmpWorkItem {
         [pscustomobject] $SnmpCredential,
 
         [Parameter(Mandatory)]
+        [ValidateScript({ $_['Snmp'] -is [hashtable] }, ErrorMessage = 'The configuration has no Snmp section. Pass the result of Get-MiraConfiguration.')]
         [hashtable] $Config,
 
         # A new queue is empty, and a mandatory parameter refuses an empty collection without this.

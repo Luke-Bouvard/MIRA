@@ -83,6 +83,10 @@ function New-MiraSnmpCredential {
         Give a password parameter only a SecureString. When it gets a whole object, such as a row
         from Import-Csv, the error message of PowerShell shows the values in that object.
 
+        MIRA sends passwords and communities as UTF-8, as a Net-SNMP agent reads them from its
+        configuration file. For plain ASCII text that makes no difference. A device that stores a
+        password with other characters in another encoding rejects it as a wrong password.
+
     .LINK
         Start-MiraScan
     #>

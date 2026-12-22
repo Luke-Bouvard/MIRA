@@ -218,7 +218,7 @@
             }
             WrongDigest         = @{
                 Message     = 'The SNMPv3 agent at {0} rejected the authentication of the credential ''{1}'': the authentication password or protocol is wrong.'
-                Remediation = 'Check -AuthPassword and -AuthProtocol of New-MiraSnmpCredential against the settings of the device.'
+                Remediation = 'Check -AuthPassword and -AuthProtocol of New-MiraSnmpCredential against the settings of the device. MIRA sends a password with characters outside ASCII as UTF-8, and a device that stores it in another encoding rejects it.'
             }
             DecryptionError     = @{
                 Message     = 'The SNMPv3 agent at {0} could not decrypt the requests of the credential ''{1}'': the privacy password or protocol is wrong.'
@@ -231,6 +231,9 @@
             UnknownEngineId     = @{
                 Message     = 'The SNMPv3 agent at {0} reported an unknown engine ID for the credential ''{1}'', also after a new discovery.'
                 Remediation = 'The engine ID of the device may have changed during the scan, or another device answers at this address. Scan again, and check the SNMPv3 engine settings of the device if it happens again.'
+            }
+            EmptyReport         = @{
+                Message = 'The SNMPv3 agent at {0} refused the credential ''{1}'' with a report that names no reason.'
             }
             NotInTimeWindow     = @{
                 Message     = 'The SNMPv3 agent at {0} reported that the requests of the credential ''{1}'' are outside its time window, also after a new discovery.'

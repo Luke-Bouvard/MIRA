@@ -137,6 +137,10 @@ Describe 'New-MiraSnmpWorkItem' {
         $thrown.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
     }
 
+    It 'refuses a configuration without an Snmp section' {
+        { Get-TestWorkItem -Parameter @{ Probe = $true; Config = @{ Parallel = $true } } } | Should-Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+
     It 'logs nothing' {
         $result = Get-TestWorkItem -Parameter @{ Probe = $true }
 

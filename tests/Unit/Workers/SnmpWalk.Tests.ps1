@@ -111,13 +111,15 @@ Describe 'SnmpWalk worker' {
             Should-BeCollection -Actual $wrong -Expected @()
         }
 
-        It 'is never followed by a read of .Body anywhere in src/, which holds the community of a response' {
+        It 'reads no .Body anywhere in src/, which holds the community of a response' {
+            # The member syntax, and the name as text, as in -ExpandProperty Body or Properties['Body'].
             $reads = @(
                 foreach ($file in @(Get-ChildItem -LiteralPath $sourcePath -Include '*.ps1', '*.psm1' -File -Recurse)) {
                     $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
                     $nodes = $ast.FindAll({
                             param($node)
-                            $node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Member.Extent.Text.Trim('''', '"') -eq 'Body'
+                            ($node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Member.Extent.Text.Trim('''', '"') -eq 'Body') -or
+                            ($node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -eq 'Body')
                         }, $true)
                     foreach ($node in $nodes) {
                         "$($file.Name):$($node.Extent.StartLineNumber)"
@@ -200,7 +202,26 @@ Describe 'SnmpWalk worker' {
 
             $thrown.Exception.Message | Should-BeLikeString "*'SnmpWalk'*"
             $thrown.Exception.Message | Should-NotBeLikeString '*MIRA-CANARY*'
-            @($global:Error | Where-Object { "$_" -like '*MIRA-CANARY*' }).Count | Should-Be 0
+            # Every property of each record and its exception, not only the message.
+            [string] $errorText = @($global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String; $_.Exception | Format-List -Property * -Force | Out-String }) -join "`n"
+            $errorText | Should-NotBeLikeString '*MIRA-CANARY*'
+        }
+
+        It 'fails as a MIRA bug for a credential with a privacy protocol but no privacy password' {
+            $plain = [pscustomobject][ordered]@{
+                PSTypeName      = 'Mira.SnmpCredential'
+                Name            = 'Half'
+                Version         = 'V3'
+                Community       = $null
+                UserName        = 'mira-ro'
+                SecurityLevel   = 'AuthPriv'
+                AuthProtocol    = 'SHA256'
+                AuthPassword    = $authPassword
+                PrivacyProtocol = 'AES128'
+                PrivacyPassword = $null
+            }
+
+            { Invoke-TestSpentBudget -SnmpCredential $plain -Parallel $false } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
         }
     }
 }

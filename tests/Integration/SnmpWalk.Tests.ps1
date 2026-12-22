@@ -40,6 +40,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         $script:communityText = 'MIRA-CANARY-community-p31'
         $script:authText = 'MIRA-CANARY-auth-p31'
         $script:privacyText = 'MIRA-CANARY-privacy-p31'
+        # No secret outside ASCII: snmpsim stores keys as ISO-8859-1 (pyasn1), MIRA sends UTF-8.
         $script:address = @{
             core1    = '198.18.1.11'
             dist1    = '198.18.1.12'
@@ -152,14 +153,18 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             Invoke-TestSudoIp -ArgumentList @('link', 'add', 'mira-lab0', 'type', 'dummy')
         }
         Invoke-TestSudoIp -ArgumentList @('link', 'set', 'mira-lab0', 'up')
-        if (-not (& ip route show '198.18.0.0/15' | Select-String -SimpleMatch -Pattern 'blackhole')) {
+        $script:createdRoute = -not (& ip route show '198.18.0.0/15' | Select-String -SimpleMatch -Pattern 'blackhole')
+        if ($createdRoute) {
             Invoke-TestSudoIp -ArgumentList @('route', 'add', 'blackhole', '198.18.0.0/15')
         }
+        # Only what this test adds is removed afterwards.
+        $script:addedAddresses = [System.Collections.Generic.List[string]]::new()
         $present = (& ip -o -4 addr show dev mira-lab0) -join "`n"
         foreach ($entry in $address.Values) {
             Assert-TestLabAddress -Address $entry
             if ($present -notmatch "inet $([regex]::Escape($entry))/32 ") {
                 Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$entry/32", 'dev', 'mira-lab0')
+                $addedAddresses.Add($entry)
             }
         }
 
@@ -245,7 +250,14 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $null = $responder.WaitForExit(10000)
         }
         if ($createdNetwork) {
-            & (Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/Remove-SnmpsimPocNetwork.ps1') -Confirm:$false
+            Invoke-TestSudoIp -ArgumentList @('link', 'del', 'mira-lab0')
+        } else {
+            foreach ($entry in $addedAddresses) {
+                Invoke-TestSudoIp -ArgumentList @('addr', 'del', "$entry/32", 'dev', 'mira-lab0')
+            }
+        }
+        if ($createdRoute) {
+            Invoke-TestSudoIp -ArgumentList @('route', 'del', 'blackhole', '198.18.0.0/15')
         }
     }
 
@@ -465,7 +477,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                 @($streams | ForEach-Object { "$_" })
                 ($allResults | ConvertTo-Json -Depth 6)
                 ($entries | ConvertTo-Json -Depth 6)
-                @($global:Error | ForEach-Object { "$_" })
+                # Every property of each record and its exception, not only the message.
+                @($global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String; $_.Exception | Format-List -Property * -Force | Out-String })
             )
             @($texts | Where-Object { $_ -like '*MIRA-CANARY*' }).Count | Should-Be 0
         }

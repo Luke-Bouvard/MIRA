@@ -44,6 +44,11 @@ function ConvertTo-MiraSnmpDevice {
     .PARAMETER Scope
         The Mira.Scope of the scan.
 
+    .PARAMETER IdentityOnly
+        For a device that MIRA reads in full on another address: Varbind holds only the system group
+        and the identity. The device then has no Interfaces, because only their MAC addresses are
+        known, and Merge-MiraDevice takes them from the full result. MacAddresses lists them.
+
     .EXAMPLE
         $converted = ConvertTo-MiraSnmpDevice -Address '198.18.1.11' -SnmpVersion 'V2c' -Varbind $varbinds -EventCode @() -VendorProfile $vendorProfile -Scope $scope
         $converted.Device
@@ -84,7 +89,9 @@ function ConvertTo-MiraSnmpDevice {
         # [object]: Test-MiraTargetInScope answers $false for anything that is not a Mira.Scope.
         [Parameter(Mandatory)]
         [AllowNull()]
-        [object] $Scope
+        [object] $Scope,
+
+        [switch] $IdentityOnly
     )
 
     # Fixed, not a setting (plan section 5.6). Each neighbor repeats the text of its local port.
@@ -178,7 +185,7 @@ function ConvertTo-MiraSnmpDevice {
         UptimeSeconds    = $system.UptimeSeconds
         Role             = Resolve-MiraDeviceRole -IpForwarding $system.IpForwarding -Capability $capabilities -HasServices $system.HasServices
         Capability       = $capabilities
-        Interface        = $interfaces.Interfaces
+        Interface        = $IdentityOnly ? @() : $interfaces.Interfaces
         LldpNeighbor     = $neighbors
         SnmpReachable    = [bool]$SnmpVersion
         SnmpVersion      = $SnmpVersion

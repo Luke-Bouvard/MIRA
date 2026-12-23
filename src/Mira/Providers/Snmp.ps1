@@ -14,7 +14,8 @@ function Invoke-MiraSnmpProvider {
         without contacting them. One pass then has two steps:
         1. Invoke-MiraSnmpProbe sends one cheap request per credential, at Snmp.ProbeThrottleLimit,
            and finds the first credential that works on each address;
-        2. Invoke-MiraSnmpDeviceWalk reads the devices that answered, at Snmp.ThrottleLimit.
+        2. Invoke-MiraSnmpDeviceWalk reads the devices that answered, at Snmp.ThrottleLimit. A device
+           that answers on several addresses, in any pass, is read in full on one of them.
 
         The next pass starts when the pass has finished on every device. It takes the addresses in
         the ARP tables of all routers that are in scope and were not probed before, each once.
@@ -22,7 +23,8 @@ function Invoke-MiraSnmpProvider {
 
         The function returns:
         * one device with the source Snmp per address that answered. A device that refused every
-          credential has only its address and the reason in Errors;
+          credential has only its address and the reason in Errors. A further address of a device that
+          was read in full has the system group and the identity, by which Merge-MiraDevice joins it;
         * one device with the source RouterArp per host and MAC address in the ARP tables. Its
           alias mac: is left out for an address that several routers share. A link-layer address
           that is not a MAC address gives SNMP_DECODE_ERROR in Errors.
@@ -94,6 +96,8 @@ function Invoke-MiraSnmpProvider {
     [int] $answeredCount = 0
     # The hosts of the ARP tables that were already returned, as address and MAC address.
     $returnedHosts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    # The devices that were read in full, so a next pass recognizes their other addresses.
+    $knownDevices = [System.Collections.Generic.Dictionary[string, pscustomobject]]::new([System.StringComparer]::Ordinal)
     [int] $passLimit = $Context.Config['Snmp']['DiscoveryPasses']
     for ([int] $pass = 1; $pass -le $passLimit -and $next.Count -gt 0; $pass++) {
         if ($pass -gt 1) {
@@ -104,7 +108,7 @@ function Invoke-MiraSnmpProvider {
         $next.Clear()
 
         # The addresses for the next pass are only collected here: it starts after this pipeline.
-        Invoke-MiraSnmpDeviceWalk -Responder $responders -Context $Context | ForEach-Object -Process {
+        Invoke-MiraSnmpDeviceWalk -Responder $responders -Context $Context -KnownDevice $knownDevices | ForEach-Object -Process {
             $_.Device
             foreach ($neighbor in $_.Neighbors) {
                 [string] $address = $neighbor.IpAddress

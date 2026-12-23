@@ -189,7 +189,7 @@ Describe 'Invoke-MiraSnmpProvider' {
         $run.Probes[0].ThrottleLimit | Should-Be 9
         $run.Probes[0].Items[0].TimeoutMs | Should-Be 111
         $run.Probes[0].Items[0].Retries | Should-Be 0
-        $run.Walks.Count | Should-Be 2
+        $run.Walks.Count | Should-Be 3
         foreach ($call in $run.Walks) {
             $call.ThrottleLimit | Should-Be 3
             $call.Items[0].TimeoutMs | Should-Be 222
@@ -358,7 +358,7 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
         $run.Devices[0].VendorProfile | Should-Be 'netsnmp'
         $run.Devices[0].SysObjectId | Should-Be '1.3.6.1.4.1.8072.3.2.10'
         Should-BeCollection -Actual $run.Devices[0].Errors -Expected @('SNMP_WALK_PARTIAL')
-        $run.Walks.Count | Should-Be 2
+        $run.Walks.Count | Should-Be 3
     }
 
     It 'uses the generic profile for a device without a sysObjectID' {
@@ -373,11 +373,11 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
 
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = $agent }
 
-        # The third walk is that of the old ARP table, because the new one is empty.
-        # The second pass of the host in the table comes after these three and gets no walk.
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ElapsedMs') -Expected @(0, 1500, 2200)
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'VarbindCount') -Expected @(0, 3, 3)
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ByteCount') -Expected @(0, 4000, 4300)
+        # The fourth walk is that of the old ARP table, because the new one is empty.
+        # The second pass of the host in the table comes after these four and gets no walk.
+        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ElapsedMs') -Expected @(0, 1500, 2200, 2300)
+        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'VarbindCount') -Expected @(0, 3, 3, 3)
+        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ByteCount') -Expected @(0, 4000, 4300, 4350)
         Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5')
     }
 
@@ -393,11 +393,99 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
 
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = $agent }
 
-        $run.Walks.Count | Should-Be ($GoesOn ? 2 : 1)
+        $run.Walks.Count | Should-Be ($GoesOn ? 3 : 1)
         $run.Devices.Count | Should-Be 1
         Should-BeCollection -Actual $run.Devices[0].Errors -Expected @($Code)
         # The data of before the failure stays.
         $run.Devices[0].Name | Should-Be 'kept'
+    }
+}
+
+Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
+    BeforeAll {
+        # A router that lists Own as its addresses, with one interface that has the MAC address Mac.
+        function Get-TestRouter {
+            param([string[]] $Own, [string] $Mac = '00005E005301', [object[]] $Arp = @(, @('198.18.10.9', '00005E005309')))
+            Get-TestAgent -Name 'r1' -Arp $Arp
+            foreach ($entry in $Own) { New-MiraTestVarbind -Oid "1.3.6.1.2.1.4.20.1.1.$entry" -Type 'IPAddress' -Text $entry }
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.6.1' -Hex $Mac
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.31.1.1.1.1.1' -Text 'Gi0/1'
+        }
+
+        # The addresses that were read in full, in order: only that step walks ifName.
+        function Get-TestFullRead {
+            param([object] $Run)
+            , @(foreach ($call in $Run.Walks) { foreach ($item in $call.Items) { if ('1.3.6.1.2.1.31.1.1.1.1' -cin $item.Root) { $item['Address'] } } })
+        }
+
+        $script:own = @('198.18.10.1', '198.18.10.2', '198.18.10.3')
+    }
+
+    It 'reads a router in full on its first address only, and keeps the identity of the others' {
+        $varbinds = Get-TestRouter -Own $own
+        [hashtable] $network = @{ '198.18.10.1' = @{ Varbinds = $varbinds }; '198.18.10.2' = @{ Varbinds = $varbinds }; '198.18.10.3' = @{ Varbinds = $varbinds } }
+
+        $run = Invoke-TestSnmpProvider -Network $network -Address $own -Snmp @{ DiscoveryPasses = 1 }
+
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+        Should-BeCollection -Actual @($run.Snmp.PrimaryIp | Sort-Object) -Expected $own
+        [string[]] $expected = @('ip:198.18.10.1', 'ip:198.18.10.2', 'ip:198.18.10.3', 'mac:00005e005301')
+        foreach ($device in $run.Snmp) {
+            Should-BeCollection -Actual @($device.Aliases | Sort-Object) -Expected $expected
+            Should-BeCollection -Actual $device.Errors -Expected @()
+            $device.Name | Should-Be 'r1'
+            @($device.Interfaces).Count | Should-Be ($device.PrimaryIp -eq '198.18.10.1' ? 1 : 0)
+        }
+        $run.Arp.Count | Should-Be 1
+        $same = Get-TestLogEntry -Run $run -EventCode 'SNMP_SAME_DEVICE'
+        $same.Count | Should-Be 2
+        Should-BeCollection -Actual $same[0].ArgumentList -Expected @('198.18.10.2', '198.18.10.1')
+        $same[0].Target | Should-Be '198.18.10.2'
+    }
+
+    It 'recognizes the router again in the next pass' {
+        # The router lists its second address in its own ARP table, as routers do.
+        $varbinds = Get-TestRouter -Own '198.18.10.1', '198.18.10.2' -Arp @(, @('198.18.10.2', '00005E005301'))
+
+        $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = @{ Varbinds = $varbinds }; '198.18.10.2' = @{ Varbinds = $varbinds } }
+
+        $run.Probes.Count | Should-Be 2
+        Should-BeCollection -Actual @($run.Snmp.PrimaryIp) -Expected @('198.18.10.1', '198.18.10.2')
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+    }
+
+    It 'reads both devices in full when they share addresses but no MAC address, as two firewalls do' {
+        [hashtable] $network = @{
+            '198.18.10.1' = @{ Varbinds = Get-TestRouter -Own $own }
+            '198.18.10.2' = @{ Varbinds = Get-TestRouter -Own $own -Mac '00005E005302' }
+        }
+        $run = Invoke-TestSnmpProvider -Network $network -Address '198.18.10.1', '198.18.10.2' -Snmp @{ DiscoveryPasses = 1 }
+
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1', '198.18.10.2')
+        (Get-TestLogEntry -Run $run -EventCode 'SNMP_SAME_DEVICE').Count | Should-Be 0
+    }
+
+    It 'reads <Expected> when the full read ends with <Code> on <Failing>' -ForEach @(
+        @{ Code = 'SNMP_WALK_PARTIAL'; Failing = @('198.18.10.1'); Expected = @('198.18.10.1', '198.18.10.2') }
+        @{ Code = 'SNMP_DEVICE_BUDGET_EXCEEDED'; Failing = @('198.18.10.1'); Expected = @('198.18.10.1', '198.18.10.2') }
+        # A device that fails on two addresses will fail on the others too.
+        @{ Code = 'SNMP_DEVICE_BUDGET_EXCEEDED'; Failing = @('198.18.10.1', '198.18.10.2'); Expected = @('198.18.10.1', '198.18.10.2') }
+        # Every address of the device gives as much data.
+        @{ Code = 'SNMP_DATA_LIMIT_EXCEEDED'; Failing = @('198.18.10.1'); Expected = @('198.18.10.1') }
+    ) {
+        $varbinds = Get-TestRouter -Own $own
+        [hashtable] $network = @{}
+        foreach ($entry in $own) {
+            $network[$entry] = @{ Varbinds = $varbinds; Walk = @(@{}, @{}, @{ Errors = @(if ($entry -in $Failing) { $Code }) }) }
+        }
+
+        $run = Invoke-TestSnmpProvider -Network $network -Address $own -Snmp @{ DiscoveryPasses = 1 }
+
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected $Expected
+        $run.Snmp.Count | Should-Be 3
+        foreach ($device in $run.Snmp) {
+            Should-BeCollection -Actual $device.Errors -Expected @(if ($device.PrimaryIp -in $Failing) { $Code })
+        }
     }
 }
 

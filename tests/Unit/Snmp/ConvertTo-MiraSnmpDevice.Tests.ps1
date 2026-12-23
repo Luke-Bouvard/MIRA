@@ -10,10 +10,10 @@ BeforeAll {
     # Builds the device at 198.18.1.11 with a scope of 198.18.1.0/24, 198.18.10.0/27 and the given
     # varbinds. Returns the result, with what the function logs in the property Log.
     function Get-TestSnmpDevice {
-        param([object[]] $Varbind = @(), [string] $SnmpVersion = 'V2c', [string[]] $EventCode = @(), [switch] $NoProfile)
-        [hashtable] $arguments = @{ Varbind = $Varbind; SnmpVersion = $SnmpVersion; EventCode = $EventCode; NoProfile = [bool]$NoProfile }
+        param([object[]] $Varbind = @(), [string] $SnmpVersion = 'V2c', [string[]] $EventCode = @(), [switch] $NoProfile, [switch] $IdentityOnly)
+        [hashtable] $arguments = @{ Varbind = $Varbind; SnmpVersion = $SnmpVersion; EventCode = $EventCode; NoProfile = [bool]$NoProfile; IdentityOnly = [bool]$IdentityOnly }
         InModuleScope $MiraModuleName -Parameters $arguments {
-            param([object[]] $Varbind, [string] $SnmpVersion, [string[]] $EventCode, [bool] $NoProfile)
+            param([object[]] $Varbind, [string] $SnmpVersion, [string[]] $EventCode, [bool] $NoProfile, [bool] $IdentityOnly)
 
             $script:TestLog = [System.Collections.Generic.List[hashtable]]::new()
             Mock Write-MiraLog { $script:TestLog.Add([hashtable]$PesterBoundParameters) }
@@ -25,7 +25,7 @@ BeforeAll {
                 VendorProfile = $NoProfile ? $null : (Select-MiraVendorProfile -SysObjectId $null)
                 Scope         = Resolve-MiraScope -Subnet '198.18.1.0/24', '198.18.10.0/27' -MaxAddressCount 1024
             }
-            $result = ConvertTo-MiraSnmpDevice @parameters
+            $result = ConvertTo-MiraSnmpDevice @parameters -IdentityOnly:$IdentityOnly
             $result | Add-Member -NotePropertyName 'Log' -NotePropertyValue $script:TestLog.ToArray() -PassThru
         }
     }
@@ -77,6 +77,14 @@ Describe 'ConvertTo-MiraSnmpDevice with a switch' {
         $device.Reachability.Snmp | Should-BeTrue
         $device.Reachability.SnmpVersion | Should-Be 'V2c'
         $device.LastSeen | Should-BeNull
+    }
+
+    It 'leaves out the interfaces with -IdentityOnly, because they have only a MAC address then, and keeps every alias' {
+        $identity = (Get-TestSnmpDevice -Varbind ((Get-MiraTestSnmpFixture -Name 'switch') + (Get-MiraTestSnmpFixture -Name 'lldp')) -IdentityOnly).Device
+
+        Should-BeCollection -Actual $identity.Interfaces -Expected @()
+        Should-BeCollection -Actual $identity.Aliases -Expected $device.Aliases
+        Should-BeCollection -Actual $identity.MacAddresses -Expected $device.MacAddresses
     }
 
     It 'lists its addresses, subnets and MAC addresses' {

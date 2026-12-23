@@ -277,6 +277,10 @@
         Message     = 'SNMP credential ''{0}'' has no privacy password, so its SNMPv3 traffic is not encrypted (AuthNoPriv).'
         Remediation = 'Anyone who can capture the traffic can read what the devices answer. Add -PrivacyProtocol and -PrivacyPassword if the devices support it.'
     }
+    SNMP_SAME_DEVICE      = @{
+        Message     = '{0} is another address of the device at {1}, so MIRA does not read all of its tables again.'
+        Remediation = 'No action is needed. Both list each other''s address and the same MAC address. The scan has one device with the data of both.'
+    }
     SNMP_STARTED          = @{
         Message     = 'The SNMP step started. Addresses: {0}. Credentials to try: {1}.'
         Remediation = 'No action is needed. Every extra credential adds a request to each address that does not answer, so use as few as possible.'

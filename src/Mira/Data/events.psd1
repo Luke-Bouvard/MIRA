@@ -24,6 +24,8 @@
     SNMP_DECODE_ERROR           = 'Warning'
     SNMP_DEVICE_BUDGET_EXCEEDED = 'Warning'
     SNMP_NO_PRIVACY             = 'Warning'
+    # One per further address of a device. It explains why that address has less data (decision 2026-12-23).
+    SNMP_SAME_DEVICE            = 'Debug'
     SNMP_STARTED                = 'Information'
     # Per address and credential. Most hosts that answer ping run no SNMP (decision 2026-12-22).
     SNMP_TIMEOUT                = 'Debug'

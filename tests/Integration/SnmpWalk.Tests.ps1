@@ -47,6 +47,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             printer1 = '198.18.1.14'
             server1  = '198.18.1.15'
             types1   = '198.18.1.17'
+            # One router on two addresses.
+            router1a = '198.18.1.19'
+            router1b = '198.18.1.20'
         }
         $script:unassigned = '198.18.1.200'
         $script:malformed = '198.18.1.18'
@@ -249,11 +252,24 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         $selected = Join-Path -Path $v2cFolder -ChildPath $hash
         $null = New-Item -ItemType Directory -Path $cache, $selected, $v3Folder
         Set-Content -LiteralPath (Join-Path -Path $v2cFolder -ChildPath "$communityText.snmprec") -Value '1.3.6.1.2.1.1.5.0|4|unmapped-endpoint'
+        # The router lists both addresses as its own, and the second one in its ARP table, as routers
+        # do. snmpsim needs the lines in the order of the OIDs.
+        $deviceFile['router1a'] = $deviceFile['router1b'] = Join-Path -Path $labPath -ChildPath 'router1.snmprec'
+        Set-Content -LiteralPath $deviceFile['router1a'] -Value @(
+            '1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.32473.1.9'
+            '1.3.6.1.2.1.1.5.0|4|router1'
+            '1.3.6.1.2.1.2.2.1.2.1|4|Gi0/1'
+            '1.3.6.1.2.1.2.2.1.6.1|4x|020000000901'
+            '1.3.6.1.2.1.4.1.0|2|1'
+            "1.3.6.1.2.1.4.20.1.1.$($address['router1a'])|64|$($address['router1a'])"
+            "1.3.6.1.2.1.4.20.1.1.$($address['router1b'])|64|$($address['router1b'])"
+            "1.3.6.1.2.1.4.35.1.4.1.1.4.$($address['router1b'])|4x|020000000901"
+        )
         $responderArguments = [System.Collections.Generic.List[string]]::new()
         $responderArguments.AddRange([string[]]@("--cache-dir=$cache", "--logging-method=file:$(Join-Path -Path $labPath -ChildPath 'responder.log')", '--log-level=error'))
         $responderArguments.AddRange([string[]]@('--v3-engine-id=auto', "--data-dir=$v2cFolder"))
         $transport = 0
-        foreach ($device in @('core1', 'dist1', 'printer1', 'types1')) {
+        foreach ($device in @('core1', 'dist1', 'printer1', 'types1', 'router1a', 'router1b')) {
             Copy-Item -LiteralPath $deviceFile[$device] -Destination (Join-Path -Path $selected -ChildPath "1.3.6.1.6.1.1.$transport.snmprec")
             $responderArguments.Add("--agent-udpv4-endpoint=$($address[$device]):1161")
             $transport++
@@ -295,7 +311,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         # Ready when every device answers a probe. The first answer can take more than 1 s (PoC 2).
         $ready = [System.Diagnostics.Stopwatch]::StartNew()
         $pending = [System.Collections.Generic.List[string]]::new()
-        $pending.AddRange([string[]]@('core1', 'dist1', 'printer1', 'types1', 'server1'))
+        $pending.AddRange([string[]]@('core1', 'dist1', 'printer1', 'types1', 'router1a', 'router1b', 'server1'))
         while ($pending.Count -gt 0) {
             if ($ready.Elapsed.TotalSeconds -gt 120 -or $responder.HasExited) {
                 throw "The lab did not get ready: $($pending -join ', ') did not answer."
@@ -698,36 +714,58 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
     }
 
     Context 'The SNMP provider' {
+        BeforeAll {
+            # Runs the provider on these addresses, with a v2c and a v3 credential.
+            function Invoke-TestLabProvider {
+                param([string[]] $Address, [bool] $Parallel)
+                foreach ($entry in $Address) {
+                    Assert-TestLabAddress -Address $entry
+                }
+                [hashtable] $arguments = @{ Address = $Address; SnmpCredential = @($v2c, $v3); Parallel = $Parallel }
+                $run = InModuleScope $MiraModuleName -Parameters $arguments {
+                    param([string[]] $Address, [pscustomobject[]] $SnmpCredential, [bool] $Parallel)
+                    $config = Get-MiraConfiguration
+                    $config['Snmp']['Port'] = 1161
+                    $config['Parallel'] = $Parallel
+                    [hashtable] $contextParameters = @{
+                        ScanId         = '20261223T120000Z-5a5a5a5a'
+                        Config         = $config
+                        LogQueue       = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+                        SnmpCredential = $SnmpCredential
+                        Scope          = Resolve-MiraScope -Subnet '198.18.1.0/24' -MaxAddressCount 256
+                    }
+                    $context = New-MiraScanContext @contextParameters
+                    [object[]] $devices = @(Invoke-MiraSnmpProvider -Target (New-MiraTarget -Address $Address -Source 'Icmp') -Context $context)
+                    [pscustomobject]@{
+                        Devices = @($devices | Sort-Object -Property PrimaryIp)
+                        Entries = $context.LogQueue.ToArray()
+                    }
+                }
+                $allEntries.AddRange([hashtable[]]@($run.Entries))
+                $allResults.AddRange([object[]]@($run.Devices))
+                $run
+            }
+        }
+
+        It 'reads a router in full once, and recognizes its second address in the next pass' {
+            $run = Invoke-TestLabProvider -Address $address['router1a'] -Parallel $true
+
+            [object[]] $devices = @($run.Devices | Where-Object { 'Snmp' -cin $_.Sources })
+            Should-BeCollection -Actual @($devices.PrimaryIp) -Expected @($address['router1a'], $address['router1b'])
+            Should-BeCollection -Actual @($devices.Name) -Expected @('router1', 'router1')
+            Should-BeCollection -Actual @($devices[0].Interfaces.Description) -Expected @('Gi0/1')
+            Should-BeCollection -Actual @($devices[1].Interfaces) -Expected @()
+            Should-BeCollection -Actual $devices[1].Aliases -Expected $devices[0].Aliases
+            foreach ($device in $devices) { Should-BeCollection -Actual $device.Errors -Expected @() }
+        }
+
         It 'reads each device with the credential that works, with Parallel <Parallel>' -ForEach @(
             @{ Parallel = $false }
             @{ Parallel = $true }
         ) {
             [string[]] $targets = @($address['core1'], $address['dist1'], $address['server1'], $unassigned)
-            foreach ($entry in $targets) {
-                Assert-TestLabAddress -Address $entry
-            }
-            [hashtable] $arguments = @{ Address = $targets; SnmpCredential = @($v2c, $v3); Parallel = $Parallel }
-            $run = InModuleScope $MiraModuleName -Parameters $arguments {
-                param([string[]] $Address, [pscustomobject[]] $SnmpCredential, [bool] $Parallel)
-                $config = Get-MiraConfiguration
-                $config['Snmp']['Port'] = 1161
-                $config['Parallel'] = $Parallel
-                [hashtable] $contextParameters = @{
-                    ScanId         = '20261223T120000Z-5a5a5a5a'
-                    Config         = $config
-                    LogQueue       = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
-                    SnmpCredential = $SnmpCredential
-                    Scope          = Resolve-MiraScope -Subnet '198.18.1.0/24' -MaxAddressCount 256
-                }
-                $context = New-MiraScanContext @contextParameters
-                [object[]] $devices = @(Invoke-MiraSnmpProvider -Target (New-MiraTarget -Address $Address -Source 'Icmp') -Context $context)
-                [pscustomobject]@{
-                    Devices = @($devices | Sort-Object -Property PrimaryIp)
-                    Entries = $context.LogQueue.ToArray()
-                }
-            }
-            $allEntries.AddRange([hashtable[]]@($run.Entries))
-            $allResults.AddRange([object[]]@($run.Devices))
+
+            $run = Invoke-TestLabProvider -Address $targets -Parallel $Parallel
 
             Should-BeCollection -Actual @($run.Devices.Name) -Expected @('core1', 'dist1', 'server1')
             Should-BeCollection -Actual @($run.Devices.VendorProfile) -Expected @('generic', 'generic', 'netsnmp')

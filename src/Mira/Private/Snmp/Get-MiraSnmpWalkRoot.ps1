@@ -7,10 +7,13 @@ function Get-MiraSnmpWalkRoot {
         The SNMP provider reads a device in steps, because what to read depends on what the device
         already said (plan section 5.6):
         1. the system group and ipForwarding, with the OIDs of generic.json;
-        2. every other object of the vendor profile that belongs to that sysObjectID, and its extra
-           walks. The order is identity first and the ARP table last, so a device that reaches a
-           limit loses the least important data. Only a device that forwards has its ARP table read;
-        3. the old ARP table (ipNetToMediaTable), when the new one (ipNetToPhysicalTable) has no
+        2. the identity: its addresses, MAC addresses, bridge address and LLDP chassis id, with the
+           OIDs of its vendor profile. They tell whether MIRA already reads the device on another
+           address (Find-MiraSnmpKnownDevice);
+        3. every other object of the vendor profile, and its extra walks. The order is the most
+           important first and the ARP table last, so a device that reaches a limit loses the least
+           important data. Only a device that forwards has its ARP table read;
+        4. the old ARP table (ipNetToMediaTable), when the new one (ipNetToPhysicalTable) has no
            IPv4 entry (decision 2026-12-23).
 
         An OID that an earlier walk covers is left out. A walk returns what comes after its root, so
@@ -64,16 +67,6 @@ function Get-MiraSnmpWalkRoot {
         return '1.3.6.1.2.1.1', '1.3.6.1.2.1.4.1'
     }
 
-    [string[]] $physical = @('ipNetToPhysicalPhysAddress', 'ipNetToPhysicalType', 'ipNetToPhysicalState')
-    [string[]] $media = @('ipNetToMediaPhysAddress', 'ipNetToMediaNetAddress', 'ipNetToMediaType')
-    # The most important objects first. A name that is not in a group is walked after these groups.
-    [string[]] $groups = @('sys', 'ipForwarding', 'dot1d', 'lldpLocChassis', 'lldpLocSys', 'ipAdEnt', 'entPhysical', 'if', 'lldpLocPort', 'lldpRem')
-    [string[]] $names = @($Oid.Keys | Sort-Object | Where-Object -FilterScript { $_ -cnotin $physical -and $_ -cnotin $media })
-    [string[]] $wanted = @(
-        foreach ($group in $groups) { $names | Where-Object -FilterScript { $_.StartsWith($group, [System.StringComparison]::Ordinal) } }
-        $names
-    ) | Select-Object -Unique
-
     # A walk of an OID also reads everything below it.
     [scriptblock] $testCovered = {
         param([string] $Root, [string[]] $Earlier)
@@ -84,6 +77,26 @@ function Get-MiraSnmpWalkRoot {
         }
         $false
     }
+
+    [string[]] $identity = @(
+        foreach ($name in @('dot1dBaseBridgeAddress', 'lldpLocChassisIdSubtype', 'lldpLocChassisId', 'ipAdEntAddr', 'ifPhysAddress')) {
+            [string] $root = $Oid[$name] -creplace '\.0\z'
+            if (-not (& $testCovered -Root $root -Earlier $Walked)) { $root }
+        }
+    )
+    if ($identity.Count -gt 0) {
+        return $identity
+    }
+
+    [string[]] $physical = @('ipNetToPhysicalPhysAddress', 'ipNetToPhysicalType', 'ipNetToPhysicalState')
+    [string[]] $media = @('ipNetToMediaPhysAddress', 'ipNetToMediaNetAddress', 'ipNetToMediaType')
+    # The most important objects first. A name that is not in a group is walked after these groups.
+    [string[]] $groups = @('sys', 'ipForwarding', 'dot1d', 'lldpLocChassis', 'lldpLocSys', 'ipAdEnt', 'entPhysical', 'if', 'lldpLocPort', 'lldpRem')
+    [string[]] $names = @($Oid.Keys | Sort-Object | Where-Object -FilterScript { $_ -cnotin $physical -and $_ -cnotin $media })
+    [string[]] $wanted = @(
+        foreach ($group in $groups) { $names | Where-Object -FilterScript { $_.StartsWith($group, [System.StringComparison]::Ordinal) } }
+        $names
+    ) | Select-Object -Unique
 
     # Untyped: $true, $false or $null, which a device gives when it has no ipForwarding.
     $forwards = (ConvertFrom-MiraSnmpSystem -Varbind $Varbind -Oid $Oid).IpForwarding

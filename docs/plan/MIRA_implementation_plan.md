@@ -691,22 +691,29 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 
 **SHA-1 with AES-192 or AES-256.** These keys are longer than the 20 bytes SHA-1 gives, so the agent extends the key, in one of two incompatible ways: Reeder (used by Cisco; Net-SNMP `AES192C` and `AES256C`) or Blumenthal (Net-SNMP `AES192` and `AES256`). SharpSnmpLib implements Reeder only (PoC 1, confirmed in the source of 12.5.8 and 12.5.9). Against a Blumenthal agent the pair fails with `usmStatsDecryptionErrors`. MIRA allows the pair anyway. Refusing it would gain no security, because the extra key bytes derive from the same 20 bytes either way, and it would block Reeder agents, where the pair works. The `SNMP_AUTH_FAILED` remediation names this case. The docs and the `New-MiraSnmpCredential` help recommend SHA-256 or longer: those digests need no key extension, so they work with both kinds of agent.
 
-**Vendor profiles** (`Data/vendors/*.json`, validated against `vendor-profile.v1.schema.json` at load):
+**Vendor profiles** (`Data/vendors/*.json`, validated against `vendor-profile.v1.schema.json` at load). Adding a vendor is adding one file. An example for a vendor that does not exist:
 
 ```json
 {
   "schemaVersion": 1,
-  "name": "netsnmp",
-  "match": { "sysObjectIdPrefixes": ["1.3.6.1.4.1.8072."] },
+  "name": "example",
+  "match": { "sysObjectIdPrefixes": ["1.3.6.1.4.1.32473."] },
   "priority": 10,
-  "extraWalks": [],
+  "extraWalks": ["1.3.6.1.4.1.32473.9"],
   "fields": {
-    "Model": { "sysDescrRegex": "^Linux\\s+\\S+\\s+(?<value>\\S+)" }
-  }
+    "Model": { "sysDescrRegex": "^Example (?<value>[^,]+)," }
+  },
+  "oids": { "entPhysicalModelName": "1.3.6.1.4.1.32473.2.1" }
 }
 ```
 
-`generic.json` (priority 0) matches everything and defines the standard-MIB behaviour. Its `oids` section holds the OIDs of Appendix A by name, for example `"sysName": "1.3.6.1.2.1.1.5.0"`: a scalar with its `.0`, a table column without an index. The parsers get that section as a parameter. P3.2 creates the file with the OIDs it needs, P3.3 and P3.4 add theirs, and P3.5 adds the schema, the loader and the selection. The profile with the highest priority whose prefix matches `sysObjectID` wins. Adding a vendor is adding one file. An invalid profile is skipped with `VENDOR_PROFILE_INVALID` and does not stop the module from loading.
+* **Required** are `schemaVersion`, `name`, `match` and `priority`. The name is the file name without `.json`.
+* **`generic.json`** defines the standard-MIB behaviour. It has priority 0 and an empty `sysObjectIdPrefixes`, so it matches every device. No other profile may have an empty list.
+* **OIDs.** The `oids` section of `generic.json` holds the OIDs of Appendix A that code reads, by name, for example `"sysName": "1.3.6.1.2.1.1.5.0"`: a scalar with its `.0`, a table column without an index. A task that reads a new OID adds it. The `oids` of another profile replace those of `generic.json` by name or add to them, so a vendor file lists only what differs. The parsers get the result as a parameter.
+* **Selection.** A prefix matches whole numbers of the `sysObjectID`: `1.3.6.1.4.1.8072.` does not match `1.3.6.1.4.1.80721.1`. Of the profiles that match, the one with the highest priority wins, then the one with the longest matching prefix, then the first name in alphabetical order.
+* **Model.** The regex runs on `sysDescr` only when ENTITY-MIB gives no model, and its group `value` is the model. `sysDescr` is untrusted, so the regex runs in the .NET mode without backtracking and stops after one second. Lookarounds and backreferences do not work in that mode and make the profile invalid. A regex that reaches the limit gives no model, with `VENDOR_PROFILE_INVALID` (case `SlowRegex`).
+* **`netsnmp.json`** (prefix `1.3.6.1.4.1.8072.`, priority 10) has no `Model`. The `sysDescr` of a Linux host holds the kernel release, so every kernel update would show as a changed model (§5.8).
+* **Invalid files.** An invalid profile is skipped with `VENDOR_PROFILE_INVALID`, which names the file and the first problem, and does not stop the module from loading. When `generic.json` is missing or invalid, no profile is loaded, because the others build on its OIDs, and MIRA cannot read devices over SNMP. A missing `Data/vendors` folder, or a schema that is missing or damaged, does stop the module from loading: `Test-Json` reports every file as valid when it cannot read the schema.
 
 ### 5.7 Storage and the storage contract
 
@@ -1329,7 +1336,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
 | P3.5 | Vendor profiles: schema (with the `oids` section, §5.6), loader, selection, the rest of `generic.json` (started in P3.2), `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
-| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, data limits, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DATA_LIMIT_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a device over a data limit keeps the data already read (§5.6); a chassis id that §5.4 excludes gives no alias; pass 2 starts after pass 1 has finished on every device, and probes an address that two routers list, or one router with several MAC addresses, once (§5.6); a target that never answered (a probe timeout or an unreachable address) gives no SNMP device and is logged only (§5.6); a v3 device that answered the engine discovery but not the probe GET gives a device with `SNMP_TIMEOUT` in its `Errors`, because the discovery report is evidence of a host (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here |
+| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, data limits, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DATA_LIMIT_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a device over a data limit keeps the data already read (§5.6); a chassis id that §5.4 excludes gives no alias; pass 2 starts after pass 1 has finished on every device, and probes an address that two routers list, or one router with several MAC addresses, once (§5.6); a target that never answered (a probe timeout or an unreachable address) gives no SNMP device and is logged only (§5.6); a v3 device that answered the engine discovery but not the probe GET gives a device with `SNMP_TIMEOUT` in its `Errors`, because the discovery report is evidence of a host (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here; the system group is read with the OIDs of `generic.json`, then the vendor profile is selected and logged as `VENDOR_PROFILE_SELECTED`, whose level is decided here; the case that no profile is loaded is handled (§5.6) |
 
 ### Phase 4: Lab generator and first integration test
 
@@ -1438,7 +1445,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 
 ### N3. Port map
 
-* Walk `dot1dBasePortIfIndex` (BRIDGE-MIB) and `dot1qTpFdbPort` (Q-BRIDGE-MIB), falling back to `dot1dTpFdbPort`.
+* Walk `dot1dBasePortIfIndex` (BRIDGE-MIB) and `dot1qTpFdbPort` (Q-BRIDGE-MIB), falling back to `dot1dTpFdbPort`. Add these three OIDs to `generic.json` (§5.6).
 * A port is an uplink when it has an LLDP neighbor or carries more MACs than `PortMap.UplinkMacThreshold` (default 5). Uplink entries are ignored.
 * Endpoint links `Kind = 'Access'` replace the subnet-node attachment for endpoints with a known port. Levels: endpoint below its access switch.
 * Tests: lab topology extended with FDB tables; unit tests for uplink detection.
@@ -1524,7 +1531,7 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | lldpRemTable | 1.0.8802.1.1.2.1.4.1.1 | `.4` chassisIdSubtype, `.5` chassisId, `.6` portIdSubtype, `.7` portId, `.8` portDesc, `.9` sysName, `.12` sysCapEnabled |
 | lldpRemManAddrTable | 1.0.8802.1.1.2.1.4.2 | Management address of neighbors (informational, never auto-scanned) |
 
-LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridge, 3 wlanAccessPoint, 4 router, 5 telephone, 6 docsisCableDevice, 7 stationOnly. Bit 0 is the most significant bit of the first octet. Verify all OIDs against the MIB files during P3 and keep them in `Data/vendors/generic.json`, not in code. The LLDP OIDs above are the classic LLDP-MIB, which most devices still offer; devices may also or only offer LLDP-V2-MIB (see §12).
+LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridge, 3 wlanAccessPoint, 4 router, 5 telephone, 6 docsisCableDevice, 7 stationOnly. Bit 0 is the most significant bit of the first octet. Verify all OIDs against the MIB files during P3 and keep those that MIRA reads in `Data/vendors/generic.json`, not in code. The N3 OIDs come with N3, and `lldpRemManAddrTable` stays out, because nothing reads it. The LLDP OIDs above are the classic LLDP-MIB, which most devices still offer; devices may also or only offer LLDP-V2-MIB (see §12).
 
 ## Appendix B: Event codes (initial catalog)
 
@@ -1536,7 +1543,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
 | ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
 | SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_NO_PRIVACY` (Warning), `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT` (Debug), `SNMP_UNREACHABLE` (Debug), `SNMP_AUTH_FAILED` (Warning), `SNMP_WALK_PARTIAL` (Warning), `SNMP_DEVICE_BUDGET_EXCEEDED` (Warning), `SNMP_DATA_LIMIT_EXCEEDED` (Warning), `SNMP_DECODE_ERROR` (Warning), `SNMP_LIBRARY_MISSING` |
-| Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
+| Vendor | `VENDOR_PROFILE_INVALID` (Warning), `VENDOR_PROFILE_SELECTED` |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |
 | Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED`, `STORAGE_ROOT_EXPOSED` (Warning), `STORAGE_FOLDER_UNSAFE` (Error) |

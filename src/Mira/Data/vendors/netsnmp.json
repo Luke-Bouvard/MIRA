@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "name": "netsnmp",
+  "match": { "sysObjectIdPrefixes": ["1.3.6.1.4.1.8072."] },
+  "priority": 10,
+  "extraWalks": [],
+  "fields": {}
+}

@@ -2,6 +2,10 @@
 [hashtable] $script:MiraEventCatalog = @{}
 [hashtable] $script:MiraStrings = @{}
 
+# The valid vendor profiles of Data/vendors (plan section 5.6), generic first, also loaded by
+# Initialize-MiraModule. Select-MiraVendorProfile picks the one for a device.
+[pscustomobject[]] $script:MiraVendorProfiles = @()
+
 # The providers of the module, in the order of the scan (plan section 5.1), registered by
 # Initialize-MiraModule. One entry per file in Providers/, added by the task that brings the
 # provider. A provider entry is data about a function, so it lives in this one list, where the run
@@ -14,7 +18,7 @@
 function Initialize-MiraModule {
     <#
     .SYNOPSIS
-        Loads the event catalog and the user-facing texts of the module.
+        Loads the event catalog, the user-facing texts, the providers and the vendor profiles.
 
     .DESCRIPTION
         The development loader Mira.psm1 and the merged root module of the build call this function
@@ -23,13 +27,15 @@ function Initialize-MiraModule {
         Mira.Strings.psd1 in the folder of the current UI culture, with Import-LocalizedData. When
         that culture and its parent cultures have no strings file, it loads the en-US file. Then it
         registers every provider of $script:MiraProviderList, in the order of the scan, with
-        Register-MiraProvider into a new registry, so a second run gives the same registry. Later
-        tasks add vendor profiles and storage registration here.
+        Register-MiraProvider into a new registry, so a second run gives the same registry. Last, it
+        loads the vendor profiles of Data/vendors with Import-MiraVendorProfile. A later task adds
+        storage registration here.
 
-        Both files are read as PowerShell data files: they hold only constant values and nothing in
-        them runs. The function sends nothing over the network and writes no file. When a file is
-        missing or not valid, or a registration fails, it fails and the tables and the provider
-        registry loaded before stay as they were.
+        The first two files are read as PowerShell data files: they hold only constant values and
+        nothing in them runs. The function sends nothing over the network and writes no file. When
+        one of them, the folder of the profiles or their schema is missing or not valid, or a
+        registration fails, it fails and everything loaded before stays as it was. A vendor profile
+        that is not valid is only skipped, with a VENDOR_PROFILE_INVALID warning.
 
     .PARAMETER ModuleBase
         The folder that holds Data/ and the culture folders. The default is the folder of the module.
@@ -70,19 +76,30 @@ function Initialize-MiraModule {
         Import-LocalizedData @stringsParameters -UICulture 'en-US'
     }
 
+    [hashtable] $vendorParameters = @{
+        Path       = Join-Path -Path $ModuleBase -ChildPath 'Data' -AdditionalChildPath 'vendors'
+        SchemaPath = Join-Path -Path $ModuleBase -ChildPath 'Data' -AdditionalChildPath 'schema', 'vendor-profile.v1.schema.json'
+    }
+
     # Providers (plan section 5.6, decision 2026-12-21): a new run fills a new registry. When a
-    # registration fails, the registry of before is put back, so nothing changes.
+    # registration fails, or the vendor profiles cannot be loaded, everything of before is put back,
+    # so nothing changes. The catalog and the strings are in place before the profiles are loaded,
+    # because an invalid profile is logged.
     [System.Collections.Generic.Dictionary[string, object]] $previousProviders = $script:MiraProviders
+    [hashtable] $previousCatalog = $script:MiraEventCatalog
+    [hashtable] $previousStrings = $script:MiraStrings
     $script:MiraProviders = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $script:MiraEventCatalog = $catalog
+    $script:MiraStrings = $strings
     try {
         foreach ($provider in $script:MiraProviderList) {
             Register-MiraProvider @provider
         }
+        $script:MiraVendorProfiles = @(Import-MiraVendorProfile @vendorParameters)
     } catch {
         $script:MiraProviders = $previousProviders
+        $script:MiraEventCatalog = $previousCatalog
+        $script:MiraStrings = $previousStrings
         throw
     }
-
-    $script:MiraEventCatalog = $catalog
-    $script:MiraStrings = $strings
 }

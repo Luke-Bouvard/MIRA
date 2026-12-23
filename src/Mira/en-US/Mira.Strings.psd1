@@ -331,6 +331,31 @@
         Message     = 'The router {0} knows hosts outside the scope of the scan. Number of ARP entries ignored: {1}.'
         Remediation = 'This is normal: MIRA never contacts these addresses. To scan such a host, add its subnet to -Subnet or remove it from -Exclude, if you may scan it.'
     }
+    VENDOR_PROFILE_INVALID = @{
+        Message     = 'The vendor profile ''{0}'' is not valid: {1}'
+        Remediation = 'MIRA skips this profile and loads the others. Correct the file, or install MIRA again if you did not change it. Without a valid generic.json, MIRA uses no profile at all and cannot read devices over SNMP.'
+        Cases       = @{
+            NameMismatch   = @{
+                Message = 'The vendor profile ''{0}'' is not valid: its name is ''{1}'', and must be the file name without .json.'
+            }
+            GenericIncomplete = @{
+                Message = 'The vendor profile ''{0}'' is not valid: generic.json is for every device, so it has priority 0, an empty sysObjectIdPrefixes and an oids section with OIDs.'
+            }
+            NoPrefix       = @{
+                Message = 'The vendor profile ''{0}'' is not valid: sysObjectIdPrefixes is empty, and only generic.json may match every device.'
+            }
+            BadOid         = @{
+                Message = 'The vendor profile ''{0}'' is not valid: ''{1}'' is not an OID that SNMP can use.'
+            }
+            NoValueGroup   = @{
+                Message = 'The vendor profile ''{0}'' is not valid: the regular expression ''{1}'' has no group named ''value''.'
+            }
+            SlowRegex      = @{
+                Message     = 'The regular expression for the model in the vendor profile ''{0}'' took longer than {1} s on the description of a device, so the device has no model.'
+                Remediation = 'Make the expression simpler. Repeats inside repeats, such as ([a-z]{{1,90}}){{1,90}}, are slow.'
+            }
+        }
+    }
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
         Remediation = 'Use an id that Get-MiraScan shows.'

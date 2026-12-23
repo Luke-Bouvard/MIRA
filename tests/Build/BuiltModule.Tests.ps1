@@ -58,6 +58,15 @@ Describe 'Built module in out/' {
         Should-BeCollection -Actual $registered -Expected $expected
     }
 
+    It 'loaded every vendor profile of the source from its own Data folder' {
+        $vendorFolder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Data/vendors"
+        $expected = [string[]]@(Get-ChildItem -LiteralPath $vendorFolder -Filter '*.json' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+
+        $loaded = [string[]]@(InModuleScope $MiraModuleName { $script:MiraVendorProfiles | ForEach-Object -Process { $_.Name } } | Sort-Object)
+
+        Should-BeCollection -Actual $loaded -Expected $expected
+    }
+
     It 'reads the default configuration from its own Data folder' {
         $config = InModuleScope $MiraModuleName { Get-MiraConfiguration }
 
@@ -136,6 +145,9 @@ Describe 'Built module in out/' {
         @{ RelativePath = 'lib/SharpSnmpLib.dll' }
         @{ RelativePath = 'Data/defaults.psd1' }
         @{ RelativePath = 'Data/events.psd1' }
+        @{ RelativePath = 'Data/schema/vendor-profile.v1.schema.json' }
+        @{ RelativePath = 'Data/vendors/generic.json' }
+        @{ RelativePath = 'Data/vendors/netsnmp.json' }
         @{ RelativePath = 'en-US/Mira.Strings.psd1' }
         @{ RelativePath = 'Formats/Mira.format.ps1xml' }
         @{ RelativePath = 'Data/report/vendor/vis-network.min.js' }

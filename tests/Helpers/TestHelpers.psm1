@@ -140,19 +140,21 @@ function New-MiraTestVarbind {
 function Invoke-MiraTestSnmpParser {
     <#
     .SYNOPSIS
-        Runs an SNMP parser of the module on varbinds, with the OIDs of generic.json.
+        Runs an SNMP parser of the module on varbinds, with the OIDs of generic.json. Parameter holds
+        the other parameters of the parser.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)] [string] $Name,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Varbind
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Varbind,
+        [hashtable] $Parameter = @{}
     )
 
     & (Get-Module -Name (Get-MiraTestModuleName)) {
         param($Command, $Parameters)
         & $Command @Parameters
-    } $Name @{ Varbind = $Varbind; Oid = (Get-MiraTestSnmpOid) }
+    } $Name (@{ Varbind = $Varbind; Oid = (Get-MiraTestSnmpOid) } + $Parameter)
 }
 
 function Get-MiraTestErrorMessage {

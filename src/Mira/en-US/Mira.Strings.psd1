@@ -327,6 +327,10 @@
             }
         }
     }
+    TARGET_OUT_OF_SCOPE   = @{
+        Message     = 'The router {0} knows hosts outside the scope of the scan. Number of ARP entries ignored: {1}.'
+        Remediation = 'This is normal: MIRA never contacts these addresses. To scan such a host, add its subnet to -Subnet or remove it from -Exclude, if you may scan it.'
+    }
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
         Remediation = 'Use an id that Get-MiraScan shows.'

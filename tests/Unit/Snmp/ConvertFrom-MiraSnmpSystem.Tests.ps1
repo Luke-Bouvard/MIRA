@@ -119,7 +119,7 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
 }
 
 Describe 'The SNMP fixtures and OIDs' {
-    It 'holds the UTF-8 text of the hex bytes in every OctetString of <_>.json' -ForEach @('switch', 'legacy', 'odd-values', 'lldp', 'lldp-odd-values') {
+    It 'holds the UTF-8 text of the hex bytes in every OctetString of <_>.json' -ForEach @('switch', 'legacy', 'odd-values', 'lldp', 'lldp-odd-values', 'router-arp', 'router-arp-legacy') {
         $strings = @(Get-MiraTestSnmpFixture -Name $_ | ForEach-Object { $_ } | Where-Object -Property Type -EQ -Value 'OctetString')
 
         $strings.Count | Should-BeGreaterThan 0

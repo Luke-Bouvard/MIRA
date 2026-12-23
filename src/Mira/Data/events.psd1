@@ -28,4 +28,6 @@
     SNMP_WALK_PARTIAL           = 'Warning'
     STORAGE_FOLDER_UNSAFE       = 'Error'
     STORAGE_ROOT_EXPOSED        = 'Warning'
+    # One per router. A router normally knows hosts outside the scope (decision 2026-12-23).
+    TARGET_OUT_OF_SCOPE         = 'Information'
 }

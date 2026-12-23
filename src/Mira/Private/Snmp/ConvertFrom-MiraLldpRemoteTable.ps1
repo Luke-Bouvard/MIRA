@@ -13,7 +13,8 @@ function ConvertFrom-MiraLldpRemoteTable {
 
         The index of lldpRemTable is timeMark.localPortNum.index. A row with another index is left out
         and counted under lldpRemIndex. Rows that differ only in the time mark are the same neighbor,
-        seen at different times: each value comes from the newest row that has it.
+        seen at different times: each value comes from the newest row that has it, and an id and its
+        subtype always come from the same row.
 
         The local port comes from lldpLocPortTable (decision 2026-12-23). LocalPortNum is a number of
         LLDP, not an ifIndex (plan section 5.5). The MIB allows 1 to 4096, but some devices use their
@@ -83,14 +84,25 @@ function ConvertFrom-MiraLldpRemoteTable {
     )
 
     # The rows of one neighbor follow each other from old to new, so a newer value replaces an older one.
+    # An id takes its subtype along, also when that is missing: with the subtype of an older row, the
+    # six letters of a name would read as a MAC address.
+    [hashtable] $subtypeOfId = @{ lldpRemChassisId = 'lldpRemChassisIdSubtype'; lldpRemPortId = 'lldpRemPortIdSubtype' }
     [System.Collections.Specialized.OrderedDictionary] $neighbors = [ordered]@{}
     foreach ($row in ($rows | Sort-Object -Property PortNumber, RemoteIndex, TimeMark)) {
         [string] $key = "$($row.PortNumber).$($row.RemoteIndex)"
         if (-not $neighbors.Contains($key)) {
             $neighbors[$key] = [pscustomobject]@{ PortNumber = $row.PortNumber; Values = @{} }
         }
+        [hashtable] $joined = $neighbors[$key].Values
         foreach ($column in $row.Values.Keys) {
-            $neighbors[$key].Values[$column] = $row.Values[$column]
+            if ($column -cnotin $subtypeOfId.Values) {
+                $joined[$column] = $row.Values[$column]
+            }
+        }
+        foreach ($idColumn in $subtypeOfId.Keys) {
+            if ($row.Values.ContainsKey($idColumn) -or -not $joined.ContainsKey($idColumn)) {
+                $joined[$subtypeOfId[$idColumn]] = $row.Values[$subtypeOfId[$idColumn]]
+            }
         }
     }
 

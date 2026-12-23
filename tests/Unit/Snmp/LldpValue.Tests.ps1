@@ -60,6 +60,10 @@ Describe 'ConvertFrom-MiraLldpId' {
         @{ Kind = 'Chassis'; Subtype = 7; Case = 'bytes that are not UTF-8'; Hex = '5AFC72696368'; Expected = '5afc72696368' }
         @{ Kind = 'Chassis'; Subtype = 7; Case = 'text with a control character'; Hex = '611B62'; Expected = '611b62' }
         @{ Kind = 'Chassis'; Subtype = 7; Case = 'text with a NUL byte inside'; Hex = '610062'; Expected = '610062' }
+        @{ Kind = 'Port'; Subtype = 7; Case = 'only a tab'; Hex = '09'; Expected = '09' }
+        @{ Kind = 'Port'; Subtype = 7; Case = 'a line feed and a NUL byte'; Hex = '0A00'; Expected = '0a00' }
+        @{ Kind = 'Port'; Subtype = 7; Case = 'the control character U+0085'; Hex = 'C285'; Expected = 'c285' }
+        @{ Kind = 'Port'; Subtype = 7; Case = 'only FF bytes'; Hex = 'FF'; Expected = 'ff' }
     ) {
         $result = Read-TestLldpId -Kind $Kind -Subtype $Subtype -Hex $Hex
 
@@ -76,7 +80,7 @@ Describe 'ConvertFrom-MiraLldpId' {
         $second.Id | Should-Be 'fd01'
     }
 
-    It 'treats <Case> as a missing id, without a decode error' -ForEach @(
+    It 'treats <Case> as a missing chassis id, without a decode error' -ForEach @(
         @{ Case = 'no bytes'; Hex = '' }
         @{ Case = 'only NUL bytes'; Hex = '0000' }
         @{ Case = 'only spaces'; Hex = '202020' }
@@ -135,6 +139,7 @@ Describe 'ConvertFrom-MiraLldpId' {
         Should-BeCollection -Actual $longest.Errors -Expected @()
         $tooLong.Id | Should-BeNull
         Should-BeCollection -Actual @($tooLong.Errors.Column) -Expected @('id')
+        $tooLong.Errors[0].Value | Should-Be "$('a' * 64)..."
     }
 }
 

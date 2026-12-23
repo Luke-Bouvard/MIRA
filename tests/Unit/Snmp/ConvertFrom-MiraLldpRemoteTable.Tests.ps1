@@ -56,7 +56,7 @@ Describe 'ConvertFrom-MiraLldpRemoteTable with fixtures' {
         Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
             '||||4|00005e0053a3|||||'
             '1||port 1||4|00005e0053a1|7|0001|||'
-            '1||port 1|||blade 2|7||||Other+Repeater+Bridge+WlanAccessPoint+Router+Telephone+DocsisCableDevice+StationOnly'
+            '1||port 1|||blade 2|7|ffff|||Other+Repeater+Bridge+WlanAccessPoint+Router+Telephone+DocsisCableDevice+StationOnly'
             "2||||4|||||Z$([char]0xFFFD)rich|"
             '5||||4|00005e0053a5||||new name|'
         )
@@ -130,6 +130,40 @@ Describe 'ConvertFrom-MiraLldpRemoteTable' {
         )
 
         Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('1||||||||port|new|')
+    }
+
+    It 'never reads an id with the subtype of an older row' {
+        # The neighbor changes while the walk is between the columns: 737769746368 is the text switch.
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraLldpRemoteTable' -Varbind @(
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.4.100.1.1' -Type 'Integer32' -Text '4'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.5.200.1.1' -Text 'switch'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.6.100.1.1' -Type 'Integer32' -Text '3'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.7.200.1.1' -Text 'port-1'
+        )
+
+        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('1|||||switch||port-1|||')
+        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+    }
+
+    It 'keeps an id with its own subtype when a newer row has only a subtype' {
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraLldpRemoteTable' -Varbind @(
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.4.100.1.1' -Type 'Integer32' -Text '4'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.5.100.1.1' -Hex '00005E0053A5'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.4.200.1.1' -Type 'Integer32' -Text '7'
+        )
+
+        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('1||||4|00005e0053a5|||||')
+    }
+
+    It 'takes the id and the subtype of the newest of two complete rows' {
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraLldpRemoteTable' -Varbind @(
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.4.100.1.1' -Type 'Integer32' -Text '4'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.5.100.1.1' -Hex '00005E0053A5'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.4.200.1.1' -Type 'Integer32' -Text '7'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.4.1.1.5.200.1.1' -Text 'switch'
+        )
+
+        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('1||||7|switch|||||')
     }
 
     It 'keeps neighbors with the same index on two ports apart' {

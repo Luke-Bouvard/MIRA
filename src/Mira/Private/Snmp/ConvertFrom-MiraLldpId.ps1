@@ -15,8 +15,13 @@ function ConvertFrom-MiraLldpId {
           device, and replacement characters would make different ids equal, so that two devices
           could be merged (decision 2026-12-23).
 
-        An id that is empty, only spaces or only FF bytes counts as missing. NUL bytes at the end of a
-        text are removed. The MIB allows 255 bytes: a longer id gives $null and a decode error.
+        An id that is empty or only spaces counts as missing, and so does a chassis id of only FF
+        bytes, which several devices with an unset id could share. A port id of FF bytes can be a
+        binary port number, so it is kept. NUL bytes at the end of a text are removed. The MIB allows
+        255 bytes: a longer id gives $null and a decode error.
+
+        The function keeps every address, also all zeros, multicast MAC addresses and 0.0.0.0. The
+        identity code decides which ids it uses (plan section 5.4).
 
         A subtype that is missing or not in the MIB is $null, the second with a decode error. The id
         is then read as text or bytes.
@@ -85,7 +90,14 @@ function ConvertFrom-MiraLldpId {
     # Both lists have seven subtypes, but not in the same order.
     [int] $macSubtype = ($Kind -ceq 'Chassis') ? 4 : 3
     [int] $networkSubtype = ($Kind -ceq 'Chassis') ? 5 : 4
-    [System.Nullable[int]] $subtype = ConvertFrom-MiraSnmpNumber -Varbind $SubtypeVarbind -Column $SubtypeColumn -Minimum 1 -Maximum 7 -DecodeError $DecodeError
+    [hashtable] $subtypeParameters = @{
+        Varbind     = $SubtypeVarbind
+        Column      = $SubtypeColumn
+        Minimum     = 1
+        Maximum     = 7
+        DecodeError = $DecodeError
+    }
+    [System.Nullable[int]] $subtype = ConvertFrom-MiraSnmpNumber @subtypeParameters
     [pscustomobject] $result = [pscustomobject]@{ Subtype = $subtype; Id = $null }
 
     if ($null -eq $IdVarbind) {
@@ -111,7 +123,10 @@ function ConvertFrom-MiraLldpId {
 
     # Untyped: $null means that the id has no text.
     $text = ConvertFrom-MiraSnmpText -Varbind $IdVarbind
-    if ([string]::IsNullOrWhiteSpace($text) -or $hex -cmatch '\A(?:FF)+(?:00)*\z') {
+    # Not IsNullOrWhiteSpace: that also drops a tab or a line feed, which can be a binary id. Length, because
+    # -eq '' ignores control characters.
+    [bool] $isBlank = $null -eq $text -or $text.Trim([char]' ').Length -eq 0
+    if ($isBlank -or ($Kind -ceq 'Chassis' -and $hex -cmatch '\A(?:FF)+(?:00)*\z')) {
         return $result
     }
     # Bytes that are not valid UTF-8 became U+FFFD in the text, so they do not come back the same.

@@ -244,6 +244,12 @@
     SNMP_DECODE_ERROR     = @{
         Message     = 'The answer of {0} to an SNMP request cannot be read: {1} ({2})'
         Remediation = 'Another service than an SNMP agent may use UDP port {3} of the device, or its agent has a fault. Check the device, or exclude it from the scan. MIRA does not retry this error.'
+        Cases       = @{
+            Value = @{
+                Message     = '{0} sent a value for {1} that MIRA cannot use: ''{2}''. Number of such values: {3}.'
+                Remediation = 'MIRA treats these values as unknown and keeps the other data of the device. The SNMP agent of the device may have a fault: check for a firmware update.'
+            }
+        }
     }
     SNMP_DEVICE_BUDGET_EXCEEDED = @{
         Message     = 'The SNMP walks of {0} used up the time budget of {1} s. Skipped walks: {2}.'

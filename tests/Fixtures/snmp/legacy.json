@@ -1,0 +1,10 @@
+[
+  { "Oid": "1.3.6.1.2.1.1.1.0", "Type": "OctetString", "Text": "Old print server", "Hex": "4F6C64207072696E7420736572766572" },
+  { "Oid": "1.3.6.1.2.1.1.2.0", "Type": "ObjectIdentifier", "Text": "1.3.6.1.4.1.32473.9", "Hex": null },
+  { "Oid": "1.3.6.1.2.1.1.3.0", "Type": "TimeTicks", "Text": "99", "Hex": null },
+  { "Oid": "1.3.6.1.2.1.2.2.1.2.1", "Type": "OctetString", "Text": "eth0", "Hex": "65746830" },
+  { "Oid": "1.3.6.1.2.1.2.2.1.3.1", "Type": "Integer32", "Text": "6", "Hex": null },
+  { "Oid": "1.3.6.1.2.1.2.2.1.8.1", "Type": "Integer32", "Text": "1", "Hex": null },
+  { "Oid": "1.3.6.1.2.1.4.1.0", "Type": "Integer32", "Text": "2", "Hex": null },
+  { "Oid": "1.3.6.1.2.1.4.20.1.2.198.18.12.7", "Type": "Integer32", "Text": "1", "Hex": null }
+]

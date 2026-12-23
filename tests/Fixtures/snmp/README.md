@@ -1,0 +1,11 @@
+# SNMP fixtures
+
+Each file is a list of varbinds in the shape that the `SnmpWalk` worker returns (plan §5.6): `Oid`, `Type`, `Text` and `Hex`. For an `OctetString`, `Text` is the UTF-8 text of the bytes in `Hex`. A test checks that.
+
+The files are written by hand, not captured. They use lab addresses (`198.18.0.0/15`), documentation MAC addresses (RFC 7042) and the example enterprise number 32473 (RFC 5612). The exporter of P4.5 can add recordings from the lab.
+
+| File | Device |
+|---|---|
+| `switch.json` | A stack of two switches with every table: system group, ifTable, ifXTable, ipAddrTable, bridge address and ENTITY-MIB. It also holds columns that MIRA does not read. |
+| `legacy.json` | An old print server with few objects: no ifXTable, no ENTITY-MIB, no bridge address, and missing columns in ifTable and ipAddrTable. |
+| `odd-values.json` | A device with values that are hard to read: text that is not UTF-8 or is cut off inside a character, NUL bytes at the end, a MAC address sent as text, an 8-byte link-layer address, statuses and types outside their lists, a blank serial number of `FF` bytes and a model of only spaces. |

@@ -87,6 +87,74 @@ function Import-MiraBuiltModule {
     $PSCmdlet.SessionState.PSVariable.Set('MiraModuleName', $name)
 }
 
+function Get-MiraTestSnmpFixture {
+    <#
+    .SYNOPSIS
+        Returns the varbinds of a file in tests/Fixtures/snmp, in the shape the SnmpWalk worker returns.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)] [string] $Name)
+
+    $path = Join-Path -Path $script:RepositoryRoot -ChildPath "tests/Fixtures/snmp/$Name.json"
+    , @(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json)
+}
+
+function Get-MiraTestSnmpOid {
+    <#
+    .SYNOPSIS
+        Returns the oids section of Data/vendors/generic.json: the table that the SNMP parsers take.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $path = Join-Path -Path $script:RepositoryRoot -ChildPath "src/$(Get-MiraTestModuleName)/Data/vendors/generic.json"
+    (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable)['oids']
+}
+
+function New-MiraTestVarbind {
+    <#
+    .SYNOPSIS
+        Builds one varbind as the SnmpWalk worker returns it. Give Text, or Hex for an OctetString.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding(DefaultParameterSetName = 'Text')]
+    [OutputType([pscustomobject])]
+    param(
+        [string] $Oid = '1.3.6.1.2.1.1.1.0',
+        [string] $Type = 'OctetString',
+        [Parameter(ParameterSetName = 'Text')] [string] $Text = '',
+        [Parameter(Mandatory, ParameterSetName = 'Hex')] [AllowEmptyString()] [string] $Hex
+    )
+
+    $bytes = if ($PSCmdlet.ParameterSetName -eq 'Hex') { [byte[]][System.Convert]::FromHexString($Hex) } else { [System.Text.Encoding]::UTF8.GetBytes($Text) }
+    [pscustomobject]@{
+        Oid  = $Oid
+        Type = $Type
+        Text = [System.Text.Encoding]::UTF8.GetString([byte[]]@($bytes))
+        Hex  = ($Type -eq 'OctetString') ? [System.Convert]::ToHexString([byte[]]@($bytes)) : $null
+    }
+}
+
+function Invoke-MiraTestSnmpParser {
+    <#
+    .SYNOPSIS
+        Runs an SNMP parser of the module on varbinds, with the OIDs of generic.json.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $Name,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Varbind
+    )
+
+    & (Get-Module -Name (Get-MiraTestModuleName)) {
+        param($Command, $Parameters)
+        & $Command @Parameters
+    } $Name @{ Varbind = $Varbind; Oid = (Get-MiraTestSnmpOid) }
+}
+
 function Get-MiraTestErrorMessage {
     <#
     .SYNOPSIS

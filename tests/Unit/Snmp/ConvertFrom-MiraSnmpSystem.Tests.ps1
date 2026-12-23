@@ -7,7 +7,7 @@ BeforeAll {
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
     $script:properties = @(
-        'Description', 'SysObjectId', 'UptimeSeconds', 'Contact', 'Name', 'Location', 'Capabilities', 'IpForwarding', 'BaseMacAddress', 'DecodeErrors'
+        'Description', 'SysObjectId', 'UptimeSeconds', 'Contact', 'Name', 'Location', 'Capabilities', 'HasServices', 'IpForwarding', 'BaseMacAddress', 'DecodeErrors'
     )
 }
 
@@ -73,7 +73,14 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
 
         Should-BeCollection -Actual @($system.PSObject.Properties.Name) -Expected $script:properties
         $system.IpForwarding | Should-BeNull
+        $system.HasServices | Should-BeFalse
         Should-BeCollection -Actual $system.DecodeErrors -Expected @()
+    }
+
+    It 'says that the device sent sysServices, also when the value names no layer' {
+        $varbind = New-MiraTestVarbind -Oid '1.3.6.1.2.1.1.7.0' -Type 'Integer32' -Text '72'
+
+        (Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind).HasServices | Should-BeTrue
     }
 
     It 'turns sysServices <Value> into <Expected>' -ForEach @(

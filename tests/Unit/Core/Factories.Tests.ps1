@@ -16,8 +16,8 @@ Describe 'New-MiraDevice' {
 
         $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
         Should-BeCollection -Actual @($device.PSObject.Properties.Name) -Expected @(
-            'Id', 'Aliases', 'DisplayName', 'Name', 'PrimaryIp', 'IpAddresses', 'MacAddresses', 'ChassisId', 'ChassisIdSubtype',
-            'SysObjectId', 'Description', 'Model', 'SerialNumber', 'Location', 'Contact', 'UptimeSeconds', 'Role', 'Capabilities',
+            'Id', 'Aliases', 'DisplayName', 'Name', 'PrimaryIp', 'IpAddresses', 'Subnets', 'MacAddresses', 'ChassisId',
+            'ChassisIdSubtype', 'SysObjectId', 'Description', 'Model', 'SerialNumber', 'Location', 'Contact', 'UptimeSeconds', 'Role', 'Capabilities',
             'Interfaces', 'LldpNeighbors', 'Level', 'LevelName', 'Reachability', 'VendorProfile', 'Sources', 'Errors', 'LastSeen'
         )
         Should-BeCollection -Actual @($device.Reachability.PSObject.Properties.Name) -Expected @('Icmp', 'Snmp', 'SnmpVersion', 'RoundTripMs')
@@ -45,6 +45,7 @@ Describe 'New-MiraDevice' {
 
     It 'keeps <Property> an array without items, with one item and with $null' -ForEach @(
         @{ Property = 'IpAddresses'; Parameter = 'IpAddress'; Value = '198.18.10.5' }
+        @{ Property = 'Subnets'; Parameter = 'Subnet'; Value = '198.18.10.0/24' }
         @{ Property = 'MacAddresses'; Parameter = 'MacAddress'; Value = '00a0c9123456' }
         @{ Property = 'Capabilities'; Parameter = 'Capability'; Value = 'Bridge' }
         @{ Property = 'Errors'; Parameter = 'EventCode'; Value = 'SNMP_TIMEOUT' }
@@ -114,6 +115,19 @@ Describe 'New-MiraDevice' {
         $json.Contains('"Errors":[]') | Should-BeTrue
     }
 
+    It 'refuses the subnet <Value>' -ForEach @(
+        @{ Value = '198.18.10.0' }
+        @{ Value = '198.18.10.0/33' }
+        @{ Value = "198.18.10.0/24`n" }
+    ) {
+        {
+            InModuleScope $MiraModuleName -Parameters @{ Value = $Value } {
+                param($Value)
+                New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Snmp' -Subnet $Value
+            }
+        } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+    }
+
     It 'puts every given value in its property' {
         $device = InModuleScope $MiraModuleName {
             $parameters = @{
@@ -122,6 +136,7 @@ Describe 'New-MiraDevice' {
                 Name             = 'sw-core-01'
                 PrimaryIp        = '198.18.0.1'
                 IpAddress        = '198.18.0.1', '198.18.1.1'
+                Subnet           = '198.18.0.0/24', '198.18.1.0/24'
                 MacAddress       = '00a0c9123456', '00a0c9123457'
                 ChassisId        = 'rack 4'
                 ChassisIdSubtype = 7
@@ -156,6 +171,7 @@ Describe 'New-MiraDevice' {
         $device.Name | Should-Be 'sw-core-01'
         $device.PrimaryIp | Should-Be '198.18.0.1'
         Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.0.1', '198.18.1.1')
+        Should-BeCollection -Actual $device.Subnets -Expected @('198.18.0.0/24', '198.18.1.0/24')
         Should-BeCollection -Actual $device.MacAddresses -Expected @('00a0c9123456', '00a0c9123457')
         $device.ChassisId | Should-Be 'rack 4'
         $device.ChassisIdSubtype | Should-Be 7

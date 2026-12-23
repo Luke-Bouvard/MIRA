@@ -10,6 +10,8 @@ function ConvertFrom-MiraSnmpSystem {
         * UptimeSeconds: sysUpTime in whole seconds;
         * Capabilities: the layers of sysServices by the names that LLDP uses. Layer 1 is Repeater,
           layer 2 Bridge and layer 3 Router. The other layers give nothing (decision 2026-12-23);
+        * HasServices: $true when the device gave a usable sysServices, also one without any of
+          these layers. Such a device is a host, and one without sysServices is unknown;
         * IpForwarding: $true when ipForwarding is 1 (forwarding), $false when it is 2;
         * BaseMacAddress: dot1dBaseBridgeAddress as 12 lowercase hexadecimal characters;
         * DecodeErrors: one entry per object whose value cannot be read (Add-MiraSnmpDecodeError).
@@ -112,6 +114,7 @@ function ConvertFrom-MiraSnmpSystem {
         Name           = ConvertFrom-MiraSnmpText -Varbind $values['sysName']
         Location       = ConvertFrom-MiraSnmpText -Varbind $values['sysLocation']
         Capabilities   = $capabilities
+        HasServices    = $null -ne $services
         IpForwarding   = ($null -eq $forwarding) ? $null : ($forwarding -eq 1)
         BaseMacAddress = $baseMac
         DecodeErrors   = [object[]]@($decodeErrors.Values)

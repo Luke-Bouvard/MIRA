@@ -14,8 +14,12 @@ function Get-MiraSnmpIdentity {
         addresses is compared once per address, and the parsers log what they cannot read:
         ConvertTo-MiraSnmpDevice does that once, when it builds the device.
 
-        MAC addresses that several devices can share are in the set too. Find-MiraSnmpKnownDevice
-        leaves them out.
+        MAC addresses that several devices can share are left out (Test-MiraIdentityMacAddress).
+
+        A hostile device can list 100 000 of each, so the sets are limited, and comparing them stays
+        fast. The function keeps the first 256 MAC addresses in sorted order: a device gives the same
+        ones on each of its addresses, and one is enough to recognize it. A device that lists more
+        than 4096 addresses of its own gets empty sets, so it is not compared at all.
 
     .PARAMETER Varbind
         What the device returned so far.
@@ -47,6 +51,9 @@ function Get-MiraSnmpIdentity {
         [System.Collections.IDictionary] $Oid
     )
 
+    [int] $maximumMacAddresses = 256
+    [int] $maximumIpAddresses = 4096
+
     [string] $addressPrefix = "$($Oid['ipAdEntAddr'])."
     [string] $macPrefix = "$($Oid['ifPhysAddress'])."
     [string] $baseOid = $Oid['dot1dBaseBridgeAddress']
@@ -75,10 +82,23 @@ function Get-MiraSnmpIdentity {
     }
 
     $macAddresses = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if ($ipAddresses.Count -gt $maximumIpAddresses) {
+        $ipAddresses.Clear()
+        $candidates.Clear()
+    }
+    $sorted = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($hex in $candidates) {
         # Six bytes. An interface without a MAC address has none, and InfiniBand has 20.
         if ($hex.Length -eq 12) {
-            $null = $macAddresses.Add($hex.ToLowerInvariant())
+            $null = $sorted.Add($hex.ToLowerInvariant())
+        }
+    }
+    foreach ($mac in $sorted) {
+        if ($macAddresses.Count -eq $maximumMacAddresses) {
+            break
+        }
+        if (Test-MiraIdentityMacAddress -Value $mac) {
+            $null = $macAddresses.Add($mac)
         }
     }
 

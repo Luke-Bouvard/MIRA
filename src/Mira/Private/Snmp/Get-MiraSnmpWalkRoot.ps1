@@ -9,7 +9,8 @@ function Get-MiraSnmpWalkRoot {
         1. the system group and ipForwarding, with the OIDs of generic.json;
         2. the identity: its addresses, MAC addresses, bridge address and LLDP chassis id, with the
            OIDs of its vendor profile. They tell whether MIRA already reads the device on another
-           address (Find-MiraSnmpKnownDevice);
+           address (Find-MiraSnmpKnownDevice). The LLDP capabilities come along, so that each
+           address of the device gets the same Role;
         3. every other object of the vendor profile, and its extra walks. The order is the most
            important first and the ARP table last, so a device that reaches a limit loses the least
            important data. Only a device that forwards has its ARP table read;
@@ -78,8 +79,11 @@ function Get-MiraSnmpWalkRoot {
         $false
     }
 
+    [string[]] $identityNames = @(
+        'dot1dBaseBridgeAddress', 'lldpLocChassisIdSubtype', 'lldpLocChassisId', 'lldpLocSysCapEnabled', 'ipAdEntAddr', 'ifPhysAddress'
+    )
     [string[]] $identity = @(
-        foreach ($name in @('dot1dBaseBridgeAddress', 'lldpLocChassisIdSubtype', 'lldpLocChassisId', 'ipAdEntAddr', 'ifPhysAddress')) {
+        foreach ($name in $identityNames) {
             [string] $root = $Oid[$name] -creplace '\.0\z'
             if (-not (& $testCovered -Root $root -Earlier $Walked)) { $root }
         }

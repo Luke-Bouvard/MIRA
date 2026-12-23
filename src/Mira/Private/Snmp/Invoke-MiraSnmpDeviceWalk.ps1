@@ -202,11 +202,18 @@ function Invoke-MiraSnmpDeviceWalk {
             # Not $address: the block of the pipeline above declares that one in this scope.
             [string] $contacted = $state.Address
             if ($null -eq $state.Known) {
-                $state.Known = Find-MiraSnmpKnownDevice -Address $contacted -Identity $state.Identity -KnownDevice $KnownDevice
+                [hashtable] $findParameters = @{
+                    Address        = $contacted
+                    SnmpCredential = $state.Credential
+                    Identity       = $state.Identity
+                    KnownDevice    = $KnownDevice
+                }
+                $state.Known = Find-MiraSnmpKnownDevice @findParameters
             }
             if ($null -eq $state.Known) {
                 $state.Known = [pscustomobject]@{
                     Address    = $contacted
+                    Credential = $state.Credential
                     Identity   = $state.Identity
                     IsReading  = $false
                     IsComplete = $false

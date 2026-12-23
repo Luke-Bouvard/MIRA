@@ -454,6 +454,38 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
         Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
     }
 
+    It 'reads a router in full when a fake device on one of its addresses answers another credential first' {
+        # The fake one answers any SNMPv2c community and copies the identity of the router.
+        [hashtable] $runParameters = @{
+            Network        = @{
+                '198.18.10.1' = @{ Varbinds = Get-TestRouter -Own $own -Arp @(); Accepts = @('open') }
+                '198.18.10.2' = @{ Varbinds = Get-TestRouter -Own $own; Accepts = @('secure') }
+            }
+            Address        = '198.18.10.1', '198.18.10.2'
+            SnmpCredential = (Get-TestCredential -Name 'open'), (Get-TestCredential -Name 'secure' -V3)
+            Snmp           = @{ DiscoveryPasses = 1 }
+        }
+        $run = Invoke-TestSnmpProvider @runParameters
+
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1', '198.18.10.2')
+        Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.9')
+    }
+
+    It 'gives each address of a router the same role, also when only its LLDP capabilities show that it routes' {
+        # Layers 4 and 7 in sysServices, as Net-SNMP sends, and the capabilities Bridge and Router.
+        $varbinds = @(
+            Get-TestRouter -Own $own
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.1.7.0' -Type 'Integer32' -Text '72'
+            New-MiraTestVarbind -Oid '1.0.8802.1.1.2.1.3.6.0' -Hex '2800'
+        )
+        [hashtable] $network = @{ '198.18.10.1' = @{ Varbinds = $varbinds }; '198.18.10.2' = @{ Varbinds = $varbinds } }
+
+        $run = Invoke-TestSnmpProvider -Network $network -Address '198.18.10.1', '198.18.10.2' -Snmp @{ DiscoveryPasses = 1 }
+
+        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+        Should-BeCollection -Actual @($run.Snmp.Role) -Expected @('Router', 'Router')
+    }
+
     It 'reads both devices in full when they share addresses but no MAC address, as two firewalls do' {
         [hashtable] $network = @{
             '198.18.10.1' = @{ Varbinds = Get-TestRouter -Own $own }

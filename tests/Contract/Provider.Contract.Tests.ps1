@@ -61,12 +61,16 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
         }
 
         [hashtable] $runParameters = @{
-            Fixture    = $script:fixture
-            Subnet     = $script:scopeSubnet
-            OutOfScope = $script:outOfScope
+            Fixture     = $script:fixture
+            Subnet      = $script:scopeSubnet
+            OutOfScope  = $script:outOfScope
+            ContextData = @{}
+        }
+        if ($script:fixture.ContainsKey('SnmpCredential')) {
+            $runParameters.ContextData['SnmpCredential'] = @(& $script:fixture.SnmpCredential)
         }
         $script:runs = InModuleScope $MiraModuleName -Parameters $runParameters {
-            param($Fixture, $Subnet, $OutOfScope)
+            param($Fixture, $Subnet, $OutOfScope, $ContextData)
 
             $script:ContractWorker = $Fixture['Worker']
             $script:ContractNeighbor = $Fixture['LocalNeighbor']
@@ -101,7 +105,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
                 }
                 $config['Parallel'] = $parallel
                 $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
-                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config $config -LogQueue $queue
+                $context = New-MiraScanContext -ScanId '20261221T120000Z-c0ffee00' -Config $config -LogQueue $queue @ContextData
                 $context.Scope = Resolve-MiraScope -Subnet $Subnet -MaxAddressCount 256
                 $targets = @(
                     New-MiraTarget -Address @(foreach ($number in 0..7) { "198.18.10.$number" }) -Source 'Scope'
@@ -166,11 +170,18 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             }
         }
 
-        It 'puts <Name> in the Sources of every device and gives it at least one alias' {
-            foreach ($device in $script:devices) {
-                $Name -cin $device.Sources | Should-BeTrue
-                @($device.Aliases).Count -gt 0 | Should-BeTrue
-            }
+        It 'gives every device only sources that the fixture names, at least <Name>, and at least one alias' {
+            [string[]] $allowed = $script:fixture.ContainsKey('Sources') ? $script:fixture.Sources : @($Name)
+            [string[]] $used = @(
+                foreach ($device in $script:devices) {
+                    @($device.Sources).Count -gt 0 | Should-BeTrue
+                    @($device.Aliases).Count -gt 0 | Should-BeTrue
+                    $device.Sources
+                }
+            )
+
+            $Name -cin $allowed | Should-BeTrue
+            Should-BeCollection -Actual @($used | Sort-Object -Unique) -Expected @($allowed | Sort-Object)
         }
 
         It 'leaves LastSeen empty, because the merge step sets it from the time of the scan' {

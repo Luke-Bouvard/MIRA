@@ -664,6 +664,55 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         }
     }
 
+    Context 'The SNMP provider' {
+        It 'reads each device with the credential that works, with Parallel <Parallel>' -ForEach @(
+            @{ Parallel = $false }
+            @{ Parallel = $true }
+        ) {
+            [string[]] $targets = @($address['core1'], $address['dist1'], $address['server1'], $unassigned)
+            foreach ($entry in $targets) {
+                Assert-TestLabAddress -Address $entry
+            }
+            [hashtable] $arguments = @{ Address = $targets; SnmpCredential = @($v2c, $v3); Parallel = $Parallel }
+            $run = InModuleScope $MiraModuleName -Parameters $arguments {
+                param([string[]] $Address, [pscustomobject[]] $SnmpCredential, [bool] $Parallel)
+                $config = Get-MiraConfiguration
+                $config['Snmp']['Port'] = 1161
+                $config['Parallel'] = $Parallel
+                [hashtable] $contextParameters = @{
+                    ScanId         = '20261223T120000Z-5a5a5a5a'
+                    Config         = $config
+                    LogQueue       = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+                    SnmpCredential = $SnmpCredential
+                    Scope          = Resolve-MiraScope -Subnet '198.18.1.0/24' -MaxAddressCount 256
+                }
+                $context = New-MiraScanContext @contextParameters
+                [object[]] $devices = @(Invoke-MiraSnmpProvider -Target (New-MiraTarget -Address $Address -Source 'Icmp') -Context $context)
+                [pscustomobject]@{
+                    Devices = @($devices | Sort-Object -Property PrimaryIp)
+                    Entries = $context.LogQueue.ToArray()
+                }
+            }
+            $allEntries.AddRange([hashtable[]]@($run.Entries))
+            $allResults.AddRange([object[]]@($run.Devices))
+
+            Should-BeCollection -Actual @($run.Devices.Name) -Expected @('core1', 'dist1', 'server1')
+            Should-BeCollection -Actual @($run.Devices.VendorProfile) -Expected @('generic', 'generic', 'netsnmp')
+            Should-BeCollection -Actual @($run.Devices | ForEach-Object { $_.Reachability.SnmpVersion }) -Expected @('V2c', 'V2c', 'V3')
+            foreach ($device in $run.Devices) {
+                Should-BeCollection -Actual $device.Errors -Expected @()
+                "ip:$($device.PrimaryIp)" -cin $device.Aliases | Should-BeTrue
+            }
+            $core = $run.Devices[0]
+            Should-BeCollection -Actual $core.Subnets -Expected @('198.18.1.0/24')
+            @($core.Interfaces).Count -gt 0 | Should-BeTrue
+            @($core.LldpNeighbors).Count -gt 0 | Should-BeTrue
+            $core.Role | Should-Be 'Switch'
+            # The address without a host is only logged, once: this machine has no route to it.
+            Should-BeCollection -Actual @($run.Entries | Where-Object { $_.Target -eq $unassigned } | ForEach-Object { $_.EventCode }) -Expected @('SNMP_UNREACHABLE')
+        }
+    }
+
     Context 'Encoding' {
         It 'sends a community outside ASCII as UTF-8' {
             # e-acute as a code point, so the file stays ASCII.

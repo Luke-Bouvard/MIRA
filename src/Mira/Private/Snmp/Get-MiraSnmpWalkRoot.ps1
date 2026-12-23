@@ -83,10 +83,19 @@ function Get-MiraSnmpWalkRoot {
             foreach ($name in $physical) { $Oid[$name] }
             # The index is ifIndex, the address type (1 for IPv4), the length and the address.
             [string[]] $physicalRoots = @(foreach ($name in $physical) { $Oid[$name] })
-            [bool] $isWalked = @($physicalRoots | Where-Object -FilterScript { $_ -cin $Walked }).Count -gt 0
-            [string] $pattern = '\A(?:{0})\.[0-9]+\.1\.4\.' -f (@($physicalRoots | ForEach-Object -Process { [regex]::Escape($_) }) -join '|')
-            if ($isWalked -and @($Varbind | Where-Object -FilterScript { $_.Oid -cmatch $pattern }).Count -eq 0) {
-                foreach ($name in $media) { $Oid[$name] }
+            if (@($physicalRoots | Where-Object -FilterScript { $_ -cin $Walked }).Count -gt 0) {
+                [string] $pattern = '\A(?:{0})\.[0-9]+\.1\.4\.' -f (@($physicalRoots | ForEach-Object -Process { [regex]::Escape($_) }) -join '|')
+                [bool] $hasIpv4Entry = $false
+                # Stops at the first entry: a large router has tens of thousands.
+                foreach ($item in $Varbind) {
+                    if ($item.Oid -cmatch $pattern) {
+                        $hasIpv4Entry = $true
+                        break
+                    }
+                }
+                if (-not $hasIpv4Entry) {
+                    foreach ($name in $media) { $Oid[$name] }
+                }
             }
         }
     )

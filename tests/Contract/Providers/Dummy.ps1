@@ -3,6 +3,9 @@
 #
 # Every provider has one fixture file here. The suite dot-sources it and reads:
 # * Name: the registered provider name, also the source its devices carry.
+# * Sources (optional): the sources its devices may carry, when there are more than its name. The SNMP
+#   provider also returns the hosts of router ARP tables, with only RouterArp (decision 2026-12-23).
+# * SnmpCredential (optional): a script block that returns the credentials for the scan context.
 # * Setup (optional): runs in the module scope before the suite. Only the dummy needs it, because
 #   the module does not register it. Real providers are registered by Initialize-MiraModule.
 # * Config: settings merged over the defaults for the scan context, so the suite can see that the

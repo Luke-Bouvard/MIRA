@@ -393,12 +393,12 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 | `ChassisIdSubtype` | int | LLDP subtype (4 = MAC, 7 = local, ...) |
 | `SysObjectId` | string | |
 | `Description` | string | `sysDescr` |
-| `Model` | string | ENTITY-MIB chassis model, else vendor profile regex on `sysDescr` |
-| `SerialNumber` | string | ENTITY-MIB chassis serial |
+| `Model` | string | ENTITY-MIB chassis model (see below), else vendor profile regex on `sysDescr` |
+| `SerialNumber` | string | ENTITY-MIB chassis serial (see below) |
 | `Location`, `Contact` | string | `sysLocation`, `sysContact` |
 | `UptimeSeconds` | long | From `sysUpTime` (TimeTicks / 100) |
 | `Role` | string | `Router`, `Switch`, `Host`, `Unmanaged` (LLDP placeholder, never contacted), `Unknown`. `Router` requires `ipForwarding = 1` **and** a layer 3 signal (`sysServices` bit or LLDP router capability), because Linux hosts with Docker also forward |
-| `Capabilities` | string[] | From `sysServices` and LLDP capabilities |
+| `Capabilities` | string[] | From `sysServices` and LLDP capabilities, with the same names. `sysServices` gives `Repeater` (layer 1), `Bridge` (layer 2) and `Router` (layer 3); its other layers give nothing |
 | `Interfaces` | `Mira.Interface[]` | |
 | `LldpNeighbors` | object[] | Raw neighbor entries, resolved into links in phase 6 |
 | `Level` | int? | 0 core, 1 distribution, 2 access, 3+ endpoint, `$null` if flat |
@@ -409,11 +409,15 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 | `Errors` | string[] | Event codes that hit this device in this scan |
 | `LastSeen` | string | ISO 8601 UTC: the start of the scan that saw the device. `Merge-MiraDevice` sets it (§5.4); partial devices of providers leave it `$null` |
 
+* **Chassis.** A switch stack can list several chassis (class 3) in ENTITY-MIB. The one with the lowest `entPhysicalIndex` that has a model or a serial number gives both values, so they always belong together. A value that is empty, only spaces or only `FF` bytes (a memory chip that was never filled) counts as missing. Spaces at the end are removed.
+* **Values that cannot be read.** Any number or address from SNMP that cannot be read or is out of range becomes `$null`, with one `SNMP_DECODE_ERROR` per device and column. The one exception is an interface address (`MacAddress` below). For text, see "Text from devices" in §5.6.
+
 **`Mira.Interface`**: `IfIndex`, `Name` (`ifName`), `Description` (`ifDescr`), `Alias` (`ifAlias`), `Type` (`ifType`), `MacAddress`, `SpeedMbps` (`ifHighSpeed`), `AdminStatus`, `OperStatus`.
 
 * `Type` is the ifType number, 1 or higher. An unfamiliar number is kept, because IANA keeps adding types.
 * The statuses are names, because RFC 2863 fixes both lists. `AdminStatus`: `Up`, `Down`, `Testing`. `OperStatus`: the same three, `Unknown`, `Dormant`, `NotPresent`, `LowerLayerDown`.
 * A value the device did not give is `$null`, never `Unknown`, which is an answer of the device. A status outside its list and a `Type` below 1 also become `$null`, with one `SNMP_DECODE_ERROR` per device and column.
+* `MacAddress` is `$null` for an `ifPhysAddress` that is not a MAC address. RFC 2863 leaves the format to the type of interface, and IP over InfiniBand has 20 bytes, so this gives `SNMP_DECODE_ERROR` only on Ethernet interfaces (`Type` 6). The bridge address must always be a MAC address, so there it always does.
 
 **`Mira.Link`**: `Id`, `SourceId`, `SourcePort`, `TargetId`, `TargetPort`, `Kind` (`Lldp` or `Subnet`), `Discovered` (event source).
 
@@ -649,6 +653,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * **Malformed replies.** For a reply it cannot read, the library throws many types: `SnmpException`, `InvalidCastException`, `ArgumentException` and `IndexOutOfRangeException` among them. One faulty device must not end the scan, so every statement that reads a reply runs under a last, untyped `catch`. It is not retried. The probe and the v3 setup end as `SNMP_DECODE_ERROR`, a walk as `SNMP_WALK_PARTIAL`, both with the exception type and message.
 * **Work items.** `New-MiraSnmpWorkItem` (`Private/Snmp`) is the one place that builds them, for a probe or for walks of a list of roots. An item holds one address and one credential, so the provider tries several credentials with one probe item each.
 * **Worker output** is one plain object per item: `Address`, `Mode` (`Probe` or `Walk`), `Responded`, `Varbinds`, `Errors` (event codes, each once) and `IncompleteRoots` (the roots that failed or were skipped). `Responded` is true when anything answered, also a discovery report, an error status or a malformed reply. A varbind is `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled. For `OctetString`, `Text` is `ToString([System.Text.Encoding]::UTF8)`, because `ToString()` decodes ASCII and turns every other character into `?`, and `Hex` is `ToHexString()` (upper case, no separators). For `TimeTicks`, `Text` is `ToUInt32()` in hundredths of a second, because `ToString()` gives a `TimeSpan` text. Other types use `ToString()`.
+* **Text from devices.** SNMP does not send the encoding of a text. The parsers use the UTF-8 text of the worker, so bytes that are not valid UTF-8 stay `�`: MIRA does not guess another encoding. NUL bytes at the end are removed. Text of more than 4096 characters is cut there and ends in `...`, so a faulty or hostile device cannot fill the snapshot and the report. The MIBs allow at most 255 characters, so no normal value comes near the limit.
 * Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged. Secrets and the v3 user name are sent as UTF-8, because `OctetString` built from text alone encodes ASCII and turns every other character into `?`.
 
 **SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker until P3.1 builds it:
@@ -678,7 +683,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 }
 ```
 
-`generic.json` (priority 0) matches everything and defines the standard-MIB behaviour. The profile with the highest priority whose prefix matches `sysObjectID` wins. Adding a vendor is adding one file. An invalid profile is skipped with `VENDOR_PROFILE_INVALID` and does not stop the module from loading.
+`generic.json` (priority 0) matches everything and defines the standard-MIB behaviour. Its `oids` section holds the OIDs of Appendix A by name, for example `"sysName": "1.3.6.1.2.1.1.5.0"`: a scalar with its `.0`, a table column without an index. The parsers get that section as a parameter. P3.2 creates the file with the OIDs it needs, P3.3 and P3.4 add theirs, and P3.5 adds the schema, the loader and the selection. The profile with the highest priority whose prefix matches `sysObjectID` wins. Adding a vendor is adding one file. An invalid profile is skipped with `VENDOR_PROFILE_INVALID` and does not stop the module from loading.
 
 ### 5.7 Storage and the storage contract
 
@@ -1298,7 +1303,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.2 | Parsers: system group, `sysServices`, ifTable + ifXTable join on index (type and status values as in §5.3), ipAddrTable, ipForwarding, bridge base address, ENTITY-MIB chassis (class 3) model and serial | M | Fixture tests, including missing columns and odd encodings |
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
-| P3.5 | Vendor profiles: schema, loader, selection, `generic.json`, `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
+| P3.5 | Vendor profiles: schema (with the `oids` section, §5.6), loader, selection, the rest of `generic.json` (started in P3.2), `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
 | P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a target that never answered (a probe timeout or an unreachable address) gives no SNMP device and is logged only (§5.6); a v3 device that answered the engine discovery but not the probe GET gives a device with `SNMP_TIMEOUT` in its `Errors`, because the discovery report is evidence of a host (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here |
 
 ### Phase 4: Lab generator and first integration test

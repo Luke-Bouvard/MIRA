@@ -241,6 +241,10 @@
             }
         }
     }
+    SNMP_DATA_LIMIT_EXCEEDED = @{
+        Message     = '{0} sent more SNMP data than the limit of {1} values. Walks that are not complete: {2}.'
+        Remediation = 'MIRA keeps the values up to the limit. If the device is a large router and not faulty, raise Snmp.MaxVarbindsPerDevice in mira.config.psd1.'
+    }
     SNMP_DECODE_ERROR     = @{
         Message     = 'The answer of {0} to an SNMP request cannot be read: {1} ({2})'
         Remediation = 'Another service than an SNMP agent may use UDP port {3} of the device, or its agent has a fault. Check the device, or exclude it from the scan. MIRA does not retry this error.'

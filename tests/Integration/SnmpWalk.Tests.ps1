@@ -169,17 +169,27 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             }
         }
 
-        # A stand-in for a faulty device: it answers every datagram on its address with the bytes in
-        # Reply, and keeps the requests. It listens before the first test and ends with the socket.
+        # A stand-in for a faulty device, which keeps the requests. It listens before the first test and
+        # ends with the socket. Mode tells how it answers a datagram:
+        # * Bytes: with the bytes in Reply;
+        # * Endless: with 25 varbinds under 1.3.6.1.2.1.1.9 that no request saw before, DelayMs later;
+        # * Report: with an SNMPv3 REPORT whose varbind is ReportOid, also to the engine discovery.
         Assert-TestLabAddress -Address $malformed
         if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
             Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$malformed/32", 'dev', 'mira-lab0')
             $addedAddresses.Add($malformed)
         }
-        $script:faulty = [hashtable]::Synchronized(@{ Reply = [byte[]]@(); Requests = [System.Collections.Concurrent.ConcurrentQueue[string]]::new() })
+        $script:faulty = [hashtable]::Synchronized(@{
+                Mode      = 'Bytes'
+                Reply     = [byte[]]@()
+                DelayMs   = 0
+                ReportOid = ''
+                Requests  = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+            })
         $script:faultySocket = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($malformed), 1161))
         $script:faultyShell = [powershell]::Create().AddScript({
                 param($Socket, $State)
+                [long] $counter = 0
                 while ($true) {
                     $client = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
                     try {
@@ -189,7 +199,35 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                         return
                     }
                     $State.Requests.Enqueue([System.Convert]::ToHexString($request))
-                    $null = $Socket.Send($State.Reply, $State.Reply.Length, $client)
+                    [byte[]] $answer = $State.Reply
+                    if ($State.Mode -eq 'Endless') {
+                        $message = [Lextm.SharpSnmpLib.Messaging.MessageFactory]::ParseMessages($request, [Lextm.SharpSnmpLib.Security.UserRegistry]::new())[0]
+                        $requestId = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($message).RequestId.ToInt32()
+                        $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+                        foreach ($number in 1..25) {
+                            $counter++
+                            $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new("1.3.6.1.2.1.1.9.$counter"), [Lextm.SharpSnmpLib.Integer32]::new($number)))
+                        }
+                        Start-Sleep -Milliseconds $State.DelayMs
+                        $answer = [Lextm.SharpSnmpLib.Messaging.ResponseMessage]::new($requestId, [Lextm.SharpSnmpLib.VersionCode]::V2, [Lextm.SharpSnmpLib.OctetString]::new('x'), [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list).ToBytes()
+                    } elseif ($State.Mode -eq 'Report') {
+                        # The message id is the first INTEGER after the version: 02 01 03 30 xx 02 <length> <id>.
+                        $start = [System.Convert]::ToHexString($request).IndexOf('020103') / 2 + 5
+                        $messageId = 0
+                        foreach ($byte in $request[($start + 2)..($start + 1 + $request[$start + 1])]) { $messageId = $messageId * 256 + $byte }
+                        $engineId = [Lextm.SharpSnmpLib.OctetString]::new([byte[]]@(0x80, 0, 0x7E, 0xD9, 5, 1, 2, 3, 4))
+                        $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+                        $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new($State.ReportOid), [Lextm.SharpSnmpLib.Counter32]::new([long]1)))
+                        $empty = [Lextm.SharpSnmpLib.OctetString]::Empty
+                        $answer = [Lextm.SharpSnmpLib.Messaging.ReportMessage]::new(
+                            [Lextm.SharpSnmpLib.VersionCode]::V3,
+                            [Lextm.SharpSnmpLib.Header]::new([Lextm.SharpSnmpLib.Integer32]::new($messageId), [Lextm.SharpSnmpLib.Integer32]::new(65507), [Lextm.SharpSnmpLib.Levels]0),
+                            [Lextm.SharpSnmpLib.SecurityParameters]::new($engineId, [Lextm.SharpSnmpLib.Integer32]::new(1), [Lextm.SharpSnmpLib.Integer32]::new(1), $empty, $empty, $empty),
+                            [Lextm.SharpSnmpLib.Scope]::new($engineId, $empty, [Lextm.SharpSnmpLib.ReportPdu]::new($messageId, [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list)),
+                            [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::DefaultPair,
+                            $null).ToBytes()
+                    }
+                    $null = $Socket.Send($answer, $answer.Length, $client)
                 }
             }).AddArgument($faultySocket).AddArgument($faulty)
         $null = $faultyShell.BeginInvoke()
@@ -435,7 +473,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $parallel = Invoke-TestWorker -Address $targets -SnmpCredential $v2c -Root $system, $lldpRemote -Parallel $true
 
             @($parallel.Results).Count | Should-Be 3
-            ($parallel.Results | ConvertTo-Json -Depth 5) | Should-Be ($loop.Results | ConvertTo-Json -Depth 5)
+            # Everything but the time taken.
+            ($parallel.Results | Select-Object -ExcludeProperty ElapsedMs | ConvertTo-Json -Depth 5) | Should-Be ($loop.Results | Select-Object -ExcludeProperty ElapsedMs | ConvertTo-Json -Depth 5)
         }
 
         It 'keeps the other walks and reports SNMP_WALK_PARTIAL when one walk times out after its retries' {
@@ -476,6 +515,73 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run.Entries[0].EventCode | Should-Be 'SNMP_DEVICE_BUDGET_EXCEEDED'
             Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], 3, "$hostResources, $system")
             $run.ElapsedMs | Should-BeLessThan 6000
+        }
+    }
+
+    Context 'Endless walk' {
+        BeforeEach {
+            $faulty.Mode = 'Endless'
+            $faulty.DelayMs = 0
+        }
+
+        AfterEach {
+            $faulty.Mode = 'Bytes'
+        }
+
+        It 'stops an endless walk at the data limit, keeps the varbinds and starts no further walk, with Parallel <Parallel>' -ForEach @(
+            @{ Parallel = $false }
+            @{ Parallel = $true }
+        ) {
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system, $lldpRemote -Snmp @{ MaxVarbindsPerDevice = 1010 } -Parallel $Parallel
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            @($result.Varbinds).Count | Should-Be 1010
+            @($result.Varbinds.Oid | Sort-Object -Unique).Count | Should-Be 1010
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 1010, "$system, $lldpRemote")
+        }
+
+        It 'stops an endless walk at the device budget, within one request, and drops its varbinds' {
+            $faulty.DelayMs = 100
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system, $lldpRemote -Snmp @{ DeviceTimeBudgetSeconds = 1 }
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $result.ElapsedMs | Should-BeGreaterThanOrEqual 1000
+            $result.ElapsedMs | Should-BeLessThan 3000
+        }
+    }
+
+    Context 'Report reasons that snmpsim does not send' {
+        It 'reports SNMP_AUTH_FAILED with the case <Case>, after <Requests> requests' -ForEach @(
+            @{ Case = 'UnsupportedSecLevel'; ReportOid = '1.3.6.1.6.3.15.1.1.1.0'; Requests = 2 }
+            @{ Case = 'NotInTimeWindow'; ReportOid = '1.3.6.1.6.3.15.1.1.2.0'; Requests = 4 }
+            @{ Case = 'UnknownEngineId'; ReportOid = '1.3.6.1.6.3.15.1.1.4.0'; Requests = 4 }
+        ) {
+            $faulty.Mode = 'Report'
+            $faulty.ReportOid = $ReportOid
+            $faulty.Requests.Clear()
+            try {
+                $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3
+            } finally {
+                $faulty.Mode = 'Bytes'
+            }
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].Case | Should-Be $Case
+            $faulty.Requests.Count | Should-Be $Requests
         }
     }
 

@@ -23,6 +23,7 @@ foreach ($rule in @(
         @{ Path = 'Snmp.MaxRepetitions'; Kind = 'Integer'; Minimum = 1; Maximum = 100 }
         @{ Path = 'Snmp.ThrottleLimit'; Kind = 'Integer'; Minimum = 1; Maximum = 256 }
         @{ Path = 'Snmp.DeviceTimeBudgetSeconds'; Kind = 'Integer'; Minimum = 1; Maximum = 3600 }
+        @{ Path = 'Snmp.MaxVarbindsPerDevice'; Kind = 'Integer'; Minimum = 1000; Maximum = 10000000 }
         @{ Path = 'Snmp.DiscoveryPasses'; Kind = 'Integer'; Minimum = 1; Maximum = 5 }
         @{ Path = 'Topology'; Kind = 'Section' }
         @{ Path = 'Topology.CoreDevices'; Kind = 'NameList' }

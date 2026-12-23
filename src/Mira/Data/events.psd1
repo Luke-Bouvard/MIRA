@@ -19,6 +19,7 @@
     SCOPE_TOO_LARGE             = 'Error'
     # The agent answered, so the user can act: a credential that does not match, or missing data.
     SNMP_AUTH_FAILED            = 'Warning'
+    SNMP_DATA_LIMIT_EXCEEDED    = 'Warning'
     SNMP_DECODE_ERROR           = 'Warning'
     SNMP_DEVICE_BUDGET_EXCEEDED = 'Warning'
     SNMP_NO_PRIVACY             = 'Warning'

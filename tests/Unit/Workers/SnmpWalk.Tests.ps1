@@ -16,18 +16,21 @@ BeforeAll {
     $script:privacyPassword = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-privacy'
     $script:roots = @('1.3.6.1.2.1.1', '1.0.8802.1.1.2.1.4.1.1')
 
-    # Runs the real worker through Invoke-MiraWorker on one walk item with a spent budget. Returns
-    # the results and the entries the worker queued.
+    # Runs the real worker through Invoke-MiraWorker on one walk item with a spent budget: a budget
+    # of 0 s, or one that earlier items of the device used up. Returns the results and the entries
+    # the worker queued.
     function Invoke-TestSpentBudget {
-        param([pscustomobject] $SnmpCredential, [bool] $Parallel)
-        [hashtable] $arguments = @{ SnmpCredential = $SnmpCredential; Parallel = $Parallel; Root = $roots }
+        param([pscustomobject] $SnmpCredential, [bool] $Parallel, [long] $ElapsedMs = 0)
+        [hashtable] $arguments = @{ SnmpCredential = $SnmpCredential; Parallel = $Parallel; Root = $roots; ElapsedMs = $ElapsedMs }
         InModuleScope $MiraModuleName -Parameters $arguments {
-            param([pscustomobject] $SnmpCredential, [bool] $Parallel, [string[]] $Root)
+            param([pscustomobject] $SnmpCredential, [bool] $Parallel, [string[]] $Root, [long] $ElapsedMs)
             $config = Get-MiraConfiguration
             $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
-            [hashtable] $item = New-MiraSnmpWorkItem -Address '198.18.1.11' -SnmpCredential $SnmpCredential -Config $config -LogQueue $queue -Root $Root
-            # Below the configured range on purpose: the budget is spent before the first request.
-            $item['DeviceTimeBudgetSeconds'] = 0
+            [hashtable] $item = New-MiraSnmpWorkItem -Address '198.18.1.11' -SnmpCredential $SnmpCredential -Config $config -LogQueue $queue -Root $Root -ElapsedMs $ElapsedMs
+            if ($ElapsedMs -eq 0) {
+                # Below the configured range on purpose: the budget is spent before the first request.
+                $item['DeviceTimeBudgetSeconds'] = 0
+            }
             [object[]] $results = @(Invoke-MiraWorker -Name 'SnmpWalk' -InputObject $item -ThrottleLimit 2 -Parallel:$Parallel)
             [pscustomobject]@{ Results = $results; Entries = @($queue.ToArray()) }
         }
@@ -192,7 +195,8 @@ Describe 'SnmpWalk worker' {
 
             @($run.Results).Count | Should-Be 1
             $result = $run.Results[0]
-            Should-BeCollection -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots')
+            Should-BeCollection -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots', 'ElapsedMs')
+            Should-HaveType -Actual $result.ElapsedMs -Expected ([long])
             $result.Address | Should-Be '198.18.1.11'
             $result.Mode | Should-Be 'Walk'
             $result.Responded | Should-BeFalse
@@ -204,6 +208,15 @@ Describe 'SnmpWalk worker' {
             $run.Entries[0].Provider | Should-Be 'Snmp'
             $run.Entries[0].Target | Should-Be '198.18.1.11'
             Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @('198.18.1.11', 0, ($roots -join ', '))
+        }
+
+        It 'counts the time that earlier items of the device took, and names the whole budget' {
+            $credential = InModuleScope $MiraModuleName -Parameters @{ Community = $community } { param([securestring] $Community) New-MiraSnmpCredential -Community $Community }
+
+            $run = Invoke-TestSpentBudget -SnmpCredential $credential -Parallel $false -ElapsedMs 60000
+
+            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @('198.18.1.11', 60, ($roots -join ', '))
         }
 
         It 'queues arguments that the log accepts' {

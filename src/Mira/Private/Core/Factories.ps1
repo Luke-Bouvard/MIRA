@@ -516,8 +516,8 @@ function New-MiraScanContext {
         The queue that Open-MiraLog returned. Providers put it in every work item.
 
     .PARAMETER SnmpCredential
-        The Mira.SnmpCredential objects, in the order to try them. Without them the scan has no
-        SNMP.
+        The Mira.SnmpCredential objects, in the order of the user. The SNMP provider tries SNMPv3
+        before SNMPv2c. Without them the scan has no SNMP.
 
     .PARAMETER Scope
         The resolved scope for Test-MiraTargetInScope. The scan resolves it after it builds the

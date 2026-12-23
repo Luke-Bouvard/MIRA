@@ -756,7 +756,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             Should-BeCollection -Actual @($devices[0].Interfaces.Description) -Expected @('Gi0/1')
             Should-BeCollection -Actual @($devices[1].Interfaces) -Expected @()
             Should-BeCollection -Actual $devices[1].Aliases -Expected $devices[0].Aliases
-            foreach ($device in $devices) { Should-BeCollection -Actual $device.Errors -Expected @() }
+            # The agent also speaks SNMPv3 and refuses that credential, which is tried first.
+            foreach ($device in $devices) { Should-BeCollection -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED') }
         }
 
         It 'reads each device with the credential that works, with Parallel <Parallel>' -ForEach @(
@@ -771,7 +772,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             Should-BeCollection -Actual @($run.Devices.VendorProfile) -Expected @('generic', 'generic', 'netsnmp')
             Should-BeCollection -Actual @($run.Devices | ForEach-Object { $_.Reachability.SnmpVersion }) -Expected @('V2c', 'V2c', 'V3')
             foreach ($device in $run.Devices) {
-                Should-BeCollection -Actual $device.Errors -Expected @()
+                # The SNMPv2c agents also speak SNMPv3 and refuse that credential, which is tried first.
+                [string[]] $refusals = @(if ($device.Reachability.SnmpVersion -ceq 'V2c') { 'SNMP_AUTH_FAILED' })
+                Should-BeCollection -Actual $device.Errors -Expected $refusals
                 "ip:$($device.PrimaryIp)" -cin $device.Aliases | Should-BeTrue
             }
             $core = $run.Devices[0]

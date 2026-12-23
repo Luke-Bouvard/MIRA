@@ -5,10 +5,13 @@ function Invoke-MiraSnmpProbe {
 
     .DESCRIPTION
         Most addresses of a network run no SNMP, so each one gets a single cheap request per
-        credential before MIRA walks it (plan section 5.6). The credentials are tried in the order of
-        the user, one round per credential, and an address leaves the rounds when:
+        credential before MIRA walks it (plan section 5.6). There is one round per credential: first
+        all SNMPv3 credentials, then the SNMPv2c ones, each kind in the order of the user. An address
+        leaves the rounds when:
         * a credential works;
         * this machine cannot send to it (SNMP_UNREACHABLE): another credential changes nothing.
+        So an address that accepts an SNMPv3 credential never gets a community, which SNMPv2c sends
+        without encryption (decision 2026-12-23). Every other address does.
 
         Returns one object per address that answered, with Address, Credential (the one that works,
         or $null), Varbinds (of the probe that worked) and EventCodes (each once). An address that
@@ -55,7 +58,11 @@ function Invoke-MiraSnmpProbe {
 
     # The addresses that answered, but accepted no credential.
     [System.Collections.Specialized.OrderedDictionary] $refused = [ordered]@{}
-    foreach ($credential in $Context.Credentials) {
+    [object[]] $credentials = @(
+        $Context.Credentials | Where-Object -Property Version -CNE -Value 'V2c'
+        $Context.Credentials | Where-Object -Property Version -CEQ -Value 'V2c'
+    )
+    foreach ($credential in $credentials) {
         if ($pending.Count -eq 0) {
             break
         }

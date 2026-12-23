@@ -268,8 +268,9 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         }
         $run = Invoke-TestSnmpProvider @runParameters
 
+        # The SNMPv3 credential goes first, and the address that accepts it never gets a community.
         $run.Probes.Count | Should-Be 2
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.1')
+        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.2')
         foreach ($item in $run.Walks | ForEach-Object { $_.Items }) {
             $item.Credential.Name | Should-Be ($item.Address -eq '198.18.10.1' ? 'two' : 'one')
         }
@@ -279,6 +280,20 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         $versions['198.18.10.2'] | Should-Be 'V2c'
         # The first credential got no answer, which is no error of the device.
         foreach ($device in $run.Devices) { Should-BeCollection -Actual $device.Errors -Expected @() }
+    }
+
+    It 'tries every SNMPv3 credential before the first SNMPv2c one, each kind in the given order' {
+        [pscustomobject[]] $credentials = @(
+            Get-TestCredential -Name 'c1'
+            Get-TestCredential -Name 'u1' -V3
+            Get-TestCredential -Name 'c2'
+            Get-TestCredential -Name 'u2' -V3
+        )
+        $run = Invoke-TestSnmpProvider -SnmpCredential $credentials
+
+        [string[]] $names = @(foreach ($call in $run.Probes) { foreach ($item in $call.Items) { $item.Credential.Name } })
+        # As one text, because Should-BeCollection ignores the order.
+        $names -join ', ' | Should-Be 'u1, u2, c1, c2'
     }
 
     It 'gives a device with <Code> in Errors when the agent answered and no credential worked' -ForEach @(

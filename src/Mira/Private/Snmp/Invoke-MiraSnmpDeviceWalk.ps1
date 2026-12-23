@@ -13,7 +13,7 @@ function Invoke-MiraSnmpDeviceWalk {
         (VENDOR_PROFILE_SELECTED). When the walk of the system group failed, the sysObjectID of the
         probe counts.
 
-        The time budget and the varbind limit are for the whole device, so each step gets what the
+        The time budget and the data limits are for the whole device, so each step gets what the
         earlier ones used. SNMP_WALK_PARTIAL means that one table failed, and the next step still
         runs. After any other code no further step runs, and the device keeps what it has.
 
@@ -76,6 +76,7 @@ function Invoke-MiraSnmpDeviceWalk {
             EventCodes    = [System.Collections.Generic.List[string]]::new([string[]]$item.EventCodes)
             VendorProfile = $null
             ElapsedMs     = [long]0
+            ByteCount     = [long]0
             Walked        = [System.Collections.Generic.List[string]]::new()
             Roots         = [string[]]@(Get-MiraSnmpWalkRoot -Oid $generic.Oids -ExtraWalk @() -Varbind @() -Walked @())
         }
@@ -92,6 +93,7 @@ function Invoke-MiraSnmpDeviceWalk {
                     Root           = $state.Roots
                     ElapsedMs      = $state.ElapsedMs
                     VarbindCount   = $state.Varbinds.Count
+                    ByteCount      = $state.ByteCount
                 }
                 New-MiraSnmpWorkItem @itemParameters
             }
@@ -113,6 +115,7 @@ function Invoke-MiraSnmpDeviceWalk {
             [pscustomobject] $state = $states[$address]
             $state.Varbinds.AddRange([object[]]@($result.Varbinds))
             $state.ElapsedMs += $result.ElapsedMs
+            $state.ByteCount += $result.ByteCount
             $state.Walked.AddRange([string[]]$state.Roots)
             foreach ($code in $result.Errors) {
                 if (-not $state.EventCodes.Contains($code)) { $state.EventCodes.Add($code) }

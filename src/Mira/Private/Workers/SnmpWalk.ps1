@@ -2,9 +2,10 @@
 #
 # A per-item worker. New-MiraSnmpWorkItem builds its items, with the keys Mode, Address, Port,
 # Credential, TimeoutMs, Retries, BackoffBaseMs, MaxRepetitions, DeviceTimeBudgetSeconds,
-# MaxVarbindsPerDevice, ElapsedMs, VarbindCount, Root and LogQueue. The provider tries several
-# credentials by sending one item per credential, and walks a device with several items: ElapsedMs
-# and VarbindCount are what the earlier ones used of the two limits of the device.
+# MaxVarbindsPerDevice, MaxBytesPerDevice, ElapsedMs, VarbindCount, ByteCount, Root and LogQueue. The
+# provider tries several credentials by sending one item per credential, and walks a device with
+# several items: ElapsedMs, VarbindCount and ByteCount are what the earlier ones used of the limits of
+# the device.
 #
 # * Probe: one GET for sysObjectID.0, without retries. SNMPv3 first runs an engine discovery and
 #   sends the GET as a message, because Messenger.BulkWalk drops a REPORT and returns an empty
@@ -19,10 +20,12 @@
 #   budget plus one request. Once it is spent, no further walk or retry starts, the walks that
 #   finished keep their data, and SNMP_DEVICE_BUDGET_EXCEEDED names the walks that were skipped, the
 #   one cut off included, which logs nothing else and loses its varbinds.
-# * The data limit: a device never gives more than MaxVarbindsPerDevice varbinds. The first one above
-#   the limit stops the walk, also an endless one. The device keeps all varbinds up to the limit, also
-#   those of the walk that was cut off, no further walk starts, and SNMP_DATA_LIMIT_EXCEEDED names the
-#   walks that are not complete.
+# * The data limits: a device never gives more than MaxVarbindsPerDevice varbinds or MaxBytesPerDevice
+#   bytes. The first varbind above a limit stops the walk, also an endless one. The device keeps all
+#   varbinds up to the limit, also those of the walk that was cut off, no further walk starts, and
+#   SNMP_DATA_LIMIT_EXCEEDED names the walks that are not complete. The bytes are the encoded size of
+#   the names and the values, because a device can make both as long as a datagram. In memory they take
+#   about six times as much (measured in P3.6 with values of 60 000 bytes).
 # * Messenger.BulkWalk has no limit of its own. It adds each varbind to the list of the caller, so the
 #   worker passes a list that reports every addition, and the handler ends the walk with an exception
 #   (tested in P3.6 with an agent that never ends).
@@ -49,10 +52,11 @@
 #
 # The result has Address, Mode, Responded (the agent sent at least one answer, a REPORT included),
 # Varbinds (Oid, Type, Text and Hex, in the order received), Errors (event codes, each once),
-# IncompleteRoots (the roots that failed, were cut off or were skipped) and ElapsedMs, the time that
-# this item took, without that of earlier items. For an OctetString, Text is the UTF-8
-# text and Hex the bytes in upper case without separators. For TimeTicks, Text is the number of
-# hundredths of a second. Other types use ToString(), and Hex is $null.
+# IncompleteRoots (the roots that failed, were cut off or were skipped), ElapsedMs (the time that this
+# item took) and ByteCount (the bytes of the varbinds that the walks of this item returned), both
+# without those of earlier items. For an OctetString, Text is the UTF-8 text and Hex the bytes in
+# upper case without separators. For TimeTicks, Text is the number of hundredths of a second. Other
+# types use ToString(), and Hex is $null.
 #
 # The secrets become plain text only inside the SharpSnmpLib constructors below, and are never
 # assigned to anything that is returned or logged (plan section 5.6). They are sent as UTF-8.
@@ -70,13 +74,17 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     # The budget limits the walks of a device. A probe sends at most three requests, without retries.
     [long] $budgetMs = $isProbe ? [long]::MaxValue : [long]$Item.DeviceTimeBudgetSeconds * 1000 - $Item.ElapsedMs
     [int] $varbindLimit = $Item.MaxVarbindsPerDevice - $Item.VarbindCount
-    # The walk that runs: its varbinds, and Budget or DataLimit when the handler of the list ends it.
-    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); StoppedBy = $null }
+    [long] $byteLimit = $Item.MaxBytesPerDevice - $Item.ByteCount
+    # The walk that runs: its varbinds and their size, and Budget, DataLimit or SizeLimit when the
+    # handler of the list ends it.
+    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); Bytes = [long]0; StoppedBy = $null }
+    [long] $byteCount = 0
     $varbinds = [System.Collections.Generic.List[object]]::new()
     $errors = [System.Collections.Generic.List[string]]::new()
     $incomplete = [System.Collections.Generic.List[string]]::new()
     [string[]] $skipped = @()
-    [bool] $dataLimitHit = $false
+    # DataLimit or SizeLimit when a data limit ended the walks.
+    [string] $limitHit = ''
     [bool] $responded = $false
     [bool] $ready = $true
 
@@ -132,8 +140,8 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     }
 
     # Sends one request with the retries and the budget described above. Returns the outcome: Ok
-    # with the value, Timeout, Unreachable, ErrorStatus, Malformed, Budget or DataLimit, with the
-    # attempts made.
+    # with the value, Timeout, Unreachable, ErrorStatus, Malformed, Budget, DataLimit or SizeLimit,
+    # with the attempts made.
     [scriptblock] $send = {
         param([scriptblock] $Request)
         [int] $attempt = 0
@@ -337,20 +345,25 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
             [pscustomobject] $walk = & $send -Request {
                 # A retry starts the walk again, so what the failed attempt received does not count.
                 $current.Varbinds.Clear()
+                $current.Bytes = [long]0
                 $current.StoppedBy = $null
                 $list = [System.Collections.ObjectModel.ObservableCollection[Lextm.SharpSnmpLib.Variable]]::new()
                 $list.add_CollectionChanged({
                         # $_ is the NotifyCollectionChangedEventArgs, with the varbind that was added.
                         [Lextm.SharpSnmpLib.Variable] $added = $_.NewItems[0]
+                        [long] $size = [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($added.Id).Length + [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($added.Data).Length
                         if ($clock.ElapsedMilliseconds -ge $budgetMs) {
                             $current.StoppedBy = 'Budget'
                         } elseif ($varbinds.Count + $current.Varbinds.Count -ge $varbindLimit) {
                             $current.StoppedBy = 'DataLimit'
+                        } elseif ($byteCount + $current.Bytes + $size -gt $byteLimit) {
+                            $current.StoppedBy = 'SizeLimit'
                         }
                         if ($null -ne $current.StoppedBy) {
                             throw [System.OperationCanceledException]::new()
                         }
                         $current.Varbinds.Add((& $convert -Variable $added))
+                        $current.Bytes += $size
                     })
                 $null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
                     $version,
@@ -365,13 +378,14 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                     $privacy,
                     $report)
             }
-            if ($walk.Outcome -in @('Budget', 'DataLimit')) {
+            if ($walk.Outcome -in @('Budget', 'DataLimit', 'SizeLimit')) {
                 # A handler that ends a walk was called for a varbind, so the agent answered.
                 $responded = $responded -or $null -ne $current.StoppedBy
                 $skipped = $roots[$index..($roots.Count - 1)]
-                if ($walk.Outcome -eq 'DataLimit') {
+                if ($walk.Outcome -ne 'Budget') {
                     $varbinds.AddRange($current.Varbinds)
-                    $dataLimitHit = $true
+                    $byteCount += $current.Bytes
+                    $limitHit = $walk.Outcome
                 }
                 break
             }
@@ -379,6 +393,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                 'Ok' {
                     $responded = $true
                     $varbinds.AddRange($current.Varbinds)
+                    $byteCount += $current.Bytes
                 }
                 'Timeout' {
                     $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'Timeout'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $timeoutMs, $walk.Attempts) })
@@ -405,8 +420,11 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     if ($skipped.Count -gt 0) {
         $incomplete.AddRange($skipped)
     }
-    if ($dataLimitHit) {
+    if ($limitHit -eq 'DataLimit') {
         $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_DATA_LIMIT_EXCEEDED'; Provider = 'Snmp'; Target = $address; Arguments = @($address, [int]$Item.MaxVarbindsPerDevice, ($skipped -join ', ')) })
+        & $addError -Code 'SNMP_DATA_LIMIT_EXCEEDED'
+    } elseif ($limitHit -eq 'SizeLimit') {
+        $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_DATA_LIMIT_EXCEEDED'; Case = 'Size'; Provider = 'Snmp'; Target = $address; Arguments = @($address, [int]($Item.MaxBytesPerDevice / 1MB), ($skipped -join ', ')) })
         & $addError -Code 'SNMP_DATA_LIMIT_EXCEEDED'
     } elseif ($skipped.Count -gt 0) {
         $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_DEVICE_BUDGET_EXCEEDED'; Provider = 'Snmp'; Target = $address; Arguments = @($address, [int]$Item.DeviceTimeBudgetSeconds, ($skipped -join ', ')) })
@@ -421,5 +439,6 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
         Errors          = $errors.ToArray()
         IncompleteRoots = $incomplete.ToArray()
         ElapsedMs       = $clock.ElapsedMilliseconds
+        ByteCount       = $byteCount
     }
 }

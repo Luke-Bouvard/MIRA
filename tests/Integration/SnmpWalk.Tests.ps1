@@ -173,6 +173,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         # ends with the socket. Mode tells how it answers a datagram:
         # * Bytes: with the bytes in Reply;
         # * Endless: with 25 varbinds under 1.3.6.1.2.1.1.9 that no request saw before, DelayMs later;
+        # * Large: the same with one varbind, whose name ends in Suffix and whose value is Value;
         # * Report: with an SNMPv3 REPORT whose varbind is ReportOid, also to the engine discovery.
         Assert-TestLabAddress -Address $malformed
         if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
@@ -183,6 +184,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                 Mode      = 'Bytes'
                 Reply     = [byte[]]@()
                 DelayMs   = 0
+                Suffix    = ''
+                Value     = ''
                 ReportOid = ''
                 Requests  = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
             })
@@ -200,13 +203,18 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                     }
                     $State.Requests.Enqueue([System.Convert]::ToHexString($request))
                     [byte[]] $answer = $State.Reply
-                    if ($State.Mode -eq 'Endless') {
+                    if ($State.Mode -in @('Endless', 'Large')) {
                         $message = [Lextm.SharpSnmpLib.Messaging.MessageFactory]::ParseMessages($request, [Lextm.SharpSnmpLib.Security.UserRegistry]::new())[0]
                         $requestId = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($message).RequestId.ToInt32()
                         $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
-                        foreach ($number in 1..25) {
+                        if ($State.Mode -eq 'Large') {
                             $counter++
-                            $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new("1.3.6.1.2.1.1.9.$counter"), [Lextm.SharpSnmpLib.Integer32]::new($number)))
+                            $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new("1.3.6.1.2.1.1.9.$counter$($State.Suffix)"), [Lextm.SharpSnmpLib.OctetString]::new($State.Value)))
+                        } else {
+                            foreach ($number in 1..25) {
+                                $counter++
+                                $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new("1.3.6.1.2.1.1.9.$counter"), [Lextm.SharpSnmpLib.Integer32]::new($number)))
+                            }
                         }
                         Start-Sleep -Milliseconds $State.DelayMs
                         $answer = [Lextm.SharpSnmpLib.Messaging.ResponseMessage]::new($requestId, [Lextm.SharpSnmpLib.VersionCode]::V2, [Lextm.SharpSnmpLib.OctetString]::new('x'), [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list).ToBytes()
@@ -543,6 +551,31 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
             Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 1010, "$system, $lldpRemote")
+        }
+
+        It 'stops a walk with large <What> at 16 MB, keeps the varbinds and starts no further walk, with Parallel <Parallel>' -ForEach @(
+            @{ What = 'values'; Suffix = ''; Value = 'x' * 60000; Parallel = $false }
+            @{ What = 'values'; Suffix = ''; Value = 'x' * 60000; Parallel = $true }
+            @{ What = 'names'; Suffix = '.100' * 50000; Value = 'x'; Parallel = $false }
+        ) {
+            $faulty.Mode = 'Large'
+            $faulty.Suffix = $Suffix
+            $faulty.Value = $Value
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system, $lldpRemote -Parallel $Parallel
+
+            $result = $run.Results[0]
+            $result.Responded | Should-BeTrue
+            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
+            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            # The varbind that crosses the limit is dropped, and it is smaller than 64 KB.
+            $result.ByteCount | Should-BeLessThanOrEqual 16777216
+            $result.ByteCount | Should-BeGreaterThan (16777216 - 65536)
+            @($result.Varbinds).Count | Should-BeGreaterThan 250
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
+            $run.Entries[0].Case | Should-Be 'Size'
+            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 16, "$system, $lldpRemote")
         }
 
         It 'stops an endless walk at the device budget, within one request, and drops its varbinds' {

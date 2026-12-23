@@ -13,8 +13,8 @@ BeforeAll {
     # * Accepts: the names of the credentials that work. Without it all of them do;
     # * Probe: the answer to a credential that does not work: Responded and Errors. Without it the
     #   agent stays silent, as after a wrong community;
-    # * Walk: per walk item of the device, in order: Errors, ElapsedMs and Varbinds that replace the
-    #   normal answer.
+    # * Walk: per walk item of the device, in order: Errors, ElapsedMs, ByteCount and Varbinds that
+    #   replace the normal answer.
     # An address that is not in Network never answers. Returns the devices, the worker calls, what the
     # provider logs, and the order of the results.
     function Invoke-TestSnmpProvider {
@@ -37,7 +37,7 @@ BeforeAll {
             Mock Invoke-MiraWorker {
                 $script:TestCalls.Add(@{ Name = $Name; Items = @($InputObject); ThrottleLimit = $ThrottleLimit; Parallel = [bool]$Parallel; Activity = $Activity })
                 foreach ($item in $InputObject) {
-                    [hashtable] $result = @{ Address = $item.Address; Mode = $item.Mode; Responded = $true; Varbinds = @(); Errors = @(); IncompleteRoots = @(); ElapsedMs = 100 }
+                    [hashtable] $result = @{ Address = $item.Address; Mode = $item.Mode; Responded = $true; Varbinds = @(); Errors = @(); IncompleteRoots = @(); ElapsedMs = 100; ByteCount = 50 }
                     $agent = $script:TestNetwork[$item.Address]
                     if ($null -eq $agent) {
                         $result.Responded = $false
@@ -367,8 +367,9 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
         $run.Devices[0].VendorProfile | Should-Be 'generic'
     }
 
-    It 'gives each walk the time and the number of varbinds that the earlier ones used' {
-        $agent = @{ Varbinds = Get-TestAgent -Arp @(, @('198.18.10.5', '00005E005305')) -OldArpTable; Walk = @(@{ ElapsedMs = 1500 }, @{ ElapsedMs = 700 }) }
+    It 'gives each walk the time, the number of varbinds and the bytes that the earlier ones used' {
+        [hashtable[]] $walks = @(@{ ElapsedMs = 1500; ByteCount = 4000 }, @{ ElapsedMs = 700; ByteCount = 300 })
+        $agent = @{ Varbinds = Get-TestAgent -Arp @(, @('198.18.10.5', '00005E005305')) -OldArpTable; Walk = $walks }
 
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = $agent }
 
@@ -376,6 +377,7 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
         # The second pass of the host in the table comes after these three and gets no walk.
         Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ElapsedMs') -Expected @(0, 1500, 2200)
         Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'VarbindCount') -Expected @(0, 3, 3)
+        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ByteCount') -Expected @(0, 4000, 4300)
         Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5')
     }
 

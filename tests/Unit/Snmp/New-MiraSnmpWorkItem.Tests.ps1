@@ -9,8 +9,8 @@ BeforeAll {
 
     $script:community = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-community'
     $script:itemKeys = @(
-        'Address', 'BackoffBaseMs', 'Credential', 'DeviceTimeBudgetSeconds', 'ElapsedMs', 'LogQueue', 'MaxRepetitions',
-        'MaxVarbindsPerDevice', 'Mode', 'Port', 'Retries', 'Root', 'TimeoutMs', 'VarbindCount'
+        'Address', 'BackoffBaseMs', 'ByteCount', 'Credential', 'DeviceTimeBudgetSeconds', 'ElapsedMs', 'LogQueue',
+        'MaxBytesPerDevice', 'MaxRepetitions', 'MaxVarbindsPerDevice', 'Mode', 'Port', 'Retries', 'Root', 'TimeoutMs', 'VarbindCount'
     )
 
     # Returns a work item built with the default configuration, changed by the Snmp settings in
@@ -72,19 +72,22 @@ Describe 'New-MiraSnmpWorkItem' {
             Should-BeCollection -Actual @($result.Item.Root) -Expected @('1.3.6.1.2.1.1', '1.3.6.1.2.1.2.2.1')
         }
 
-        It 'carries the data limit, and starts at zero for a device that was not walked yet' {
+        It 'carries the data limits, and starts at zero for a device that was not walked yet' {
             $result = Get-TestWorkItem -Snmp @{ MaxVarbindsPerDevice = 5000 } -Parameter @{ Root = '1.3.6.1.2.1.1' }
 
             $result.Item.MaxVarbindsPerDevice | Should-Be 5000
+            $result.Item.MaxBytesPerDevice | Should-Be 16777216
             $result.Item.ElapsedMs | Should-Be 0
             $result.Item.VarbindCount | Should-Be 0
+            $result.Item.ByteCount | Should-Be 0
         }
 
-        It 'carries what earlier walk items of the device used of its budget and its data limit' {
-            $result = Get-TestWorkItem -Parameter @{ Root = '1.3.6.1.2.1.1'; ElapsedMs = 12345; VarbindCount = 678 }
+        It 'carries what earlier walk items of the device used of its budget and its data limits' {
+            $result = Get-TestWorkItem -Parameter @{ Root = '1.3.6.1.2.1.1'; ElapsedMs = 12345; VarbindCount = 678; ByteCount = 91011 }
 
             $result.Item.ElapsedMs | Should-Be 12345
             $result.Item.VarbindCount | Should-Be 678
+            $result.Item.ByteCount | Should-Be 91011
         }
 
         It 'keeps the roots as an array of text when there is one root' {

@@ -9,16 +9,19 @@ function New-MiraSnmpWorkItem {
         builds such an item, so the keys the worker reads are fixed here and checked by unit tests.
 
         Every item has the same keys: Mode, Address, Port, Credential, TimeoutMs, Retries,
-        BackoffBaseMs, MaxRepetitions, DeviceTimeBudgetSeconds, MaxVarbindsPerDevice, ElapsedMs,
-        VarbindCount, Root and LogQueue.
+        BackoffBaseMs, MaxRepetitions, DeviceTimeBudgetSeconds, MaxVarbindsPerDevice,
+        MaxBytesPerDevice, ElapsedMs, VarbindCount, ByteCount, Root and LogQueue.
 
         * With -Probe the worker sends one GET for sysObjectID.0 with Snmp.ProbeTimeoutMs and no
           retries. For SNMPv3 an engine discovery comes first.
         * With -Root the worker walks each root, with Snmp.TimeoutMs per request, Snmp.Retries per
           walk with a backoff from Snmp.BackoffBaseMs, and Snmp.MaxRepetitions per bulk request.
-          Snmp.DeviceTimeBudgetSeconds and Snmp.MaxVarbindsPerDevice are for the whole device. The
-          provider walks a device with several items, so -ElapsedMs and -VarbindCount tell what the
-          earlier items used.
+          Snmp.DeviceTimeBudgetSeconds, Snmp.MaxVarbindsPerDevice and the limit of 16 MB are for the
+          whole device. The provider walks a device with several items, so -ElapsedMs, -VarbindCount
+          and -ByteCount tell what the earlier items used.
+
+        The limit of 16 MB is fixed (decision 2026-12-23). 100 000 values of an ARP table take about
+        3 MB, so only a faulty or hostile device reaches it with the default settings.
 
         The item carries the credential as it is: the worker converts its secrets to plain text
         right before it builds the SharpSnmpLib objects. The scope check is the caller's job: this
@@ -48,6 +51,9 @@ function New-MiraSnmpWorkItem {
 
     .PARAMETER VarbindCount
         The number of varbinds that earlier walk items of this device returned. The default is 0.
+
+    .PARAMETER ByteCount
+        The size of those varbinds in bytes, as the worker counts it. The default is 0.
 
     .EXAMPLE
         New-MiraSnmpWorkItem -Address $target.Address -SnmpCredential $credential -Config $Context.Config -LogQueue $Context.LogQueue -Probe
@@ -96,7 +102,11 @@ function New-MiraSnmpWorkItem {
 
         [Parameter(ParameterSetName = 'Walk')]
         [ValidateRange(0, [int]::MaxValue)]
-        [int] $VarbindCount = 0
+        [int] $VarbindCount = 0,
+
+        [Parameter(ParameterSetName = 'Walk')]
+        [ValidateRange(0, [long]::MaxValue)]
+        [long] $ByteCount = 0
     )
 
     [hashtable] $snmp = $Config['Snmp']
@@ -115,8 +125,10 @@ function New-MiraSnmpWorkItem {
         MaxRepetitions          = [int]$snmp['MaxRepetitions']
         DeviceTimeBudgetSeconds = [int]$snmp['DeviceTimeBudgetSeconds']
         MaxVarbindsPerDevice    = [int]$snmp['MaxVarbindsPerDevice']
+        MaxBytesPerDevice       = [long]16MB
         ElapsedMs               = $ElapsedMs
         VarbindCount            = $VarbindCount
+        ByteCount               = $ByteCount
         Root                    = [string[]]@(if (-not $isProbe) { $Root })
         LogQueue                = $LogQueue
     }

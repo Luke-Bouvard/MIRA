@@ -47,6 +47,7 @@
                 Errors          = @(if ($fails) { 'SNMP_WALK_PARTIAL' } elseif (-not $isAgent) { 'SNMP_TIMEOUT' })
                 IncompleteRoots = @(if ($fails) { $item.Root[0] })
                 ElapsedMs       = 1
+                ByteCount       = 1
             }
         }
     }

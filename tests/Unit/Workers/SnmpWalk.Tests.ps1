@@ -195,8 +195,10 @@ Describe 'SnmpWalk worker' {
 
             @($run.Results).Count | Should-Be 1
             $result = $run.Results[0]
-            Should-BeCollection -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots', 'ElapsedMs')
+            Should-BeCollection -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots', 'ElapsedMs', 'ByteCount')
             Should-HaveType -Actual $result.ElapsedMs -Expected ([long])
+            Should-HaveType -Actual $result.ByteCount -Expected ([long])
+            $result.ByteCount | Should-Be 0
             $result.Address | Should-Be '198.18.1.11'
             $result.Mode | Should-Be 'Walk'
             $result.Responded | Should-BeFalse

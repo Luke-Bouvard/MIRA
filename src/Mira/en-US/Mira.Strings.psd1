@@ -253,6 +253,10 @@
                 Message     = '{0} lists more LLDP neighbors than the limit of {1}. Number of neighbors left out: {2}.'
                 Remediation = 'MIRA keeps the neighbors up to the limit, which is fixed. Real devices have far fewer neighbors, so check the LLDP agent of the device.'
             }
+            Size          = @{
+                Message     = '{0} sent more SNMP data than the limit of {1} MB. Walks that are not complete: {2}.'
+                Remediation = 'MIRA keeps the values up to the limit, which is fixed. A large router stays far below it, so check the SNMP agent of the device.'
+            }
         }
     }
     SNMP_DECODE_ERROR     = @{

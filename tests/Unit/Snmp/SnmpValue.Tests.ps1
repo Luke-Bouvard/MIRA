@@ -144,6 +144,27 @@ Describe 'ConvertFrom-MiraSnmpMacAddress' {
         $result.Value | Should-Be $Expected
         $result.Errors.Count | Should-Be 0
     }
+
+    It 'with -MacOnly gives $null and a decode error with the bytes for <Case>' -ForEach @(
+        @{ Case = 'an 8-byte address'; Hex = '00005E00530000A2' }
+        @{ Case = 'text that is no address'; Hex = '6E6F2061646472657373' }
+    ) {
+        $result = Invoke-TestConverter -Name 'ConvertFrom-MiraSnmpMacAddress' -Parameters @{ Varbind = (New-MiraTestVarbind -Hex $Hex); MacOnly = $true }
+
+        $result.Value | Should-BeNull
+        $result.Errors.Count | Should-Be 1
+        $result.Errors[0].Value | Should-Be $Hex
+    }
+
+    It 'with -MacOnly still reads <Case> without a decode error' -ForEach @(
+        @{ Case = 'six bytes'; Hex = '00005E0053A5'; Expected = '00005e0053a5' }
+        @{ Case = 'no bytes'; Hex = ''; Expected = $null }
+    ) {
+        $result = Invoke-TestConverter -Name 'ConvertFrom-MiraSnmpMacAddress' -Parameters @{ Varbind = (New-MiraTestVarbind -Hex $Hex); MacOnly = $true }
+
+        $result.Value | Should-Be $Expected
+        $result.Errors.Count | Should-Be 0
+    }
 }
 
 Describe 'Write-MiraSnmpDecodeError' {

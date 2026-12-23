@@ -61,6 +61,16 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
         $result.DecodeErrors[0].Value | Should-Be '300.18.1.11'
     }
 
+    It 'reports a row without an index and with an empty address, and does not fail' {
+        $varbind = New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.20.1.1' -Type 'IPAddress' -Text ''
+
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind $varbind
+
+        Should-BeCollection -Actual $result.Addresses -Expected @()
+        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipAdEntAddr')
+        $result.DecodeErrors[0].Value | Should-Be ''
+    }
+
     It 'keeps the address when <Column> cannot be read' -ForEach @(
         @{ Column = 'ipAdEntIfIndex'; Arc = 2; Type = 'Integer32'; Text = '0' }
         @{ Column = 'ipAdEntNetMask'; Arc = 3; Type = 'IPAddress'; Text = 'none' }

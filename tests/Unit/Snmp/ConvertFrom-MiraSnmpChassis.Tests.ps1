@@ -62,6 +62,15 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
         $chassis.SerialNumber | Should-BeNull
     }
 
+    It 'reports a column without an index and does not fail' {
+        $varbind = New-MiraTestVarbind -Oid '1.3.6.1.2.1.47.1.1.1.1.5' -Type 'Integer32' -Text '3'
+
+        $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind $varbind
+
+        $chassis.Model | Should-BeNull
+        Should-BeCollection -Actual @($chassis.DecodeErrors.Column) -Expected @('entPhysicalIndex')
+    }
+
     It 'reports a class that is not a number and an index that is not one, and goes on' {
         $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind @(
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.47.1.1.1.1.5.1' -Text 'chassis'

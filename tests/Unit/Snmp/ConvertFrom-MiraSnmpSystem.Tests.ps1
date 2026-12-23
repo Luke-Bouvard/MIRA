@@ -107,6 +107,15 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
         Should-BeCollection -Actual @($system.DecodeErrors.Column) -Expected @($Column)
         $system.DecodeErrors[0].Value | Should-Be $Text
     }
+
+    It 'reports a bridge address that is not a MAC address, because it identifies the device' {
+        $varbind = New-MiraTestVarbind -Oid '1.3.6.1.2.1.17.1.1.0' -Hex '00005E00530000A2'
+
+        $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind
+
+        $system.BaseMacAddress | Should-BeNull
+        Should-BeCollection -Actual @($system.DecodeErrors.Column) -Expected @('dot1dBaseBridgeAddress')
+    }
 }
 
 Describe 'The SNMP fixtures and OIDs' {

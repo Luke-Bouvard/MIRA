@@ -13,8 +13,10 @@ function ConvertFrom-MiraSnmpIpAddress {
         column does no harm. When the index is not an address, the address column counts. A row
         without a valid address is left out and counted under ipAdEntAddr.
 
-        The function returns every address the device lists, also loopback addresses such as
-        127.0.0.1. The caller decides which ones identify the device.
+        The function returns every address the device lists, also 0.0.0.0, loopback addresses such as
+        127.0.0.1 and multicast addresses. The caller decides which ones identify the device, and
+        checks the scope before it uses one as a target. A netmask is checked for its form only: it
+        can have gaps, such as 0.255.0.255.
 
     .PARAMETER Varbind
         The varbinds of one device. Those of other objects are ignored.

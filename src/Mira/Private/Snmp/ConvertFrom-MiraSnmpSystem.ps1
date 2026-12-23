@@ -62,11 +62,23 @@ function ConvertFrom-MiraSnmpSystem {
         $sysObjectId = $null
     }
 
-    [hashtable] $upTimeRange = @{ Minimum = 0; Maximum = [System.UInt32]::MaxValue }
-    [System.Nullable[long]] $upTime = ConvertFrom-MiraSnmpNumber -Varbind $values['sysUpTime'] -Column 'sysUpTime' @upTimeRange -DecodeError $decodeErrors
+    [hashtable] $upTimeParameters = @{
+        Varbind     = $values['sysUpTime']
+        Column      = 'sysUpTime'
+        Minimum     = 0
+        Maximum     = [System.UInt32]::MaxValue
+        DecodeError = $decodeErrors
+    }
+    [System.Nullable[long]] $upTime = ConvertFrom-MiraSnmpNumber @upTimeParameters
 
-    [hashtable] $servicesRange = @{ Minimum = 0; Maximum = 127 }
-    [System.Nullable[long]] $services = ConvertFrom-MiraSnmpNumber -Varbind $values['sysServices'] -Column 'sysServices' @servicesRange -DecodeError $decodeErrors
+    [hashtable] $servicesParameters = @{
+        Varbind     = $values['sysServices']
+        Column      = 'sysServices'
+        Minimum     = 0
+        Maximum     = 127
+        DecodeError = $decodeErrors
+    }
+    [System.Nullable[long]] $services = ConvertFrom-MiraSnmpNumber @servicesParameters
     # RFC 3418: layer L adds 2 to the power of L - 1.
     [string[]] $capabilities = @(
         if ($services -band 1) { 'Repeater' }
@@ -74,11 +86,23 @@ function ConvertFrom-MiraSnmpSystem {
         if ($services -band 4) { 'Router' }
     )
 
-    [hashtable] $forwardingRange = @{ Minimum = 1; Maximum = 2 }
-    [System.Nullable[long]] $forwarding = ConvertFrom-MiraSnmpNumber -Varbind $values['ipForwarding'] -Column 'ipForwarding' @forwardingRange -DecodeError $decodeErrors
+    [hashtable] $forwardingParameters = @{
+        Varbind     = $values['ipForwarding']
+        Column      = 'ipForwarding'
+        Minimum     = 1
+        Maximum     = 2
+        DecodeError = $decodeErrors
+    }
+    [System.Nullable[long]] $forwarding = ConvertFrom-MiraSnmpNumber @forwardingParameters
 
+    [hashtable] $bridgeParameters = @{
+        Varbind     = $values['dot1dBaseBridgeAddress']
+        Column      = 'dot1dBaseBridgeAddress'
+        DecodeError = $decodeErrors
+        MacOnly     = $true
+    }
     # Untyped: $null means that the device has no bridge address.
-    $baseMac = ConvertFrom-MiraSnmpMacAddress -Varbind $values['dot1dBaseBridgeAddress'] -Column 'dot1dBaseBridgeAddress' -DecodeError $decodeErrors
+    $baseMac = ConvertFrom-MiraSnmpMacAddress @bridgeParameters
 
     [pscustomobject]@{
         Description    = ConvertFrom-MiraSnmpText -Varbind $values['sysDescr']

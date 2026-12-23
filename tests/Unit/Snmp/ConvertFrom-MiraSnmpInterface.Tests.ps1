@@ -95,6 +95,24 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
         $result.DecodeErrors[0].Value | Should-Be $Index
     }
 
+    It 'reads the highest ifHighSpeed, and reports one that cannot be used' {
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind @(
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.31.1.1.1.15.1' -Type 'Gauge32' -Text '4294967295'
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.31.1.1.1.15.2' -Type 'Integer32' -Text '-1'
+        )
+
+        $result.Interfaces[0].SpeedMbps | Should-Be 4294967295
+        $result.Interfaces[1].SpeedMbps | Should-BeNull
+        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ifHighSpeed')
+    }
+
+    It 'reports a column without an index and does not fail' {
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.2' -Text 'eth0')
+
+        Should-BeCollection -Actual $result.Interfaces -Expected @()
+        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ifIndex')
+    }
+
     It 'names the status <Value> of <Column> <Expected>' -ForEach @(
         @{ Column = 'AdminStatus'; Arc = 7; Value = 1; Expected = 'Up' }
         @{ Column = 'AdminStatus'; Arc = 7; Value = 2; Expected = 'Down' }

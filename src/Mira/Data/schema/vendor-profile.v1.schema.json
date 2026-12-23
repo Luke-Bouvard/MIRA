@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MIRA vendor profile, version 1",
+  "description": "One file per vendor in Data/vendors. The file name without .json is the name of the profile.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "name", "match", "priority"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "name": {
+      "description": "The name of the profile, the same as the file name without .json.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$(?!\\n)"
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sysObjectIdPrefixes"],
+      "properties": {
+        "sysObjectIdPrefixes": {
+          "description": "The profile is for devices whose sysObjectID starts with one of these OIDs, compared by whole numbers. Each starts with 1.3.6.1.4.1 and the number of a vendor (RFC 3418), so a profile never matches every vendor. The dot at the end is optional. Only generic.json has an empty list, which matches every device.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^1\\.3\\.6\\.1\\.4\\.1\\.[1-9][0-9]*(\\.(0|[1-9][0-9]*))*\\.?$(?!\\n)" }
+        }
+      }
+    },
+    "priority": {
+      "description": "The matching profile with the highest priority wins, then the one with the longest matching prefix, then the first name. generic.json has 0.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "extraWalks": {
+      "description": "Subtrees that MIRA reads from these devices as well, as OIDs without a dot at the end.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/oid" }
+    },
+    "fields": {
+      "description": "Where to find values that the standard MIBs do not give.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sysDescrRegex"],
+          "properties": {
+            "sysDescrRegex": {
+              "description": "A .NET regular expression for sysDescr, used when ENTITY-MIB gives no model. The group named value is the model. Lookarounds and backreferences are not supported.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          }
+        }
+      }
+    },
+    "oids": {
+      "description": "OIDs by name: a scalar with its .0, a table column without an index. Those of generic.json are the base, and another profile lists only the ones it replaces or adds.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9]*$(?!\\n)" },
+      "additionalProperties": { "$ref": "#/$defs/oid" }
+    }
+  },
+  "$defs": {
+    "oid": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))+$(?!\\n)" }
+  }
+}

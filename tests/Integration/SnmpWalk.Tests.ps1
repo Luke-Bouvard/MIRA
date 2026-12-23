@@ -362,7 +362,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $result = $run.Results[0]
             $result.Mode | Should-Be 'Probe'
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @()
             @($result.Varbinds).Count | Should-Be 1
             $result.Varbinds[0].Oid | Should-Be '1.3.6.1.2.1.1.2.0'
             $result.Varbinds[0].Type | Should-Be 'ObjectIdentifier'
@@ -377,7 +377,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @()
             $result.Varbinds[0].Text | Should-Be '1.3.6.1.4.1.8072.3.2.10'
         }
 
@@ -386,12 +386,12 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeFalse
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_TIMEOUT'
             $run.Entries[0].ContainsKey('Case') | Should-BeFalse
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['core1'], 500, 'Wrong community', 1161, 1)
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($address['core1'], 500, 'Wrong community', 1161, 1)
             $run.ElapsedMs | Should-BeLessThan 2000
         }
 
@@ -400,7 +400,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeFalse
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_UNREACHABLE')
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_UNREACHABLE')
             $run.Entries[0].EventCode | Should-Be 'SNMP_UNREACHABLE'
             $run.Entries[0].Arguments[2] | Should-NotBeEmptyString
             $run.ElapsedMs | Should-BeLessThan 500
@@ -416,8 +416,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_AUTH_FAILED'
             $run.Entries[0].Case | Should-Be $Case
@@ -429,7 +429,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $result = $run.Results[0]
             # The engine discovery got its REPORT, so the agent did answer.
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_TIMEOUT')
         }
     }
 
@@ -440,11 +440,11 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $result = $run.Results[0]
             $result.Mode | Should-Be 'Walk'
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @()
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @()
-            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'core1' -Root $system, $lldpRemote | Sort-Object)
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'core1' -Root $system, $lldpRemote | Sort-Object)
             [string[]] $neighbors = @($result.Varbinds | Where-Object { $_.Oid -like '1.0.8802.1.1.2.1.4.1.1.9.*' } | ForEach-Object -MemberName Text | Sort-Object)
-            Should-BeCollection -Actual $neighbors -Expected @('dist1', 'dist2')
+            Assert-MiraTestSequence -Actual $neighbors -Expected @('dist1', 'dist2')
         }
 
         It 'walks every record under the roots with SNMPv3 after the check for a REPORT' {
@@ -452,17 +452,17 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @()
-            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'server1' -Root $mib2 | Sort-Object)
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'server1' -Root $mib2 | Sort-Object)
         }
 
         It 'starts no walk when the SNMPv3 check gets a REPORT' {
             $run = Invoke-TestWorker -Address $address['server1'] -SnmpCredential $v3WrongAuth -Root $mib2
 
             $result = $run.Results[0]
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @()
         }
 
         It 'converts every value type as plan section 5.6 says' {
@@ -508,12 +508,12 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($hostResources)
-            Should-BeCollection -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'printer1' -Root $system | Sort-Object)
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($hostResources)
+            Assert-MiraTestSequence -Actual @($result.Varbinds.Oid | Sort-Object) -Expected @(Get-TestRecordOid -Device 'printer1' -Root $system | Sort-Object)
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].Case | Should-Be 'Timeout'
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], $hostResources, 2000, 2)
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], $hostResources, 2000, 2)
         }
 
         It 'reports SNMP_WALK_PARTIAL for each walk to an address without a route' {
@@ -521,9 +521,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeFalse
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
-            Should-BeCollection -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Unreachable', 'Unreachable')
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Assert-MiraTestSequence -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Unreachable', 'Unreachable')
         }
 
         It 'stops at the device budget with SNMP_DEVICE_BUDGET_EXCEEDED only, within the budget plus one timeout' {
@@ -532,12 +532,12 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run = Invoke-TestWorker -Address $address['printer1'] -SnmpCredential $v2c -Root $hostResources, $system -Snmp @{ DeviceTimeBudgetSeconds = 3 }
 
             $result = $run.Results[0]
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($hostResources, $system)
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($hostResources, $system)
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DEVICE_BUDGET_EXCEEDED'
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], 3, "$hostResources, $system")
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($address['printer1'], 3, "$hostResources, $system")
             $run.ElapsedMs | Should-BeLessThan 6000
         }
     }
@@ -560,13 +560,13 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
             @($result.Varbinds).Count | Should-Be 1010
             @($result.Varbinds.Oid | Sort-Object -Unique).Count | Should-Be 1010
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 1010, "$system, $lldpRemote")
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 1010, "$system, $lldpRemote")
         }
 
         It 'stops a walk with large <What> at 16 MB, keeps the varbinds and starts no further walk, with Parallel <Parallel>' -ForEach @(
@@ -582,8 +582,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
             # The varbind that crosses the limit is dropped, and it is smaller than 64 KB.
             $result.ByteCount | Should-BeLessThanOrEqual 16777216
             $result.ByteCount | Should-BeGreaterThan (16777216 - 65536)
@@ -591,7 +591,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
             $run.Entries[0].Case | Should-Be 'Size'
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 16, "$system, $lldpRemote")
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 16, "$system, $lldpRemote")
         }
 
         It 'stops an endless walk at the device budget, within one request, and drops its varbinds' {
@@ -601,9 +601,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
             @($run.Entries).Count | Should-Be 1
             $result.ElapsedMs | Should-BeGreaterThanOrEqual 1000
             $result.ElapsedMs | Should-BeLessThan 3000
@@ -627,7 +627,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_AUTH_FAILED')
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].Case | Should-Be $Case
             $faulty.Requests.Count | Should-Be $Requests
@@ -651,8 +651,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DECODE_ERROR')
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DECODE_ERROR')
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DECODE_ERROR'
             $run.Entries[0].Arguments[1] | Should-NotBeEmptyString
@@ -670,8 +670,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
 
             $run.Results[0].Responded | Should-BeTrue
-            Should-BeCollection -Actual @($run.Results[0].Varbinds) -Expected @()
-            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
         }
 
         It 'reports SNMP_WALK_PARTIAL with the case Malformed for each walk, and goes on with the next' {
@@ -682,9 +682,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $result = $run.Results[0]
             $result.Responded | Should-BeTrue
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
-            Should-BeCollection -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Malformed', 'Malformed')
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected @($system, $lldpRemote)
+            Assert-MiraTestSequence -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Malformed', 'Malformed')
             $faulty.Requests.Count | Should-Be 2
         }
 
@@ -694,7 +694,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
 
-            Should-BeCollection -Actual @($run.Results[0].Errors) -Expected @('SNMP_DECODE_ERROR')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_DECODE_ERROR')
             $faulty.Requests.Count | Should-Be 1
         }
 
@@ -708,7 +708,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             @($run.Results).Count | Should-Be 2
             $core = $run.Results | Where-Object { $_.Address -eq $address['core1'] }
-            Should-BeCollection -Actual @($core.Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($core.Errors) -Expected @()
             @($core.Varbinds).Count | Should-Be 1
         }
     }
@@ -751,13 +751,13 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run = Invoke-TestLabProvider -Address $address['router1a'] -Parallel $true
 
             [object[]] $devices = @($run.Devices | Where-Object { 'Snmp' -cin $_.Sources })
-            Should-BeCollection -Actual @($devices.PrimaryIp) -Expected @($address['router1a'], $address['router1b'])
-            Should-BeCollection -Actual @($devices.Name) -Expected @('router1', 'router1')
-            Should-BeCollection -Actual @($devices[0].Interfaces.Description) -Expected @('Gi0/1')
-            Should-BeCollection -Actual @($devices[1].Interfaces) -Expected @()
-            Should-BeCollection -Actual $devices[1].Aliases -Expected $devices[0].Aliases
+            Assert-MiraTestSequence -Actual @($devices.PrimaryIp) -Expected @($address['router1a'], $address['router1b'])
+            Assert-MiraTestSequence -Actual @($devices.Name) -Expected @('router1', 'router1')
+            Assert-MiraTestSequence -Actual @($devices[0].Interfaces.Description) -Expected @('Gi0/1')
+            Assert-MiraTestSequence -Actual @($devices[1].Interfaces) -Expected @()
+            Assert-MiraTestSequence -Actual $devices[1].Aliases -Expected $devices[0].Aliases
             # The agent also speaks SNMPv3 and refuses that credential, which is tried first.
-            foreach ($device in $devices) { Should-BeCollection -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED') }
+            foreach ($device in $devices) { Assert-MiraTestSequence -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED') }
         }
 
         It 'reads each device with the credential that works, with Parallel <Parallel>' -ForEach @(
@@ -768,22 +768,22 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $run = Invoke-TestLabProvider -Address $targets -Parallel $Parallel
 
-            Should-BeCollection -Actual @($run.Devices.Name) -Expected @('core1', 'dist1', 'server1')
-            Should-BeCollection -Actual @($run.Devices.VendorProfile) -Expected @('generic', 'generic', 'netsnmp')
-            Should-BeCollection -Actual @($run.Devices | ForEach-Object { $_.Reachability.SnmpVersion }) -Expected @('V2c', 'V2c', 'V3')
+            Assert-MiraTestSequence -Actual @($run.Devices.Name) -Expected @('core1', 'dist1', 'server1')
+            Assert-MiraTestSequence -Actual @($run.Devices.VendorProfile) -Expected @('generic', 'generic', 'netsnmp')
+            Assert-MiraTestSequence -Actual @($run.Devices | ForEach-Object { $_.Reachability.SnmpVersion }) -Expected @('V2c', 'V2c', 'V3')
             foreach ($device in $run.Devices) {
                 # The SNMPv2c agents also speak SNMPv3 and refuse that credential, which is tried first.
                 [string[]] $refusals = @(if ($device.Reachability.SnmpVersion -ceq 'V2c') { 'SNMP_AUTH_FAILED' })
-                Should-BeCollection -Actual $device.Errors -Expected $refusals
+                Assert-MiraTestSequence -Actual $device.Errors -Expected $refusals
                 "ip:$($device.PrimaryIp)" -cin $device.Aliases | Should-BeTrue
             }
             $core = $run.Devices[0]
-            Should-BeCollection -Actual $core.Subnets -Expected @('198.18.1.0/24')
+            Assert-MiraTestSequence -Actual $core.Subnets -Expected @('198.18.1.0/24')
             @($core.Interfaces).Count -gt 0 | Should-BeTrue
             @($core.LldpNeighbors).Count -gt 0 | Should-BeTrue
             $core.Role | Should-Be 'Switch'
             # The address without a host is only logged, once: this machine has no route to it.
-            Should-BeCollection -Actual @($run.Entries | Where-Object { $_.Target -eq $unassigned } | ForEach-Object { $_.EventCode }) -Expected @('SNMP_UNREACHABLE')
+            Assert-MiraTestSequence -Actual @($run.Entries | Where-Object { $_.Target -eq $unassigned } | ForEach-Object { $_.EventCode }) -Expected @('SNMP_UNREACHABLE')
         }
     }
 

@@ -24,10 +24,10 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
     It 'takes the first chassis of the stack, not the stack or a power supply' {
         $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind (Get-MiraTestSnmpFixture -Name 'switch')
 
-        Should-BeCollection -Actual @($chassis.PSObject.Properties.Name) -Expected @('Model', 'SerialNumber', 'DecodeErrors')
+        Assert-MiraTestSequence -Actual @($chassis.PSObject.Properties.Name) -Expected @('Model', 'SerialNumber', 'DecodeErrors')
         $chassis.Model | Should-Be 'EX-48P'
         $chassis.SerialNumber | Should-Be 'EXAMPLE0001'
-        Should-BeCollection -Actual $chassis.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $chassis.DecodeErrors -Expected @()
     }
 
     It 'gives $null for a device without ENTITY-MIB' {
@@ -35,7 +35,7 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
 
         $chassis.Model | Should-BeNull
         $chassis.SerialNumber | Should-BeNull
-        Should-BeCollection -Actual $chassis.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $chassis.DecodeErrors -Expected @()
     }
 
     It 'skips a chassis whose model is only spaces and whose serial is only FF bytes, and never mixes two chassis' {
@@ -77,7 +77,7 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
         $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind $varbind
 
         $chassis.Model | Should-BeNull
-        Should-BeCollection -Actual @($chassis.DecodeErrors.Column) -Expected @('entPhysicalIndex')
+        Assert-MiraTestSequence -Actual @($chassis.DecodeErrors.Column) -Expected @('entPhysicalIndex')
     }
 
     It 'reports a class that is not a number and an index that is not one, and goes on' {
@@ -88,6 +88,6 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
         )
 
         $chassis.Model | Should-Be 'Good'
-        Should-BeCollection -Actual @($chassis.DecodeErrors.Column | Sort-Object) -Expected @('entPhysicalClass', 'entPhysicalIndex')
+        Assert-MiraTestSequence -Actual @($chassis.DecodeErrors.Column | Sort-Object) -Expected @('entPhysicalClass', 'entPhysicalIndex')
     }
 }

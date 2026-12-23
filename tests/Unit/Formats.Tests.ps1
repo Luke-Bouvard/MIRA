@@ -52,7 +52,7 @@ Describe 'Format views' {
         $global:Error.Count | Should-Be $errorCount
 
         $lines.Count | Should-Be 3
-        Should-BeCollection -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
+        Assert-MiraTestSequence -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
     }
 
     It 'keeps the columns of <TypeName> readable in a terminal of 80 characters' -ForEach @(
@@ -74,7 +74,7 @@ Describe 'Format views' {
         $lines = Get-RenderedLine -InputObject $object -Width 80
 
         $lines.Count | Should-Be 3
-        Should-BeCollection -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
+        Assert-MiraTestSequence -Actual (Get-ColumnName -HeaderLine $lines[0]) -Expected $Columns
     }
 
     It 'shows the values of a device, with lists joined by a comma' {
@@ -157,6 +157,6 @@ Describe 'Format views' {
         $unsafe = @($texts | Where-Object { $_ -cnotin $safe -and -not ($_.StartsWith('[regex]::Replace(') -and $_.Contains("'[\p{Cc}\p{Cf}]'")) })
 
         $texts.Count | Should-BeGreaterThan 0
-        Should-BeCollection -Actual $unsafe -Expected @()
+        Assert-MiraTestSequence -Actual $unsafe -Expected @()
     }
 }

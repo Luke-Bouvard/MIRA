@@ -92,7 +92,7 @@ Describe 'Invoke-MiraArpProvider' {
         $run = Invoke-TestArpProvider -Raw (Get-TestNeighborRaw -Platform $Platform)
 
         [string[]] $summary = @(foreach ($device in $run.Devices) { '{0}|{1}' -f $device.PrimaryIp, ($device.Aliases -join ',') })
-        Should-BeCollection -Actual $summary -Expected @(
+        Assert-MiraTestSequence -Actual $summary -Expected @(
             '198.18.10.1|ip:198.18.10.1,mac:00005e005301'
             '198.18.10.2|ip:198.18.10.2,mac:00005e005302'
             '198.18.10.3|ip:198.18.10.3,mac:00005e005303'
@@ -105,10 +105,10 @@ Describe 'Invoke-MiraArpProvider' {
 
         $device = $run.Devices[0]
         $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
-        Should-BeCollection -Actual @($device.IpAddresses) -Expected @('198.18.10.1')
-        Should-BeCollection -Actual @($device.MacAddresses) -Expected @('00005e005301')
-        Should-BeCollection -Actual @($device.Sources) -Expected @('Arp')
-        Should-BeCollection -Actual @($device.Errors) -Expected @()
+        Assert-MiraTestSequence -Actual @($device.IpAddresses) -Expected @('198.18.10.1')
+        Assert-MiraTestSequence -Actual @($device.MacAddresses) -Expected @('00005e005301')
+        Assert-MiraTestSequence -Actual @($device.Sources) -Expected @('Arp')
+        Assert-MiraTestSequence -Actual @($device.Errors) -Expected @()
         $device.Reachability.Icmp | Should-BeFalse
         $device.Reachability.Snmp | Should-BeFalse
         $device.LastSeen | Should-BeNull
@@ -119,16 +119,16 @@ Describe 'Invoke-MiraArpProvider' {
         # 198.18.10.2 is in scope but not a target.
         $run = Invoke-TestArpProvider -Address '198.18.10.1', '198.18.10.7', '198.18.20.5'
 
-        Should-BeCollection -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.1')
     }
 
     It 'keeps an entry whose link-layer address is not a MAC, with only its ip alias and ARP_READ_FAILED in Errors' {
         $run = Invoke-TestArpProvider -Address '198.18.11.9' -Subnet '198.18.11.0/24'
 
         @($run.Devices).Count | Should-Be 1
-        Should-BeCollection -Actual @($run.Devices[0].Aliases) -Expected @('ip:198.18.11.9')
-        Should-BeCollection -Actual @($run.Devices[0].MacAddresses) -Expected @()
-        Should-BeCollection -Actual @($run.Devices[0].Errors) -Expected @('ARP_READ_FAILED')
+        Assert-MiraTestSequence -Actual @($run.Devices[0].Aliases) -Expected @('ip:198.18.11.9')
+        Assert-MiraTestSequence -Actual @($run.Devices[0].MacAddresses) -Expected @()
+        Assert-MiraTestSequence -Actual @($run.Devices[0].Errors) -Expected @('ARP_READ_FAILED')
         $entries = Get-TestLogCall -Log $run.Log -EventCode 'ARP_READ_FAILED'
         @($entries).Count | Should-Be 1
         $entries[0]['Case'] | Should-Be 'Entry'
@@ -209,7 +209,7 @@ Describe 'Invoke-MiraArpProvider' {
         $run = Invoke-TestArpProvider -Raw $raw
 
         [string[]] $summary = @(foreach ($device in $run.Devices) { $device.Aliases -join ',' })
-        Should-BeCollection -Actual $summary -Expected @(
+        Assert-MiraTestSequence -Actual $summary -Expected @(
             'ip:198.18.10.1,mac:00005e005301'
             'ip:198.18.10.2,mac:00005e005302'
             'ip:198.18.10.2,mac:00005e005322'

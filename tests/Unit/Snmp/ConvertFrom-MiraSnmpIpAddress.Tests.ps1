@@ -21,25 +21,25 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
     It 'reads the addresses of the switch with interface and netmask' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind (Get-MiraTestSnmpFixture -Name 'switch')
 
-        Should-BeCollection -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @(
             '198.18.1.11|1|255.255.255.0'
             '198.18.10.1|10101|255.255.255.128'
         )
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'takes the address from the index when the address and netmask columns are missing' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind (Get-MiraTestSnmpFixture -Name 'legacy')
 
-        Should-BeCollection -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.12.7|1|')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.12.7|1|')
         $result.Addresses[0].Netmask | Should-BeNull
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'returns no addresses for a device without the table' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind @()
 
-        Should-BeCollection -Actual $result.Addresses -Expected @()
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @()
     }
 
     It 'takes the address column when the index is not an address' {
@@ -47,7 +47,7 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
 
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind $varbind
 
-        Should-BeCollection -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.11||')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.11||')
     }
 
     It 'skips a row without a valid address and reports ipAdEntAddr' {
@@ -56,7 +56,7 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.20.1.2.198.18.1.12' -Type 'Integer32' -Text '2'
         )
 
-        Should-BeCollection -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.12|2|')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.12|2|')
         $result.DecodeErrors[0].Column | Should-Be 'ipAdEntAddr'
         $result.DecodeErrors[0].Value | Should-Be '300.18.1.11'
     }
@@ -66,8 +66,8 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
 
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind $varbind
 
-        Should-BeCollection -Actual $result.Addresses -Expected @()
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipAdEntAddr')
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @()
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipAdEntAddr')
         $result.DecodeErrors[0].Value | Should-Be ''
     }
 
@@ -79,7 +79,7 @@ Describe 'ConvertFrom-MiraSnmpIpAddress' {
 
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpIpAddress' -Varbind $varbind
 
-        Should-BeCollection -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.11||')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @($Column)
+        Assert-MiraTestSequence -Actual (ConvertTo-TestAddressLine -Address $result.Addresses) -Expected @('198.18.1.11||')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @($Column)
     }
 }

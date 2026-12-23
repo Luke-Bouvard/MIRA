@@ -168,8 +168,8 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
         [string[]] $expected = @(foreach ($number in 1..20) { "198.18.10.$number=$($number * 2)" })
         [string[]] $fromParallel = @($parallel | ForEach-Object -Process { "$($_.Address)=$($_.Value)" } | Sort-Object)
         [string[]] $fromSequential = @($sequential | ForEach-Object -Process { "$($_.Address)=$($_.Value)" } | Sort-Object)
-        Should-BeCollection -Actual $fromParallel -Expected @($expected | Sort-Object)
-        Should-BeCollection -Actual $fromSequential -Expected @($expected | Sort-Object)
+        Assert-MiraTestSequence -Actual $fromParallel -Expected @($expected | Sort-Object)
+        Assert-MiraTestSequence -Actual $fromSequential -Expected @($expected | Sort-Object)
     }
 
     It 'runs the worker in other runspaces, rebuilt from its text, in parallel mode' {
@@ -191,7 +191,7 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
             }
         }
 
-        Should-BeCollection -Actual @($result.Results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($result.Caller)
+        Assert-MiraTestSequence -Actual @($result.Results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($result.Caller)
     }
 
     It 'runs the stored worker in the runspace of the caller in sequential mode' {
@@ -199,7 +199,7 @@ Describe 'Invoke-MiraWorker with a per-item worker' {
 
         $results = @(Invoke-TestWorker -Name 'TestDouble' -Item (Get-TestItem -Count 4) -Parallel $false)
 
-        Should-BeCollection -Actual @($results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($caller)
+        Assert-MiraTestSequence -Actual @($results | ForEach-Object -Process { $_.Runspace } | Sort-Object -Unique) -Expected @($caller)
     }
 
     It 'runs at most ThrottleLimit workers at once in parallel mode' {
@@ -317,7 +317,7 @@ Describe 'Invoke-MiraWorker with an all-items worker' {
         $recorded[0].Count | Should-Be 10
         $recorded[0].ThrottleLimit | Should-Be 7
         $recorded[0].Runspace | Should-Be $caller
-        Should-BeCollection -Actual @($results | ForEach-Object -Process { $_.Value }) -Expected @(2, 4, 6, 8, 10, 12, 14, 16, 18, 20)
+        Assert-MiraTestSequence -Actual @($results | ForEach-Object -Process { $_.Value }) -Expected @(2, 4, 6, 8, 10, 12, 14, 16, 18, 20)
     }
 
     It 'fails with an UnreachableException that names the worker when it throws' {
@@ -388,7 +388,7 @@ Describe 'Invoke-MiraWorker' {
             $queue.Count | Should-Be 0
             $path = Join-Path -Path $env:MIRA_HOME -ChildPath 'logs' -AdditionalChildPath '20261221', "$scanId.jsonl"
             $targets = @(Get-Content -LiteralPath $path | ForEach-Object -Process { ($_ | ConvertFrom-Json).target } | Sort-Object)
-            Should-BeCollection -Actual $targets -Expected @('198.18.10.1', '198.18.10.2', '198.18.10.3')
+            Assert-MiraTestSequence -Actual $targets -Expected @('198.18.10.1', '198.18.10.2', '198.18.10.3')
         } finally {
             InModuleScope $MiraModuleName { Close-MiraLog }
         }

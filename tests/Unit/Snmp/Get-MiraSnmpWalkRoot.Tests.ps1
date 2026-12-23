@@ -39,12 +39,12 @@ AfterAll {
 
 Describe 'Get-MiraSnmpWalkRoot' {
     It 'starts with the system group and ipForwarding' {
-        Should-BeCollection -Actual (Get-TestRoot) -Expected $systemRoots
+        Assert-MiraTestSequence -Actual (Get-TestRoot) -Expected $systemRoots
     }
 
     It 'then walks only what tells whether MIRA already knows the device, also on a router' {
         # A walk starts after its root, so a scalar is walked from the OID without its .0.
-        Should-BeCollection -Actual (Get-TestRoot -Varbind $forwarding -Walked $systemRoots) -Expected $identityRoots
+        Assert-MiraTestSequence -Actual (Get-TestRoot -Varbind $forwarding -Walked $systemRoots) -Expected $identityRoots
     }
 
     It 'then walks every other column once, without the ARP tables of a device that does not forward' {
@@ -59,7 +59,7 @@ Describe 'Get-MiraSnmpWalkRoot' {
     It 'walks the new ARP table of a router last, because it can be the largest' {
         $roots = Get-TestRoot -Varbind $forwarding -Walked $firstRoots
 
-        Should-BeCollection -Actual $roots[-3..-1] -Expected $physicalRoots
+        Assert-MiraTestSequence -Actual $roots[-3..-1] -Expected $physicalRoots
         @($roots | Where-Object -FilterScript { $_ -cin $mediaRoots }).Count | Should-Be 0
     }
 
@@ -76,7 +76,7 @@ Describe 'Get-MiraSnmpWalkRoot' {
                 if (@($walked | Where-Object -FilterScript { "$($entry.Value).".StartsWith("$_.") }).Count -eq 0) { $entry.Key }
             }
         )
-        Should-BeCollection -Actual $missing -Expected @()
+        Assert-MiraTestSequence -Actual $missing -Expected @()
     }
 
     It 'walks the old ARP table only when the new one has no IPv4 entry: <Name>' -ForEach @(
@@ -93,7 +93,7 @@ Describe 'Get-MiraSnmpWalkRoot' {
         $roots = Get-TestRoot -Varbind $varbinds -Walked $walked
 
         $roots.Count | Should-Be $Expected
-        if ($Expected -gt 0) { Should-BeCollection -Actual $roots -Expected $mediaRoots }
+        if ($Expected -gt 0) { Assert-MiraTestSequence -Actual $roots -Expected $mediaRoots }
     }
 
     It 'walks an OID that a vendor profile replaces, also one of the system group, and its extra walks' {
@@ -110,7 +110,7 @@ Describe 'Get-MiraSnmpWalkRoot' {
         [string[]] $walked = $firstRoots + (Get-TestRoot @walk -Walked $firstRoots)
 
         @($walked | Where-Object -FilterScript { $_ -cin $physicalRoots }).Count | Should-Be 0
-        Should-BeCollection -Actual (Get-TestRoot @walk -Walked $walked) -Expected $mediaRoots
+        Assert-MiraTestSequence -Actual (Get-TestRoot @walk -Walked $walked) -Expected $mediaRoots
     }
 
     It 'gives nothing when all is walked' {

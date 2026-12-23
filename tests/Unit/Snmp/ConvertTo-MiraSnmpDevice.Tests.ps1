@@ -71,9 +71,9 @@ Describe 'ConvertTo-MiraSnmpDevice with a switch' {
         $device.VendorProfile | Should-Be 'generic'
         @($device.Interfaces).Count | Should-Be 3
         @($device.LldpNeighbors).Count | Should-Be 4
-        Should-BeCollection -Actual $device.Capabilities -Expected @('Bridge', 'Router')
-        Should-BeCollection -Actual $device.Sources -Expected @('Snmp')
-        Should-BeCollection -Actual $device.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $device.Capabilities -Expected @('Bridge', 'Router')
+        Assert-MiraTestSequence -Actual $device.Sources -Expected @('Snmp')
+        Assert-MiraTestSequence -Actual $device.Errors -Expected @()
         $device.Reachability.Snmp | Should-BeTrue
         $device.Reachability.SnmpVersion | Should-Be 'V2c'
         $device.LastSeen | Should-BeNull
@@ -82,25 +82,25 @@ Describe 'ConvertTo-MiraSnmpDevice with a switch' {
     It 'leaves out the interfaces with -IdentityOnly, because they have only a MAC address then, and keeps every alias' {
         $identity = (Get-TestSnmpDevice -Varbind ((Get-MiraTestSnmpFixture -Name 'switch') + (Get-MiraTestSnmpFixture -Name 'lldp')) -IdentityOnly).Device
 
-        Should-BeCollection -Actual $identity.Interfaces -Expected @()
-        Should-BeCollection -Actual $identity.Aliases -Expected $device.Aliases
-        Should-BeCollection -Actual $identity.MacAddresses -Expected $device.MacAddresses
+        Assert-MiraTestSequence -Actual $identity.Interfaces -Expected @()
+        Assert-MiraTestSequence -Actual $identity.Aliases -Expected $device.Aliases
+        Assert-MiraTestSequence -Actual $identity.MacAddresses -Expected $device.MacAddresses
     }
 
     It 'lists its addresses, subnets and MAC addresses' {
-        Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.1.11', '198.18.10.1')
-        Should-BeCollection -Actual $device.Subnets -Expected @('198.18.1.0/24', '198.18.10.0/25')
-        Should-BeCollection -Actual $device.MacAddresses -Expected @('00005e005300', '00005e005301', '00005e005302')
+        Assert-MiraTestSequence -Actual $device.IpAddresses -Expected @('198.18.1.11', '198.18.10.1')
+        Assert-MiraTestSequence -Actual $device.Subnets -Expected @('198.18.1.0/24', '198.18.10.0/25')
+        Assert-MiraTestSequence -Actual $device.MacAddresses -Expected @('00005e005300', '00005e005301', '00005e005302')
     }
 
     It 'gives typed aliases, with the chassis id of a MAC address as mac:' {
-        Should-BeCollection -Actual @($device.Aliases | Sort-Object) -Expected @(
+        Assert-MiraTestSequence -Actual @($device.Aliases | Sort-Object) -Expected @(
             'basemac:00005e005300', 'ip:198.18.1.11', 'ip:198.18.10.1', 'mac:00005e005300', 'mac:00005e005301', 'mac:00005e005302'
         )
     }
 
     It 'returns no neighbors and logs nothing' {
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.Log.Count | Should-Be 0
     }
 }
@@ -117,15 +117,15 @@ Describe 'ConvertTo-MiraSnmpDevice' {
 
         $device = (Get-TestSnmpDevice -Varbind $varbinds).Device
 
-        Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.1.11', '198.18.10.1', '198.18.50.1')
-        Should-BeCollection -Actual $device.Subnets -Expected @('198.18.10.0/24', '198.18.50.0/24')
-        Should-BeCollection -Actual $device.Aliases -Expected @('ip:198.18.1.11', 'ip:198.18.10.1')
+        Assert-MiraTestSequence -Actual $device.IpAddresses -Expected @('198.18.1.11', '198.18.10.1', '198.18.50.1')
+        Assert-MiraTestSequence -Actual $device.Subnets -Expected @('198.18.10.0/24', '198.18.50.0/24')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.1.11', 'ip:198.18.10.1')
     }
 
     It 'lists a subnet once when two addresses are in it' {
         $device = (Get-TestSnmpDevice -Varbind @(Get-TestIpAddress -Address '198.18.10.1'; Get-TestIpAddress -Address '198.18.10.2')).Device
 
-        Should-BeCollection -Actual $device.Subnets -Expected @('198.18.10.0/24')
+        Assert-MiraTestSequence -Actual $device.Subnets -Expected @('198.18.10.0/24')
     }
 
     It 'gives an alias once when several interfaces have the same MAC address, in the order of the interfaces' {
@@ -149,9 +149,9 @@ Describe 'ConvertTo-MiraSnmpDevice' {
 
         $device = (Get-TestSnmpDevice -Varbind $varbinds).Device
 
-        Should-BeCollection -Actual $device.Aliases -Expected @('mac:00005e005301', 'ip:198.18.1.11')
-        Should-BeCollection -Actual $device.MacAddresses -Expected @('00005e005301')
-        Should-BeCollection -Actual @($device.Interfaces.MacAddress) -Expected @('00005e00010a', '00005e005301')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('mac:00005e005301', 'ip:198.18.1.11')
+        Assert-MiraTestSequence -Actual $device.MacAddresses -Expected @('00005e005301')
+        Assert-MiraTestSequence -Actual @($device.Interfaces.MacAddress) -Expected @('00005e00010a', '00005e005301')
     }
 
     It 'gives a chassis id with <Name> the alias <Alias>' -ForEach @(
@@ -162,7 +162,7 @@ Describe 'ConvertTo-MiraSnmpDevice' {
         $device = (Get-TestSnmpDevice -Varbind (Get-TestChassisId -Subtype $Subtype -Hex $Hex)).Device
 
         $device.ChassisId | Should-Be $Id
-        Should-BeCollection -Actual $device.Aliases -Expected @($Alias, 'ip:198.18.1.11')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @($Alias, 'ip:198.18.1.11')
     }
 
     It 'gives a chassis id with <Name> no alias, and still shows it' -ForEach @(
@@ -176,7 +176,7 @@ Describe 'ConvertTo-MiraSnmpDevice' {
         $device = (Get-TestSnmpDevice -Varbind (Get-TestChassisId -Subtype $Subtype -Hex $Hex)).Device
 
         $device.ChassisId | Should-Be $Id
-        Should-BeCollection -Actual $device.Aliases -Expected @('ip:198.18.1.11')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.1.11')
     }
 
     It 'takes the name from LLDP when the device has no sysName' {
@@ -188,11 +188,11 @@ Describe 'ConvertTo-MiraSnmpDevice' {
     It 'returns the hosts of a router and logs once how many are outside the scope' {
         $result = Get-TestSnmpDevice -Varbind (Get-MiraTestSnmpFixture -Name 'router-arp')
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.1', '198.18.10.5', '198.18.10.20')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.1', '198.18.10.5', '198.18.10.20')
         [object[]] $entries = @($result.Log | Where-Object -FilterScript { $_.EventCode -ceq 'TARGET_OUT_OF_SCOPE' })
         $entries.Count | Should-Be 1
         # 198.18.10.31 (the broadcast address of the subnet), .32, .254, 198.18.20.9 and 224.0.0.5.
-        Should-BeCollection -Actual $entries[0].ArgumentList -Expected @('198.18.1.11', 5)
+        Assert-MiraTestSequence -Actual $entries[0].ArgumentList -Expected @('198.18.1.11', 5)
     }
 
     It 'logs values that cannot be read once per column, and puts SNMP_DECODE_ERROR in Errors' {
@@ -204,23 +204,23 @@ Describe 'ConvertTo-MiraSnmpDevice' {
 
         $result = Get-TestSnmpDevice -Varbind $varbinds
 
-        Should-BeCollection -Actual $result.Device.Errors -Expected @('SNMP_DECODE_ERROR')
-        Should-BeCollection -Actual @($result.Log.EventCode) -Expected @('SNMP_DECODE_ERROR', 'SNMP_DECODE_ERROR')
-        Should-BeCollection -Actual @($result.Log | ForEach-Object { $_.ArgumentList[1] }) -Expected @('sysServices', 'ifOperStatus')
+        Assert-MiraTestSequence -Actual $result.Device.Errors -Expected @('SNMP_DECODE_ERROR')
+        Assert-MiraTestSequence -Actual @($result.Log.EventCode) -Expected @('SNMP_DECODE_ERROR', 'SNMP_DECODE_ERROR')
+        Assert-MiraTestSequence -Actual @($result.Log | ForEach-Object { $_.ArgumentList[1] }) -Expected @('sysServices', 'ifOperStatus')
     }
 
     It 'keeps the codes it is given, each once and sorted' {
         $device = (Get-TestSnmpDevice -EventCode 'SNMP_WALK_PARTIAL', 'SNMP_AUTH_FAILED', 'SNMP_WALK_PARTIAL').Device
 
-        Should-BeCollection -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED', 'SNMP_WALK_PARTIAL')
+        Assert-MiraTestSequence -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED', 'SNMP_WALK_PARTIAL')
     }
 
     It 'gives a device without a working credential only its address and errors' {
         $device = (Get-TestSnmpDevice -SnmpVersion '' -EventCode 'SNMP_AUTH_FAILED' -NoProfile).Device
 
-        Should-BeCollection -Actual $device.Aliases -Expected @('ip:198.18.1.11')
-        Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.1.11')
-        Should-BeCollection -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.1.11')
+        Assert-MiraTestSequence -Actual $device.IpAddresses -Expected @('198.18.1.11')
+        Assert-MiraTestSequence -Actual $device.Errors -Expected @('SNMP_AUTH_FAILED')
         $device.Reachability.Snmp | Should-BeFalse
         $device.Reachability.SnmpVersion | Should-BeNull
         $device.VendorProfile | Should-BeNull
@@ -236,11 +236,11 @@ Describe 'ConvertTo-MiraSnmpDevice' {
             $result = Get-TestSnmpDevice -Varbind $manyNeighbors
 
             @($result.Device.LldpNeighbors).Count | Should-Be 4096
-            Should-BeCollection -Actual $result.Device.Errors -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
+            Assert-MiraTestSequence -Actual $result.Device.Errors -Expected @('SNMP_DATA_LIMIT_EXCEEDED')
             $result.Log.Count | Should-Be 1
             $result.Log[0].EventCode | Should-Be 'SNMP_DATA_LIMIT_EXCEEDED'
             $result.Log[0].Case | Should-Be 'LldpNeighbors'
-            Should-BeCollection -Actual $result.Log[0].ArgumentList -Expected @('198.18.1.11', 4096, 4)
+            Assert-MiraTestSequence -Actual $result.Log[0].ArgumentList -Expected @('198.18.1.11', 4096, 4)
         }
 
         It 'does not log the code again when the worker already did' {

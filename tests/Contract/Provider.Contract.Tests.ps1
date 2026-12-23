@@ -43,13 +43,13 @@ Describe 'Provider contract fixtures' {
     It 'has a fixture for every provider of the module' {
         [string[]] $names = @($script:fixtures | ForEach-Object -Process { $_.Name })
 
-        Should-BeCollection -Actual @($script:registered | Where-Object -FilterScript { $_ -notin $names }) -Expected @()
+        Assert-MiraTestSequence -Actual @($script:registered | Where-Object -FilterScript { $_ -notin $names }) -Expected @()
     }
 
     It 'has no fixture of a provider that the module does not register, except test providers with a Setup' {
         [string[]] $orphans = @($script:fixtures | Where-Object -FilterScript { -not $_.ContainsKey('Setup') -and $_.Name -notin $script:registered } | ForEach-Object -Process { $_.Name })
 
-        Should-BeCollection -Actual $orphans -Expected @()
+        Assert-MiraTestSequence -Actual $orphans -Expected @()
     }
 }
 
@@ -166,7 +166,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             [string[]] $expected = @($script:reference.PSObject.Properties.Name)
             foreach ($device in $script:devices) {
                 $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
-                Should-BeCollection -Actual @($device.PSObject.Properties.Name) -Expected $expected
+                Assert-MiraTestSequence -Actual @($device.PSObject.Properties.Name) -Expected $expected
             }
         }
 
@@ -181,7 +181,7 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             )
 
             $Name -cin $allowed | Should-BeTrue
-            Should-BeCollection -Actual @($used | Sort-Object -Unique) -Expected @($allowed | Sort-Object)
+            Assert-MiraTestSequence -Actual @($used | Sort-Object -Unique) -Expected @($allowed | Sort-Object)
         }
 
         It 'leaves LastSeen empty, because the merge step sets it from the time of the scan' {

@@ -166,14 +166,14 @@ Describe 'Invoke-MiraSnmpProvider' {
     It 'contacts each address in scope once and no other' {
         $run = Invoke-TestSnmpProvider -Address '198.18.10.1', '198.18.10.2', '198.18.10.1', '198.18.20.1', '198.18.10.31'
 
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Calls -Key 'Address') -Expected @('198.18.10.1', '198.18.10.2')
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Calls -Key 'Address') -Expected @('198.18.10.1', '198.18.10.2')
     }
 
     It 'runs nothing when no address is in scope, and does not warn' {
         $run = Invoke-TestSnmpProvider -Address '198.18.20.1'
 
         $run.Calls.Count | Should-Be 0
-        Should-BeCollection -Actual @($run.Log.EventCode) -Expected @('SNMP_STARTED', 'SNMP_COMPLETED')
+        Assert-MiraTestSequence -Actual @($run.Log.EventCode) -Expected @('SNMP_STARTED', 'SNMP_COMPLETED')
     }
 
     It 'uses the probe settings for the probe and the walk settings for the walks, with Parallel <Parallel>' -ForEach @(
@@ -205,11 +205,11 @@ Describe 'Invoke-MiraSnmpProvider' {
         }
         $run = Invoke-TestSnmpProvider @runParameters
 
-        Should-BeCollection -Actual (Get-TestLogEntry -Run $run -EventCode 'SNMP_STARTED')[0].ArgumentList -Expected @(2, 2)
+        Assert-MiraTestSequence -Actual (Get-TestLogEntry -Run $run -EventCode 'SNMP_STARTED')[0].ArgumentList -Expected @(2, 2)
         (Get-TestLogEntry -Run $run -EventCode 'SNMP_V2C_IN_USE').Count | Should-Be 1
         $completed = Get-TestLogEntry -Run $run -EventCode 'SNMP_COMPLETED'
         $completed.Count | Should-Be 1
-        Should-BeCollection -Actual $completed[0].ArgumentList -Expected @(1, 2)
+        Assert-MiraTestSequence -Actual $completed[0].ArgumentList -Expected @(1, 2)
         $completed[0].DurationMs -ge 0 | Should-BeTrue
     }
 
@@ -236,14 +236,14 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         $warnings.Count | Should-Be 1
         $warnings[0].Case | Should-Be 'NoAnswer'
         $warnings[0].Level | Should-Be 'Warning'
-        Should-BeCollection -Actual $warnings[0].ArgumentList -Expected @(3)
+        Assert-MiraTestSequence -Actual $warnings[0].ArgumentList -Expected @(3)
     }
 
     It 'does not warn about silent addresses when another one answered' {
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.2' = @{ Varbinds = Get-TestAgent } } -Address '198.18.10.1', '198.18.10.2'
 
         (Get-TestLogEntry -Run $run -EventCode 'SNMP_TIMEOUT').Count | Should-Be 0
-        Should-BeCollection -Actual @($run.Devices.PrimaryIp) -Expected @('198.18.10.2')
+        Assert-MiraTestSequence -Actual @($run.Devices.PrimaryIp) -Expected @('198.18.10.2')
     }
 
     It 'gives no device for an unreachable address, and tries no further credential on it' {
@@ -270,7 +270,7 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
 
         # The SNMPv3 credential goes first, and the address that accepts it never gets a community.
         $run.Probes.Count | Should-Be 2
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.2')
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.2')
         foreach ($item in $run.Walks | ForEach-Object { $_.Items }) {
             $item.Credential.Name | Should-Be ($item.Address -eq '198.18.10.1' ? 'two' : 'one')
         }
@@ -279,7 +279,7 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         $versions['198.18.10.1'] | Should-Be 'V3'
         $versions['198.18.10.2'] | Should-Be 'V2c'
         # The first credential got no answer, which is no error of the device.
-        foreach ($device in $run.Devices) { Should-BeCollection -Actual $device.Errors -Expected @() }
+        foreach ($device in $run.Devices) { Assert-MiraTestSequence -Actual $device.Errors -Expected @() }
     }
 
     It 'tries every SNMPv3 credential before the first SNMPv2c one, each kind in the given order' {
@@ -292,8 +292,7 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         $run = Invoke-TestSnmpProvider -SnmpCredential $credentials
 
         [string[]] $names = @(foreach ($call in $run.Probes) { foreach ($item in $call.Items) { $item.Credential.Name } })
-        # As one text, because Should-BeCollection ignores the order.
-        $names -join ', ' | Should-Be 'u1, u2, c1, c2'
+        Assert-MiraTestSequence -Actual $names -Expected @('u1', 'u2', 'c1', 'c2')
     }
 
     It 'gives a device with <Code> in Errors when the agent answered and no credential worked' -ForEach @(
@@ -310,8 +309,8 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
 
         $run.Walks.Count | Should-Be 0
         $run.Devices.Count | Should-Be 1
-        Should-BeCollection -Actual $run.Devices[0].Aliases -Expected @('ip:198.18.10.1')
-        Should-BeCollection -Actual $run.Devices[0].Errors -Expected @($Code)
+        Assert-MiraTestSequence -Actual $run.Devices[0].Aliases -Expected @('ip:198.18.10.1')
+        Assert-MiraTestSequence -Actual $run.Devices[0].Errors -Expected @($Code)
         $run.Devices[0].Reachability.Snmp | Should-BeFalse
         # The agent answered, so the warning about a silent network would be wrong.
         (Get-TestLogEntry -Run $run -EventCode 'SNMP_TIMEOUT').Count | Should-Be 0
@@ -349,7 +348,7 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         $run.Devices.Count | Should-Be 1
         $run.Devices[0].Name | Should-Be 'agent'
         $run.Devices[0].Reachability.Snmp | Should-BeTrue
-        Should-BeCollection -Actual $run.Devices[0].Errors -Expected @('SNMP_AUTH_FAILED')
+        Assert-MiraTestSequence -Actual $run.Devices[0].Errors -Expected @('SNMP_AUTH_FAILED')
     }
 }
 
@@ -357,11 +356,11 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
     It 'reads the system group first, then selects the vendor profile and logs it' {
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = @{ Varbinds = Get-TestAgent -SysObjectId '1.3.6.1.4.1.8072.3.2.10' } }
 
-        Should-BeCollection -Actual $run.Walks[0].Items[0].Root -Expected @('1.3.6.1.2.1.1', '1.3.6.1.2.1.4.1')
+        Assert-MiraTestSequence -Actual $run.Walks[0].Items[0].Root -Expected @('1.3.6.1.2.1.1', '1.3.6.1.2.1.4.1')
         $run.Devices[0].VendorProfile | Should-Be 'netsnmp'
         $selected = Get-TestLogEntry -Run $run -EventCode 'VENDOR_PROFILE_SELECTED'
         $selected.Count | Should-Be 1
-        Should-BeCollection -Actual $selected[0].ArgumentList -Expected @('198.18.10.1', 'netsnmp', '1.3.6.1.4.1.8072.3.2.10')
+        Assert-MiraTestSequence -Actual $selected[0].ArgumentList -Expected @('198.18.10.1', 'netsnmp', '1.3.6.1.4.1.8072.3.2.10')
         $selected[0].Target | Should-Be '198.18.10.1'
     }
 
@@ -372,7 +371,7 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
 
         $run.Devices[0].VendorProfile | Should-Be 'netsnmp'
         $run.Devices[0].SysObjectId | Should-Be '1.3.6.1.4.1.8072.3.2.10'
-        Should-BeCollection -Actual $run.Devices[0].Errors -Expected @('SNMP_WALK_PARTIAL')
+        Assert-MiraTestSequence -Actual $run.Devices[0].Errors -Expected @('SNMP_WALK_PARTIAL')
         $run.Walks.Count | Should-Be 3
     }
 
@@ -390,10 +389,10 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
 
         # The fourth walk is that of the old ARP table, because the new one is empty.
         # The second pass of the host in the table comes after these four and gets no walk.
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ElapsedMs') -Expected @(0, 1500, 2200, 2300)
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'VarbindCount') -Expected @(0, 3, 3, 3)
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Walks -Key 'ByteCount') -Expected @(0, 4000, 4300, 4350)
-        Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Walks -Key 'ElapsedMs') -Expected @(0, 1500, 2200, 2300)
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Walks -Key 'VarbindCount') -Expected @(0, 3, 3, 3)
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Walks -Key 'ByteCount') -Expected @(0, 4000, 4300, 4350)
+        Assert-MiraTestSequence -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5')
     }
 
     It 'goes on after <Code>: <GoesOn>' -ForEach @(
@@ -410,7 +409,7 @@ Describe 'Invoke-MiraSnmpProvider with the walks' {
 
         $run.Walks.Count | Should-Be ($GoesOn ? 3 : 1)
         $run.Devices.Count | Should-Be 1
-        Should-BeCollection -Actual $run.Devices[0].Errors -Expected @($Code)
+        Assert-MiraTestSequence -Actual $run.Devices[0].Errors -Expected @($Code)
         # The data of before the failure stays.
         $run.Devices[0].Name | Should-Be 'kept'
     }
@@ -442,19 +441,19 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
 
         $run = Invoke-TestSnmpProvider -Network $network -Address $own -Snmp @{ DiscoveryPasses = 1 }
 
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
-        Should-BeCollection -Actual @($run.Snmp.PrimaryIp | Sort-Object) -Expected $own
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Snmp.PrimaryIp | Sort-Object) -Expected $own
         [string[]] $expected = @('ip:198.18.10.1', 'ip:198.18.10.2', 'ip:198.18.10.3', 'mac:00005e005301')
         foreach ($device in $run.Snmp) {
-            Should-BeCollection -Actual @($device.Aliases | Sort-Object) -Expected $expected
-            Should-BeCollection -Actual $device.Errors -Expected @()
+            Assert-MiraTestSequence -Actual @($device.Aliases | Sort-Object) -Expected $expected
+            Assert-MiraTestSequence -Actual $device.Errors -Expected @()
             $device.Name | Should-Be 'r1'
             @($device.Interfaces).Count | Should-Be ($device.PrimaryIp -eq '198.18.10.1' ? 1 : 0)
         }
         $run.Arp.Count | Should-Be 1
         $same = Get-TestLogEntry -Run $run -EventCode 'SNMP_SAME_DEVICE'
         $same.Count | Should-Be 2
-        Should-BeCollection -Actual $same[0].ArgumentList -Expected @('198.18.10.2', '198.18.10.1')
+        Assert-MiraTestSequence -Actual $same[0].ArgumentList -Expected @('198.18.10.2', '198.18.10.1')
         $same[0].Target | Should-Be '198.18.10.2'
     }
 
@@ -465,8 +464,8 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = @{ Varbinds = $varbinds }; '198.18.10.2' = @{ Varbinds = $varbinds } }
 
         $run.Probes.Count | Should-Be 2
-        Should-BeCollection -Actual @($run.Snmp.PrimaryIp) -Expected @('198.18.10.1', '198.18.10.2')
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Snmp.PrimaryIp) -Expected @('198.18.10.1', '198.18.10.2')
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
     }
 
     It 'reads a router in full when a fake device on one of its addresses answers another credential first' {
@@ -482,8 +481,9 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
         }
         $run = Invoke-TestSnmpProvider @runParameters
 
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1', '198.18.10.2')
-        Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.9')
+        # The router is read over SNMPv3, so it comes first.
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.2', '198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.9')
     }
 
     It 'gives each address of a router the same role, also when only its LLDP capabilities show that it routes' {
@@ -497,8 +497,8 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
 
         $run = Invoke-TestSnmpProvider -Network $network -Address '198.18.10.1', '198.18.10.2' -Snmp @{ DiscoveryPasses = 1 }
 
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
-        Should-BeCollection -Actual @($run.Snmp.Role) -Expected @('Router', 'Router')
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Snmp.Role) -Expected @('Router', 'Router')
     }
 
     It 'reads both devices in full when they share addresses but no MAC address, as two firewalls do' {
@@ -508,7 +508,7 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
         }
         $run = Invoke-TestSnmpProvider -Network $network -Address '198.18.10.1', '198.18.10.2' -Snmp @{ DiscoveryPasses = 1 }
 
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1', '198.18.10.2')
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected @('198.18.10.1', '198.18.10.2')
         (Get-TestLogEntry -Run $run -EventCode 'SNMP_SAME_DEVICE').Count | Should-Be 0
     }
 
@@ -528,10 +528,10 @@ Describe 'Invoke-MiraSnmpProvider with a device on several addresses' {
 
         $run = Invoke-TestSnmpProvider -Network $network -Address $own -Snmp @{ DiscoveryPasses = 1 }
 
-        Should-BeCollection -Actual (Get-TestFullRead -Run $run) -Expected $Expected
+        Assert-MiraTestSequence -Actual (Get-TestFullRead -Run $run) -Expected $Expected
         $run.Snmp.Count | Should-Be 3
         foreach ($device in $run.Snmp) {
-            Should-BeCollection -Actual $device.Errors -Expected @(if ($device.PrimaryIp -in $Failing) { $Code })
+            Assert-MiraTestSequence -Actual $device.Errors -Expected @(if ($device.PrimaryIp -in $Failing) { $Code })
         }
     }
 }
@@ -543,20 +543,20 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = @{ Varbinds = Get-TestAgent -Arp $arp } } -Snmp @{ DiscoveryPasses = 1 }
 
         $run.Snmp.Count | Should-Be 1
-        Should-BeCollection -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5', '198.18.10.6')
-        foreach ($device in $run.Arp) { Should-BeCollection -Actual $device.Sources -Expected @('RouterArp') }
-        Should-BeCollection -Actual $run.Arp[0].Aliases -Expected @('ip:198.18.10.5', 'mac:00005e005305')
+        Assert-MiraTestSequence -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5', '198.18.10.6')
+        foreach ($device in $run.Arp) { Assert-MiraTestSequence -Actual $device.Sources -Expected @('RouterArp') }
+        Assert-MiraTestSequence -Actual $run.Arp[0].Aliases -Expected @('ip:198.18.10.5', 'mac:00005e005305')
         # A MAC address that several routers share identifies no host, so only the address counts.
-        Should-BeCollection -Actual $run.Arp[1].Aliases -Expected @('ip:198.18.10.6')
-        Should-BeCollection -Actual $run.Arp[1].MacAddresses -Expected @()
+        Assert-MiraTestSequence -Actual $run.Arp[1].Aliases -Expected @('ip:198.18.10.6')
+        Assert-MiraTestSequence -Actual $run.Arp[1].MacAddresses -Expected @()
         (Get-TestLogEntry -Run $run -EventCode 'TARGET_OUT_OF_SCOPE').Count | Should-Be 1
     }
 
     It 'gives a host whose link-layer address is not a MAC address SNMP_DECODE_ERROR' {
         $run = Invoke-TestSnmpProvider -Network @{ '198.18.10.1' = @{ Varbinds = Get-TestAgent -Arp @(, @('198.18.10.5', '0A0B0C0D')) } } -Snmp @{ DiscoveryPasses = 1 }
 
-        Should-BeCollection -Actual $run.Arp[0].Aliases -Expected @('ip:198.18.10.5')
-        Should-BeCollection -Actual $run.Arp[0].Errors -Expected @('SNMP_DECODE_ERROR')
+        Assert-MiraTestSequence -Actual $run.Arp[0].Aliases -Expected @('ip:198.18.10.5')
+        Assert-MiraTestSequence -Actual $run.Arp[0].Errors -Expected @('SNMP_DECODE_ERROR')
     }
 
     It 'starts pass 2 after pass 1 finished on every device, and probes each new address once' {
@@ -569,7 +569,7 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
         $run = Invoke-TestSnmpProvider -Network $network -Address '198.18.10.1', '198.18.10.2'
 
         $run.Probes.Count | Should-Be 2
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.5', '198.18.10.6')
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.5', '198.18.10.6')
         $started = Get-TestLogEntry -Run $run -EventCode 'SNMP_STARTED'
         $started.Count | Should-Be 2
         $started[1].Case | Should-Be 'NextPass'
@@ -578,11 +578,11 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
         # No walk of pass 1 comes after the second probe.
         [int] $secondProbe = [array]::IndexOf($run.Calls, $run.Probes[1])
         [object[]] $later = $run.Calls[($secondProbe + 1)..($run.Calls.Count - 1)]
-        Should-BeCollection -Actual @(Get-TestItemValue -Call $later -Key 'Address' | ForEach-Object { $_ } | Select-Object -Unique) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual @($run.Snmp.Name) -Expected @('r1', 'r2', 'behind')
+        Assert-MiraTestSequence -Actual @(Get-TestItemValue -Call $later -Key 'Address' | ForEach-Object { $_ } | Select-Object -Unique) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($run.Snmp.Name) -Expected @('r1', 'r2', 'behind')
         # The three hosts that the tables name, .5 with each of its MAC addresses.
         $run.Arp.Count | Should-Be 5
-        Should-BeCollection -Actual (Get-TestLogEntry -Run $run -EventCode 'SNMP_COMPLETED')[0].ArgumentList -Expected @(3, 4)
+        Assert-MiraTestSequence -Actual (Get-TestLogEntry -Run $run -EventCode 'SNMP_COMPLETED')[0].ArgumentList -Expected @(3, 4)
     }
 
     It 'returns a host once when two routers list it with the same MAC address' {
@@ -606,6 +606,6 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
         }
         $run = Invoke-TestSnmpProvider -Network $network -Snmp @{ DiscoveryPasses = $Passes }
 
-        Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes -Key 'Address') -Expected $Probed
+        Assert-MiraTestSequence -Actual (Get-TestItemValue -Call $run.Probes -Key 'Address') -Expected $Probed
     }
 }

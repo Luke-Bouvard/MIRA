@@ -53,7 +53,7 @@ Describe 'New-MiraSnmpWorkItem' {
             $result.Item.Mode | Should-Be 'Probe'
             $result.Item.TimeoutMs | Should-Be 700
             $result.Item.Retries | Should-Be 0
-            Should-BeCollection -Actual @($result.Item.Root) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Item.Root) -Expected @()
         }
     }
 
@@ -69,7 +69,7 @@ Describe 'New-MiraSnmpWorkItem' {
             $result.Item.BackoffBaseMs | Should-Be 125
             $result.Item.MaxRepetitions | Should-Be 10
             $result.Item.DeviceTimeBudgetSeconds | Should-Be 30
-            Should-BeCollection -Actual @($result.Item.Root) -Expected @('1.3.6.1.2.1.1', '1.3.6.1.2.1.2.2.1')
+            Assert-MiraTestSequence -Actual @($result.Item.Root) -Expected @('1.3.6.1.2.1.1', '1.3.6.1.2.1.2.2.1')
         }
 
         It 'carries the data limits, and starts at zero for a device that was not walked yet' {
@@ -127,7 +127,7 @@ Describe 'New-MiraSnmpWorkItem' {
     ) {
         $result = Get-TestWorkItem -Parameter $Parameter
 
-        Should-BeCollection -Actual @($result.Item.Keys | Sort-Object) -Expected $itemKeys
+        Assert-MiraTestSequence -Actual @($result.Item.Keys | Sort-Object) -Expected $itemKeys
     }
 
     It 'needs either -Probe or -Root, not both' -ForEach @(

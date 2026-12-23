@@ -124,13 +124,13 @@ Describe 'Invoke-MiraIcmpProvider' {
     It 'hands every address in scope to the worker once, in the order of the targets' {
         $run = Invoke-TestIcmpProvider -Address '198.18.10.4', '198.18.10.1', '198.18.10.4', '198.18.10.6', '198.18.10.1'
 
-        Should-BeCollection -Actual @($run.Calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.4', '198.18.10.1', '198.18.10.6')
+        Assert-MiraTestSequence -Actual @($run.Calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.4', '198.18.10.1', '198.18.10.6')
     }
 
     It 'never hands an address outside the scope to the worker' {
         $run = Invoke-TestIcmpProvider -Address '198.18.10.0', '198.18.10.2', '198.18.10.7', '198.18.20.5', '10.0.0.1'
 
-        Should-BeCollection -Actual @($run.Calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
+        Assert-MiraTestSequence -Actual @($run.Calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
     }
 
     It 'checks and pings the same address, also when a target gives another address on a second read' {
@@ -151,13 +151,13 @@ Describe 'Invoke-MiraIcmpProvider' {
         # @() keeps the one call an array: the pipeline unrolls a single hashtable.
         $calls = @($output)
 
-        Should-BeCollection -Actual @($calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
+        Assert-MiraTestSequence -Actual @($calls[0].InputObject | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.2')
     }
 
     It 'puts only the address, the timeouts and the log queue in a work item, never the context or a credential' {
         $run = Invoke-TestIcmpProvider -Address '198.18.10.2'
 
-        Should-BeCollection -Actual @($run.Calls[0].InputObject[0].Keys | Sort-Object) -Expected @('Address', 'LogQueue', 'TimeoutMs', 'TimeoutSeconds')
+        Assert-MiraTestSequence -Actual @($run.Calls[0].InputObject[0].Keys | Sort-Object) -Expected @('Address', 'LogQueue', 'TimeoutMs', 'TimeoutSeconds')
     }
 
     It 'contacts nothing and returns nothing when the context has no scope yet' {
@@ -177,7 +177,7 @@ Describe 'Invoke-MiraIcmpProvider' {
     It 'returns one partial device per address that answered, and none for the others' {
         $run = Invoke-TestIcmpProvider -Address '198.18.10.1', '198.18.10.2', '198.18.10.3', '198.18.10.4'
 
-        Should-BeCollection -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
+        Assert-MiraTestSequence -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
     }
 
     It 'fills the device of an address that answered with its address and round trip time' {
@@ -185,15 +185,15 @@ Describe 'Invoke-MiraIcmpProvider' {
         $device = $run.Devices[0]
 
         $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
-        Should-BeCollection -Actual $device.Aliases -Expected @('ip:198.18.10.4')
-        Should-BeCollection -Actual $device.Sources -Expected @('Icmp')
-        Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.10.4')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.10.4')
+        Assert-MiraTestSequence -Actual $device.Sources -Expected @('Icmp')
+        Assert-MiraTestSequence -Actual $device.IpAddresses -Expected @('198.18.10.4')
         $device.PrimaryIp | Should-Be '198.18.10.4'
         $device.DisplayName | Should-Be '198.18.10.4'
         $device.Reachability.Icmp | Should-BeTrue
         $device.Reachability.Snmp | Should-BeFalse
         $device.Reachability.RoundTripMs | Should-Be 4
-        Should-BeCollection -Actual $device.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $device.Errors -Expected @()
     }
 
     It 'returns nothing when no address answered' {
@@ -271,7 +271,7 @@ Describe 'Invoke-MiraIcmpProvider' {
         }
         Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter $summaryFilter -Times 1 -Exactly
         Should -Invoke Write-MiraLog -ModuleName $MiraModuleName -ParameterFilter { $EventCode -eq 'ICMP_ERROR' } -Times 1 -Exactly
-        Should-BeCollection -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
+        Assert-MiraTestSequence -Actual @($run.Devices | ForEach-Object -Process { $_.PrimaryIp }) -Expected @('198.18.10.2', '198.18.10.4')
     }
 
     It 'keeps the ICMP_ERROR entry of each address at Debug, so only the summary warns' {
@@ -341,6 +341,6 @@ Describe 'ICMP workers' {
 
         $called = @($block.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object -Process { $_.GetCommandName() } | Where-Object -FilterScript { $_ -in $moduleFunctions })
 
-        Should-BeCollection -Actual $called -Expected @()
+        Assert-MiraTestSequence -Actual $called -Expected @()
     }
 }

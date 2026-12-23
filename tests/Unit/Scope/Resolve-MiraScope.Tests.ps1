@@ -27,9 +27,9 @@ Describe 'Resolve-MiraScope' {
         $scope = (Get-TestScope -Subnet '198.18.1.0/24' -Exclude '198.18.1.7').Scope
 
         $scope.PSObject.TypeNames[0] | Should-Be 'Mira.Scope'
-        Should-BeCollection -Actual @($scope.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'Ranges', 'AddressCount')
-        Should-BeCollection -Actual $scope.Subnets -Expected @('198.18.1.0/24')
-        Should-BeCollection -Actual $scope.Exclude -Expected @('198.18.1.7')
+        Assert-MiraTestSequence -Actual @($scope.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'Ranges', 'AddressCount')
+        Assert-MiraTestSequence -Actual $scope.Subnets -Expected @('198.18.1.0/24')
+        Assert-MiraTestSequence -Actual $scope.Exclude -Expected @('198.18.1.7')
         Should-HaveType -Actual $scope.Ranges -Expected ([object[]])
         Should-HaveType -Actual $scope.AddressCount -Expected ([long])
         $scope.AddressCount | Should-Be 253
@@ -54,20 +54,20 @@ Describe 'Resolve-MiraScope' {
     It 'sorts the addresses and counts overlapping subnets once' {
         $result = Get-TestScope -Subnet '198.18.1.4/30', '198.18.1.0/29', '198.18.0.9', '198.18.1.0/29'
 
-        Should-BeCollection -Actual $result.Addresses -Expected @('198.18.0.9', '198.18.1.1', '198.18.1.2', '198.18.1.3', '198.18.1.4', '198.18.1.5', '198.18.1.6')
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @('198.18.0.9', '198.18.1.1', '198.18.1.2', '198.18.1.3', '198.18.1.4', '198.18.1.5', '198.18.1.6')
         $result.Scope.AddressCount | Should-Be 7
     }
 
     It 'keeps the network and broadcast addresses between two adjacent subnets out' {
         $result = Get-TestScope -Subnet '198.18.1.0/30', '198.18.1.4/30'
 
-        Should-BeCollection -Actual $result.Addresses -Expected @('198.18.1.1', '198.18.1.2', '198.18.1.5', '198.18.1.6')
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @('198.18.1.1', '198.18.1.2', '198.18.1.5', '198.18.1.6')
     }
 
     It 'keeps a network address that is also given as a single address' {
         $result = Get-TestScope -Subnet '198.18.1.0/30', '198.18.1.0'
 
-        Should-BeCollection -Actual $result.Addresses -Expected @('198.18.1.0', '198.18.1.1', '198.18.1.2')
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @('198.18.1.0', '198.18.1.1', '198.18.1.2')
     }
 
     It 'applies exclusions: <Reason>' -ForEach @(
@@ -80,7 +80,7 @@ Describe 'Resolve-MiraScope' {
     ) {
         $result = Get-TestScope -Subnet '198.18.1.0/29' -Exclude $Exclude
 
-        Should-BeCollection -Actual $result.Addresses -Expected $Expected
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected $Expected
         $result.Scope.AddressCount | Should-Be @($Expected).Count
         Should-HaveType -Actual $result.Scope.Ranges -Expected ([object[]])
     }
@@ -88,7 +88,7 @@ Describe 'Resolve-MiraScope' {
     It 'applies one exclusion to several subnets' {
         $result = Get-TestScope -Subnet '198.18.1.0/30', '198.18.2.0/30', '198.18.3.0/30' -Exclude '198.18.1.2/31', '198.18.2.0/24'
 
-        Should-BeCollection -Actual $result.Addresses -Expected @('198.18.1.1', '198.18.3.1', '198.18.3.2')
+        Assert-MiraTestSequence -Actual $result.Addresses -Expected @('198.18.1.1', '198.18.3.1', '198.18.3.2')
     }
 
     It 'has no exclusions by default' {
@@ -142,7 +142,7 @@ Describe 'Resolve-MiraScope' {
                 }
             }
 
-            Should-BeCollection -Actual $problems -Expected @('accepted', 'refused')
+            Assert-MiraTestSequence -Actual $problems -Expected @('accepted', 'refused')
         }
 
         It 'returns no scope when no try surrounds the call' {

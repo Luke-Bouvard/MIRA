@@ -67,8 +67,8 @@ Describe 'Get-MiraSnmpIdentity' {
     It 'collects the addresses and every MAC address of the device, each once' {
         $identity = Get-TestIdentity -Varbind @(Get-TestIdentityVarbind -Own '198.18.10.1', '10.0.0.1' -Mac '00005E005301', '00005E005302', '00005E005301' -BaseMac '00005E005303' -ChassisHex '00005E005304')
 
-        Should-BeCollection -Actual @($identity.IpAddresses | Sort-Object) -Expected @('10.0.0.1', '198.18.10.1')
-        Should-BeCollection -Actual @($identity.MacAddresses | Sort-Object) -Expected @('00005e005301', '00005e005302', '00005e005303', '00005e005304')
+        Assert-MiraTestSequence -Actual @($identity.IpAddresses | Sort-Object) -Expected @('10.0.0.1', '198.18.10.1')
+        Assert-MiraTestSequence -Actual @($identity.MacAddresses | Sort-Object) -Expected @('00005e005301', '00005e005302', '00005e005303', '00005e005304')
     }
 
     It 'leaves out what is not a MAC address: an interface without one, 20 bytes and a chassis id of subtype 6' {

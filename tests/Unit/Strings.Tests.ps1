@@ -183,7 +183,7 @@ Describe 'Event catalog and strings' {
     It 'parses every script of the module' {
         $broken = @($sourceFiles | Where-Object { $_.Errors.Count -gt 0 } | ForEach-Object { $_.Relative })
 
-        Should-BeCollection -Actual $broken -Expected @()
+        Assert-MiraTestSequence -Actual $broken -Expected @()
     }
 
     It 'finds the calls of <Command>' -ForEach @(
@@ -199,7 +199,7 @@ Describe 'Event catalog and strings' {
     It 'names the key and the case of every Get-MiraString, New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream call and every queued log entry as constant text' {
         $dynamic = @($usages | Where-Object { -not $_.IsConstant } | ForEach-Object { $_.Location })
 
-        Should-BeCollection -Actual $dynamic -Expected @()
+        Assert-MiraTestSequence -Actual $dynamic -Expected @()
     }
 
     It 'uses only keys and cases that en-US/Mira.Strings.psd1 has' {
@@ -213,7 +213,7 @@ Describe 'Event catalog and strings' {
             }
         )
 
-        Should-BeCollection -Actual $missing -Expected @()
+        Assert-MiraTestSequence -Actual $missing -Expected @()
     }
 
     It 'uses only event codes that are in both Data/events.psd1 and the strings file' {
@@ -226,20 +226,20 @@ Describe 'Event catalog and strings' {
             }
         )
 
-        Should-BeCollection -Actual $missing -Expected @()
+        Assert-MiraTestSequence -Actual $missing -Expected @()
     }
 
     It 'gives New-MiraErrorRecord, Write-MiraLog and Write-MiraLogStream only event codes, no TEXT_ or ARGUMENT_ keys' {
         $wrong = @($usages | Where-Object { $_.Command -ne 'Get-MiraString' -and -not $catalog.ContainsKey("$($_.Key)") } | ForEach-Object { $_.Location })
 
-        Should-BeCollection -Actual $wrong -Expected @()
+        Assert-MiraTestSequence -Actual $wrong -Expected @()
     }
 
     It 'holds the same event codes in Data/events.psd1 and the strings file' {
         $catalogCodes = @($catalog.Keys | Sort-Object)
         $stringCodes = @($strings.Keys | Where-Object { $_ -notlike 'TEXT_*' -and $_ -notlike 'ARGUMENT_*' } | Sort-Object)
 
-        Should-BeCollection -Actual $stringCodes -Expected $catalogCodes
+        Assert-MiraTestSequence -Actual $stringCodes -Expected $catalogCodes
     }
 
     It 'uses every key and every case of the strings file' {
@@ -270,19 +270,19 @@ Describe 'Event catalog and strings' {
             }
         )
 
-        Should-BeCollection -Actual @($unused | Sort-Object) -Expected @()
+        Assert-MiraTestSequence -Actual @($unused | Sort-Object) -Expected @()
     }
 
     It 'gives every event code a level that the log knows' {
         $wrong = @($catalog.Keys | Where-Object { $catalog[$_] -cnotin @('Debug', 'Information', 'Warning', 'Error') })
 
-        Should-BeCollection -Actual $wrong -Expected @()
+        Assert-MiraTestSequence -Actual $wrong -Expected @()
     }
 
     It 'names event codes and strings keys in upper snake case' {
         $wrong = @(@($catalog.Keys) + @($strings.Keys) | Where-Object { $_ -cnotmatch $eventCodePattern })
 
-        Should-BeCollection -Actual $wrong -Expected @()
+        Assert-MiraTestSequence -Actual $wrong -Expected @()
     }
 
     It 'gives every entry a Message, every event and ARGUMENT_ entry a Remediation, and nothing else' {
@@ -322,7 +322,7 @@ Describe 'Event catalog and strings' {
             }
         )
 
-        Should-BeCollection -Actual $wrong -Expected @()
+        Assert-MiraTestSequence -Actual $wrong -Expected @()
     }
 
     It 'has only texts that are not empty and are valid format strings' {
@@ -341,7 +341,7 @@ Describe 'Event catalog and strings' {
             }
         )
 
-        Should-BeCollection -Actual $wrong -Expected @()
+        Assert-MiraTestSequence -Actual $wrong -Expected @()
     }
 }
 
@@ -390,6 +390,6 @@ Describe 'User-facing text in the module code' {
             }
         )
 
-        Should-BeCollection -Actual $inline -Expected @()
+        Assert-MiraTestSequence -Actual $inline -Expected @()
     }
 }

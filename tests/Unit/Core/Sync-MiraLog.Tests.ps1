@@ -110,7 +110,7 @@ Describe 'Sync-MiraLog' {
         InModuleScope $MiraModuleName { Sync-MiraLog }
 
         $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
-        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key first is ignored.', 'Unknown configuration key second is ignored.')
+        Assert-MiraTestSequence -Actual $messages -Expected @('Unknown configuration key first is ignored.', 'Unknown configuration key second is ignored.')
     }
 
     It 'writes UTF-8 without a byte order mark and ends every line with LF only' {
@@ -164,7 +164,7 @@ Describe 'Sync-MiraLog' {
         InModuleScope $MiraModuleName { Sync-MiraLog -WarningAction SilentlyContinue -ErrorAction SilentlyContinue }
 
         $levels = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.level })
-        Should-BeCollection -Actual $levels -Expected @('Warning', 'Error')
+        Assert-MiraTestSequence -Actual $levels -Expected @('Warning', 'Error')
     }
 
     It 'mirrors worker entries to the streams, also those below Logging.Level' {
@@ -176,7 +176,7 @@ Describe 'Sync-MiraLog' {
 
         # -Verbose also shows the ShouldProcess line of the write.
         $mirrored = @($output | Where-Object { $_.Message -like 'Unknown configuration key*' })
-        Should-BeCollection -Actual @($mirrored | ForEach-Object -Process { $_.GetType().Name }) -Expected @('VerboseRecord', 'WarningRecord')
+        Assert-MiraTestSequence -Actual @($mirrored | ForEach-Object -Process { $_.GetType().Name }) -Expected @('VerboseRecord', 'WarningRecord')
         $mirrored[0].Message | Should-Be 'Unknown configuration key info is ignored.'
     }
 
@@ -289,7 +289,7 @@ Describe 'Sync-MiraLog' {
         { InModuleScope $MiraModuleName { Sync-MiraLog } } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
 
         $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
-        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key before is ignored.')
+        Assert-MiraTestSequence -Actual $messages -Expected @('Unknown configuration key before is ignored.')
     }
 
     It 'writes the entries before a worker entry with a DurationMs that is not a number, then fails' {
@@ -343,7 +343,7 @@ Describe 'Sync-MiraLog' {
         @($result.Streams | Where-Object -FilterScript { $_ -like '*key bad*' }).Count | Should-Be 0
         ($result.Streams -join "`n").Contains('MIRA-CANARY') | Should-BeFalse
         $messages = @(Read-TestLog -Path $log.Path | ForEach-Object -Process { $_.message })
-        Should-BeCollection -Actual $messages -Expected @('Unknown configuration key before is ignored.')
+        Assert-MiraTestSequence -Actual $messages -Expected @('Unknown configuration key before is ignored.')
         (Get-Content -LiteralPath $log.Path -Raw).Contains('MIRA-CANARY') | Should-BeFalse
     }
 

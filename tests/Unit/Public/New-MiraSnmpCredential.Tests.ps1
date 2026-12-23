@@ -44,7 +44,7 @@ Describe 'New-MiraSnmpCredential' {
             $credential = New-MiraSnmpCredential -Community $community
 
             $credential.PSObject.TypeNames[0] | Should-Be 'Mira.SnmpCredential'
-            Should-BeCollection -Actual @($credential.PSObject.Properties.Name) -Expected $propertyNames
+            Assert-MiraTestSequence -Actual @($credential.PSObject.Properties.Name) -Expected $propertyNames
             $credential.Name | Should-Be 'V2c'
             $credential.Version | Should-Be 'V2c'
             Get-PlainText -Secure $credential.Community | Should-Be 'MIRA-CANARY-community'
@@ -73,7 +73,7 @@ Describe 'New-MiraSnmpCredential' {
             $output.Count | Should-Be 1
             $credential = $output[0]
             $credential.PSObject.TypeNames[0] | Should-Be 'Mira.SnmpCredential'
-            Should-BeCollection -Actual @($credential.PSObject.Properties.Name) -Expected $propertyNames
+            Assert-MiraTestSequence -Actual @($credential.PSObject.Properties.Name) -Expected $propertyNames
             $credential.Name | Should-Be 'mira-ro'
             $credential.Version | Should-Be 'V3'
             $credential.Community | Should-BeNull
@@ -325,7 +325,7 @@ foreach ($action in 'SilentlyContinue', 'Ignore', 'Continue') {
                     ForEach-Object { $_.Name }
             )
 
-            Should-BeCollection -Actual $files -Expected @()
+            Assert-MiraTestSequence -Actual $files -Expected @()
         }
     }
 

@@ -72,7 +72,7 @@ Describe 'Test-MiraConfiguration' {
         }
         $rulePaths = @(InModuleScope $MiraModuleName { $script:MiraConfigurationRule.Keys })
 
-        Should-BeCollection -Actual @($rulePaths | Sort-Object) -Expected @($defaultPaths | Sort-Object)
+        Assert-MiraTestSequence -Actual @($rulePaths | Sort-Object) -Expected @($defaultPaths | Sort-Object)
     }
 
     It 'accepts a partial configuration' {
@@ -234,7 +234,7 @@ Describe 'Test-MiraConfiguration' {
         $outcome = Invoke-TestConfiguration -Configuration $configuration
 
         $outcome.Result | Should-BeFalse
-        Should-BeCollection -Actual @($outcome.Errors.TargetObject | Sort-Object) -Expected @('Icmp.TimeoutMs', 'Snmp.Port', 'Snmp.Retries')
+        Assert-MiraTestSequence -Actual @($outcome.Errors.TargetObject | Sort-Object) -Expected @('Icmp.TimeoutMs', 'Snmp.Port', 'Snmp.Retries')
     }
 
     It 'warns about an unknown key with its full path and still returns true' {

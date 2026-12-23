@@ -58,7 +58,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor with the <Platform> fixture' -ForEach $s
     It 'keeps the usable IPv4 entries, in the order of the table, with normalized MAC addresses' {
         [string[]] $actual = @(foreach ($entry in $script:entries) { '{0}|{1}' -f $entry.IpAddress, $entry.MacAddress })
 
-        Should-BeCollection -Actual $actual -Expected @(
+        Assert-MiraTestSequence -Actual $actual -Expected @(
             '198.18.10.1|00005e005301'
             '198.18.10.2|00005e005302'
             '198.18.10.3|00005e005303'
@@ -98,7 +98,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor with the <Platform> fixture' -ForEach $s
 
     It 'returns plain data with IpAddress, MacAddress and LinkLayerAddress' {
         foreach ($entry in $script:entries) {
-            Should-BeCollection -Actual @($entry.PSObject.Properties.Name) -Expected @('IpAddress', 'MacAddress', 'LinkLayerAddress')
+            Assert-MiraTestSequence -Actual @($entry.PSObject.Properties.Name) -Expected @('IpAddress', 'MacAddress', 'LinkLayerAddress')
         }
     }
 }
@@ -112,7 +112,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
     ) {
         $result = Invoke-TestNeighborParser -Platform $Platform -InputObject $InputObject
 
-        Should-BeCollection -Actual $result -Expected @()
+        Assert-MiraTestSequence -Actual $result -Expected @()
     }
 
     It 'reads the Windows state also as its number: <State> is <Kept>' -ForEach @(
@@ -128,7 +128,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
 
         $result = Invoke-TestNeighborParser -Platform 'Windows' -InputObject @($neighbor)
 
-        Should-BeCollection -Actual $result -Expected @(if ($Kept) { '198.18.10.1|00005e005301|00-00-5E-00-53-01' })
+        Assert-MiraTestSequence -Actual $result -Expected @(if ($Kept) { '198.18.10.1|00005e005301|00-00-5E-00-53-01' })
     }
 
     It 'drops a Windows state in any letter case that the task excludes: <State>' -ForEach @(
@@ -137,7 +137,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
     ) {
         $neighbor = [pscustomobject]@{ IPAddress = '198.18.10.1'; LinkLayerAddress = '00-00-5E-00-53-01'; State = $State }
 
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform 'Windows' -InputObject @($neighbor)) -Expected @()
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform 'Windows' -InputObject @($neighbor)) -Expected @()
     }
 
     It 'drops addresses that are not IPv4 from <Platform>' -ForEach @(
@@ -146,7 +146,7 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
         @{ Platform = 'Linux'; InputObject = '[{"dst":"198.18.10.01","dev":"eth0","lladdr":"00:00:5e:00:53:01","state":["REACHABLE"]}]' }
         @{ Platform = 'MacOS'; InputObject = '? (198.18.10.256) at 0:0:5e:0:53:1 on en0 ifscope [ethernet]' }
     ) {
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform $Platform -InputObject $InputObject) -Expected @()
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform $Platform -InputObject $InputObject) -Expected @()
     }
 
     It 'skips Linux entries without a destination and keeps entries without a state' {
@@ -154,19 +154,19 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
 
         $result = Invoke-TestNeighborParser -Platform 'Linux' -InputObject $json
 
-        Should-BeCollection -Actual $result -Expected @('198.18.10.2|00005e005302|00:00:5e:00:53:02')
+        Assert-MiraTestSequence -Actual $result -Expected @('198.18.10.2|00005e005302|00:00:5e:00:53:02')
     }
 
     It 'reads a single Linux entry that is not in an array' {
         [string] $json = '{"dst":"198.18.10.2","dev":"eth0","lladdr":"00:00:5e:00:53:02","state":["STALE"]}'
 
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform 'Linux' -InputObject $json) -Expected @('198.18.10.2|00005e005302|00:00:5e:00:53:02')
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform 'Linux' -InputObject $json) -Expected @('198.18.10.2|00005e005302|00:00:5e:00:53:02')
     }
 
     It 'drops a Linux entry with a failed state among other flags' {
         [string] $json = '[{"dst":"198.18.10.2","dev":"eth0","lladdr":"00:00:5e:00:53:02","state":["FAILED","NOARP"]}]'
 
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform 'Linux' -InputObject $json) -Expected @()
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform 'Linux' -InputObject $json) -Expected @()
     }
 
     It 'throws on Linux output that is not JSON, so the provider can report the read as failed' {
@@ -178,13 +178,13 @@ Describe 'ConvertFrom-MiraLocalNeighbor' {
     It 'ignores macOS lines that are not entries, and reads Windows line ends' {
         [string] $text = "`r`nsome other line`r`n? (198.18.10.2) at 0:0:5e:0:53:2 on en0 ifscope [ethernet]`r`n"
 
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform 'MacOS' -InputObject $text) -Expected @('198.18.10.2|00005e005302|0:0:5e:0:53:2')
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform 'MacOS' -InputObject $text) -Expected @('198.18.10.2|00005e005302|0:0:5e:0:53:2')
     }
 
     It 'reads a macOS entry with a host name and without an interface' {
         [string] $text = 'printer.example (198.18.10.2) at 0:0:5e:0:53:2 [ethernet]'
 
-        Should-BeCollection -Actual (Invoke-TestNeighborParser -Platform 'MacOS' -InputObject $text) -Expected @('198.18.10.2|00005e005302|0:0:5e:0:53:2')
+        Assert-MiraTestSequence -Actual (Invoke-TestNeighborParser -Platform 'MacOS' -InputObject $text) -Expected @('198.18.10.2|00005e005302|0:0:5e:0:53:2')
     }
 
     It 'refuses an unknown platform as a parameter error' {

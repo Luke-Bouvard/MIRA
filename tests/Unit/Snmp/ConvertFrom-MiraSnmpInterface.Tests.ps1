@@ -106,6 +106,21 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
         Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ifHighSpeed')
     }
 
+    It 'with an 8-byte address on an interface of type <Type> gives <Count> decode errors' -ForEach @(
+        @{ Type = '6'; Count = 1 }
+        @{ Type = '131'; Count = 0 }
+        @{ Type = '199'; Count = 0 }
+        @{ Type = $null; Count = 0 }
+    ) {
+        $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind @(
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.6.1' -Hex '00005E00530000A2'
+            if ($Type) { New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.3.1' -Type 'Integer32' -Text $Type }
+        )
+
+        $result.Interfaces[0].MacAddress | Should-BeNull
+        Should-BeCollection -Actual @($result.DecodeErrors | ForEach-Object { $_.Column }) -Expected @(if ($Count) { 'ifPhysAddress' })
+    }
+
     It 'reports a column without an index and does not fail' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.2' -Text 'eth0')
 

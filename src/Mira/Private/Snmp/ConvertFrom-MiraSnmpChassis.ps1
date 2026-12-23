@@ -12,7 +12,8 @@ function ConvertFrom-MiraSnmpChassis {
         they always belong together (decision 2026-12-23). Without such a chassis both are $null.
 
         A model or serial number that is empty, only spaces or only FF bytes counts as missing: that
-        is what a device sends for a memory chip that was never filled.
+        is what a device sends for a memory chip that was never filled. Spaces at the end are removed,
+        because some devices fill the value up to a fixed length.
 
     .PARAMETER Varbind
         The varbinds of one device. Those of other objects are ignored.
@@ -74,7 +75,11 @@ function ConvertFrom-MiraSnmpChassis {
         param([object] $Varbind)
         # Untyped: $null means that the chassis has no value here.
         $text = ConvertFrom-MiraSnmpText -Varbind $Varbind
-        if ([string]::IsNullOrWhiteSpace($text) -or $Varbind.Hex -cmatch '\A(?:FF)+(?:00)*\z') { $null } else { $text }
+        if ([string]::IsNullOrWhiteSpace($text) -or $Varbind.Hex -cmatch '\A(?:FF)+(?:00)*\z') {
+            return $null
+        }
+        $text = $text.TrimEnd([char]' ', [char]0)
+        $text ? $text : $null
     }
 
     # Untyped: $null means that the device gave no model and no serial number.

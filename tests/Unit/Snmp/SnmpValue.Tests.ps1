@@ -79,6 +79,30 @@ Describe 'ConvertFrom-MiraSnmpText' {
             [string]::Equals($text, "a`0b ", [System.StringComparison]::Ordinal) | Should-BeTrue
         }
     }
+
+    It 'keeps a text of <Length> characters whole' -ForEach @(
+        @{ Length = 255 }
+        @{ Length = 4096 }
+    ) {
+        InModuleScope $MiraModuleName -Parameters @{ Length = $Length } {
+            param([int] $Length)
+            ConvertFrom-MiraSnmpText -Varbind (New-MiraTestVarbind -Text ('x' * $Length)) | Should-Be ('x' * $Length)
+        }
+    }
+
+    It 'cuts a longer text at 4096 characters and shows that with three dots' {
+        InModuleScope $MiraModuleName {
+            ConvertFrom-MiraSnmpText -Varbind (New-MiraTestVarbind -Text ('x' * 65000)) | Should-Be (('x' * 4096) + '...')
+        }
+    }
+
+    It 'does not cut a character of two UTF-16 units in half' {
+        InModuleScope $MiraModuleName {
+            $text = ('x' * 4095) + [char]::ConvertFromUtf32(0x1F600) + 'yy'
+
+            ConvertFrom-MiraSnmpText -Varbind (New-MiraTestVarbind -Text $text) | Should-Be (('x' * 4095) + '...')
+        }
+    }
 }
 
 Describe 'ConvertFrom-MiraSnmpNumber' {

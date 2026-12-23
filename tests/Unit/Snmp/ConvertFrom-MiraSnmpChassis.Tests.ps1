@@ -45,6 +45,15 @@ Describe 'ConvertFrom-MiraSnmpChassis' {
         $chassis.Model | Should-BeNull
     }
 
+    It 'removes spaces and NUL bytes at the end of the model and serial number, and keeps spaces inside' {
+        $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind @(
+            Get-TestEntity -Index '1' -Class '3' -Model 'EX 48P   ' -Serial "S1 `0 `0"
+        )
+
+        [string]::Equals($chassis.Model, 'EX 48P', [System.StringComparison]::Ordinal) | Should-BeTrue
+        [string]::Equals($chassis.SerialNumber, 'S1', [System.StringComparison]::Ordinal) | Should-BeTrue
+    }
+
     It 'orders the index by number, not by text' {
         $chassis = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpChassis' -Varbind @(
             Get-TestEntity -Index '10' -Class '3' -Model 'Ten' -Serial 'S10'

@@ -13,6 +13,9 @@ function ConvertFrom-MiraSnmpInterface {
         and a type below 1, both with a decode error. An unfamiliar type is kept (plan section 5.3).
         A row whose index is not an ifIndex is left out and counted under ifIndex.
 
+        MacAddress is $null for a link-layer address that is not a MAC address. Only on an Ethernet
+        interface (type 6) that is a decode error: other types may have other addresses.
+
     .PARAMETER Varbind
         The varbinds of one device. Those of other objects are ignored.
 
@@ -52,6 +55,10 @@ function ConvertFrom-MiraSnmpInterface {
     [string[]] $adminStatus = @('Up', 'Down', 'Testing')
     [string[]] $operStatus = @('Up', 'Down', 'Testing', 'Unknown', 'Dormant', 'NotPresent', 'LowerLayerDown')
 
+    # ethernetCsmacd(6). RFC 2863 leaves the format of ifPhysAddress to the type of interface, and only
+    # for Ethernet it must be a MAC address. IP over InfiniBand has 20 bytes (RFC 4391).
+    [int] $ethernetType = 6
+
     $rows = [System.Collections.Generic.SortedDictionary[int, hashtable]]::new()
     [int] $ifIndex = 0
     foreach ($index in $table.Keys) {
@@ -68,6 +75,13 @@ function ConvertFrom-MiraSnmpInterface {
             [hashtable] $shared = @{ DecodeError = $decodeErrors; Minimum = 1 }
             [System.Nullable[long]] $admin = ConvertFrom-MiraSnmpNumber -Varbind $row['ifAdminStatus'] -Column 'ifAdminStatus' -Maximum $adminStatus.Count @shared
             [System.Nullable[long]] $oper = ConvertFrom-MiraSnmpNumber -Varbind $row['ifOperStatus'] -Column 'ifOperStatus' -Maximum $operStatus.Count @shared
+            [System.Nullable[long]] $type = ConvertFrom-MiraSnmpNumber -Varbind $row['ifType'] -Column 'ifType' -Maximum ([int]::MaxValue) @shared
+            [hashtable] $addressParameters = @{
+                Varbind     = $row['ifPhysAddress']
+                Column      = 'ifPhysAddress'
+                DecodeError = $decodeErrors
+                MacOnly     = $type -eq $ethernetType
+            }
             [hashtable] $speedParameters = @{
                 Varbind     = $row['ifHighSpeed']
                 Column      = 'ifHighSpeed'
@@ -80,8 +94,8 @@ function ConvertFrom-MiraSnmpInterface {
                 Name        = ConvertFrom-MiraSnmpText -Varbind $row['ifName']
                 Description = ConvertFrom-MiraSnmpText -Varbind $row['ifDescr']
                 Alias       = ConvertFrom-MiraSnmpText -Varbind $row['ifAlias']
-                Type        = ConvertFrom-MiraSnmpNumber -Varbind $row['ifType'] -Column 'ifType' -Maximum ([int]::MaxValue) @shared
-                MacAddress  = ConvertFrom-MiraSnmpMacAddress -Varbind $row['ifPhysAddress'] -Column 'ifPhysAddress' -DecodeError $decodeErrors
+                Type        = $type
+                MacAddress  = ConvertFrom-MiraSnmpMacAddress @addressParameters
                 SpeedMbps   = ConvertFrom-MiraSnmpNumber @speedParameters
                 AdminStatus = ($null -eq $admin) ? $null : $adminStatus[$admin - 1]
                 OperStatus  = ($null -eq $oper) ? $null : $operStatus[$oper - 1]

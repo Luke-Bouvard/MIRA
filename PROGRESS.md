@@ -63,7 +63,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | P3.1 | `SnmpWalk` worker | M | Done | `task/p3-1-snmpwalk-worker` | Per-item worker `SnmpWalk`, one address and one credential per item, built by `New-MiraSnmpWorkItem` (`Private/Snmp`, keys checked against the worker's code). Probe: one GET of `sysObjectID.0`, no retries; v3 discovers first and checks for a REPORT, also before walks. Walks: `BulkWalk WithinSubtree` per root, retries with backoff, budget checked before each request and retry. Result: `Address`, `Mode`, `Responded` (any answer, a discovery REPORT included), `Varbinds` (`Oid`, `Type`, `Text`, `Hex`), `Errors`, `IncompleteRoots`. Codes and levels as in the decisions of 2026-12-22. `tests/Integration/SnmpWalk.Tests.ps1` runs it against the PoC lab by hand until P4. The strings test also reads queued log tables. Only `SnmpWalk.ps1` may convert a `SecureString` |
-| P3.2 | System, interface, address, forwarding, bridge and entity parsers | M | Todo | | |
+| P3.2 | System, interface, address, forwarding, bridge and entity parsers | M | In progress | `task/p3-2-snmp-system-interface-parsers` | |
 | P3.3 | LLDP parsers | M | Todo | | |
 | P3.4 | Router ARP parsers | S | Todo | | |
 | P3.5 | Vendor profiles | S | Todo | | |

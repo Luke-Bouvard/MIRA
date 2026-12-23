@@ -33,9 +33,9 @@ function Initialize-MiraModule {
 
         The first two files are read as PowerShell data files: they hold only constant values and
         nothing in them runs. The function sends nothing over the network and writes no file. When
-        one of them, the folder of the profiles or their schema is missing or not valid, or a
-        registration fails, it fails and everything loaded before stays as it was. A vendor profile
-        that is not valid is only skipped, with a VENDOR_PROFILE_INVALID warning.
+        one of them, generic.json or the schema of the profiles is missing or not valid, or a
+        registration fails, it fails and everything loaded before stays as it was. Any other vendor
+        profile that is not valid is only skipped, with a VENDOR_PROFILE_INVALID warning.
 
     .PARAMETER ModuleBase
         The folder that holds Data/ and the culture folders. The default is the folder of the module.

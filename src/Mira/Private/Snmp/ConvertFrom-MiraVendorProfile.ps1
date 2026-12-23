@@ -1,7 +1,7 @@
 function ConvertFrom-MiraVendorProfile {
     <#
     .SYNOPSIS
-        Reads one vendor profile file, or warns and returns nothing when it is not valid.
+        Reads one vendor profile file, or fails when it is not valid.
 
     .DESCRIPTION
         The file is checked against the schema (plan section 5.6) and then for what a schema cannot
@@ -13,13 +13,15 @@ function ConvertFrom-MiraVendorProfile {
         * the SNMP library accepts every OID;
         * the regular expression of a field works and has a group named value.
 
-        A file that cannot be read or fails a check gives one VENDOR_PROFILE_INVALID warning, with
-        the first problem found.
+        A file that cannot be read or fails a check gives a terminating VENDOR_PROFILE_INVALID error
+        with the first problem found. Import-MiraVendorProfile decides what that means: it skips the
+        profile of a vendor, and fails for generic.json.
 
         The regular expression runs on sysDescr, which a device chooses. It is therefore built with
         NonBacktracking: its time grows only in line with the length of the text. .NET refuses
         lookarounds and backreferences in that mode. Nested counted repeats, such as
-        ([ab]{1,90}){1,90}, can still be slow, so a match also stops after one second.
+        ([ab]{1,90}){1,90}, can still be slow, so it also has a time limit of one second. That limit
+        only holds for the first match of an object: see Resolve-MiraDeviceModel.
 
         Returns one object with:
         * Name and Priority;
@@ -67,26 +69,26 @@ function ConvertFrom-MiraVendorProfile {
         [System.Collections.IDictionary] $BaseOid = @{}
     )
 
+    [hashtable] $errorParameters = @{ Category = 'InvalidData'; TargetObject = $Path }
     try {
         [string] $text = [System.IO.File]::ReadAllText($Path)
     } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-        Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $_.Exception.GetBaseException().Message
-        return
+        [string] $reason = $_.Exception.GetBaseException().Message
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $reason @errorParameters))
     }
 
     # The line break changes nothing in JSON, and lets Test-Json report an empty file: -Json refuses
     # empty text.
     [System.Collections.ArrayList] $schemaErrors = @()
     if (-not (Test-Json -Json "$text`n" -Schema $Schema -ErrorVariable schemaErrors -ErrorAction SilentlyContinue)) {
-        Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $schemaErrors[0].Exception.GetBaseException().Message
-        return
+        [string] $reason = $schemaErrors[0].Exception.GetBaseException().Message
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $reason @errorParameters))
     }
     [System.Collections.IDictionary] $content = ConvertFrom-Json -InputObject $text -AsHashtable -DateKind String
 
     [string] $name = $content['name']
     if ($name -cne [System.IO.Path]::GetFileNameWithoutExtension($Path)) {
-        Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NameMismatch' -ArgumentList $Path, $name
-        return
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NameMismatch' -ArgumentList $Path, $name @errorParameters))
     }
     [string[]] $prefixes = @(
         foreach ($prefix in $content['match']['sysObjectIdPrefixes']) {
@@ -98,12 +100,10 @@ function ConvertFrom-MiraVendorProfile {
     [System.Collections.DictionaryEntry[]] $ownOids = @(if ($content.Contains('oids')) { $content['oids'].GetEnumerator() })
     if ($name -ceq 'generic') {
         if ($prefixes.Count -gt 0 -or $content['priority'] -ne 0 -or $ownOids.Count -eq 0) {
-            Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -Case 'GenericIncomplete' -ArgumentList $Path
-            return
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -Case 'GenericIncomplete' -ArgumentList $Path @errorParameters))
         }
     } elseif ($prefixes.Count -eq 0) {
-        Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NoPrefix' -ArgumentList $Path
-        return
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NoPrefix' -ArgumentList $Path @errorParameters))
     }
 
     # The schema checks the form of an OID. The SNMP library also refuses numbers above 32 bits and
@@ -117,8 +117,7 @@ function ConvertFrom-MiraVendorProfile {
         try {
             $null = [Lextm.SharpSnmpLib.ObjectIdentifier]::new($candidate)
         } catch [System.ArgumentException] {
-            Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -Case 'BadOid' -ArgumentList $Path, $candidate
-            return
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -Case 'BadOid' -ArgumentList $Path, $candidate @errorParameters))
         }
     }
 
@@ -129,12 +128,11 @@ function ConvertFrom-MiraVendorProfile {
             [System.Text.RegularExpressions.RegexOptions] $options = 'NonBacktracking, CultureInvariant'
             $modelRegex = [regex]::new($pattern, $options, [timespan]::FromSeconds(1))
         } catch [System.ArgumentException], [System.NotSupportedException] {
-            Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $_.Exception.GetBaseException().Message
-            return
+            [string] $reason = $_.Exception.GetBaseException().Message
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -ArgumentList $Path, $reason @errorParameters))
         }
         if ($modelRegex.GetGroupNames() -cnotcontains 'value') {
-            Write-MiraLog -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NoValueGroup' -ArgumentList $Path, $pattern
-            return
+            $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'VENDOR_PROFILE_INVALID' -Case 'NoValueGroup' -ArgumentList $Path, $pattern @errorParameters))
         }
     }
 

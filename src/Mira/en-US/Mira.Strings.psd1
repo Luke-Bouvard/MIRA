@@ -333,8 +333,19 @@
     }
     VENDOR_PROFILE_INVALID = @{
         Message     = 'The vendor profile ''{0}'' is not valid: {1}'
-        Remediation = 'MIRA skips this profile and loads the others. Correct the file, or install MIRA again if you did not change it. Without a valid generic.json, MIRA uses no profile at all and cannot read devices over SNMP.'
+        Remediation = 'Correct the file, or install MIRA again if you did not change it.'
         Cases       = @{
+            Skipped        = @{
+                Message = 'MIRA skips a vendor profile and loads the others. {0}'
+            }
+            SchemaUnreadable = @{
+                Message     = 'The schema ''{0}'' for vendor profiles cannot be read: {1}'
+                Remediation = 'It is a part of the module: check that you can read it, or install MIRA again.'
+            }
+            SchemaDamaged  = @{
+                Message     = 'The schema ''{0}'' for vendor profiles is damaged, so MIRA cannot check the profiles.'
+                Remediation = 'It is a part of the module: install MIRA again.'
+            }
             NameMismatch   = @{
                 Message = 'The vendor profile ''{0}'' is not valid: its name is ''{1}'', and must be the file name without .json.'
             }
@@ -351,7 +362,7 @@
                 Message = 'The vendor profile ''{0}'' is not valid: the regular expression ''{1}'' has no group named ''value''.'
             }
             SlowRegex      = @{
-                Message     = 'The regular expression for the model in the vendor profile ''{0}'' took longer than {1} s on the description of a device, so the device has no model.'
+                Message     = 'The regular expression for the model in the vendor profile ''{0}'' took longer than {1} s on the description of a device. MIRA does not use it again until the module is imported again, so these devices get a model only from ENTITY-MIB.'
                 Remediation = 'Make the expression simpler. Repeats inside repeats, such as ([a-z]{{1,90}}){{1,90}}, are slow.'
             }
         }

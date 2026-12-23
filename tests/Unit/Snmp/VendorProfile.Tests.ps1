@@ -64,6 +64,23 @@ BeforeAll {
         }
     }
 
+    function Get-TestImportError {
+        # Runs the loader and returns the parts of the error that stops it, or $null.
+        param([Parameter(Mandatory)] [string] $Folder, [string] $SchemaPath = (Join-Path -Path $dataPath -ChildPath 'schema/vendor-profile.v1.schema.json'))
+        InModuleScope $MiraModuleName -Parameters @{ Paths = @{ Path = $Folder; SchemaPath = $SchemaPath } } {
+            param($Paths)
+            try {
+                $null = Import-MiraVendorProfile @Paths
+            } catch {
+                [pscustomobject]@{
+                    Code    = ($_.FullyQualifiedErrorId -split ',')[0]
+                    Message = $_.Exception.Message
+                    Advice  = $_.ErrorDetails.RecommendedAction
+                }
+            }
+        }
+    }
+
     function Select-TestProfile {
         # Selects among the given profiles and returns the name of the one that wins.
         param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Profiles, [AllowNull()] [object] $SysObjectId)
@@ -179,10 +196,9 @@ Describe 'Import-MiraVendorProfile' {
     }
 
     It 'keeps every OID when one has the name of a hashtable property' {
-        $content = Get-TestProfileContent
-        $text = ($content | ConvertTo-Json -Depth 6).TrimEnd('}', "`r", "`n") + ', "oids": { "Keys": "1.3.7", "Count": "1.3.8", "sysName": "1.3.9" } }'
+        $content = Get-TestProfileContent -Change @{ oids = @{ Keys = '1.3.7'; Count = '1.3.8'; sysName = '1.3.9' } }
 
-        $example = (Import-TestProfile -Folder (Initialize-TestVendorFolder -File @{ example = $text })).Profiles[1]
+        $example = (Import-TestProfile -Folder (Initialize-TestVendorFolder -File @{ example = $content })).Profiles[1]
 
         $example.Oids['Keys'] | Should-Be '1.3.7'
         $example.Oids['sysName'] | Should-Be '1.3.9'
@@ -206,7 +222,9 @@ Describe 'Import-MiraVendorProfile' {
         @{ Case = 'a regex without the group value'; Change = @{ fields = @{ Model = @{ sysDescrRegex = '^(?<Value>a)' } } }; Expected = "*'value'*" }
         @{ Case = 'a number above 32 bits in an OID'; Change = @{ oids = @{ sysName = '1.3.4294967296' } }; Expected = "*'1.3.4294967296'*" }
         @{ Case = 'a number above 32 bits in an extra walk'; Change = @{ extraWalks = @('1.3.4294967296') }; Expected = "*'1.3.4294967296'*" }
-        @{ Case = 'a prefix that starts with 9'; Change = @{ match = @{ sysObjectIdPrefixes = @('9.99.1.') } }; Expected = "*'9.99.1'*" }
+        @{ Case = 'a vendor number above 32 bits'; Change = @{ match = @{ sysObjectIdPrefixes = @('1.3.6.1.4.1.4294967296.') } }; Expected = "*'1.3.6.1.4.1.4294967296'*" }
+        @{ Case = 'a prefix for every device'; Change = @{ match = @{ sysObjectIdPrefixes = @('1.3') } }; Expected = '*/match/sysObjectIdPrefixes/0*' }
+        @{ Case = 'a prefix for every vendor'; Change = @{ match = @{ sysObjectIdPrefixes = @('1.3.6.1.4.1.32473.', '1.3.6.1.4.1.') } }; Expected = '*/match/sysObjectIdPrefixes/1*' }
         @{ Case = 'a name other than the file name'; Change = @{ name = 'other' }; Expected = "*'other'*" }
         @{ Case = 'no prefix'; Change = @{ match = @{ sysObjectIdPrefixes = @() } }; Expected = '*generic.json*' }
     ) {
@@ -221,10 +239,10 @@ Describe 'Import-MiraVendorProfile' {
         $loaded.Warnings[0] | Should-BeLikeString $Expected
     }
 
-    It 'loads no profile, with one warning, when generic.json is <Case>' -ForEach @(
+    It 'fails when generic.json is <Case>' -ForEach @(
         @{ Case = 'missing'; Content = $null }
         @{ Case = 'not valid'; Content = '{' }
-        @{ Case = 'limited to a prefix'; Content = @{ schemaVersion = 1; name = 'generic'; match = @{ sysObjectIdPrefixes = @('1.3.6.') }; priority = 0; oids = @{ sysName = '1.3.6.1.2.1.1.5.0' } } }
+        @{ Case = 'limited to a prefix'; Content = @{ schemaVersion = 1; name = 'generic'; match = @{ sysObjectIdPrefixes = @('1.3.6.1.4.1.32473.') }; priority = 0; oids = @{ sysName = '1.3.6.1.2.1.1.5.0' } } }
         @{ Case = 'above priority 0'; Content = @{ schemaVersion = 1; name = 'generic'; match = @{ sysObjectIdPrefixes = @() }; priority = 1; oids = @{ sysName = '1.3.6.1.2.1.1.5.0' } } }
         @{ Case = 'without an oids section'; Content = @{ schemaVersion = 1; name = 'generic'; match = @{ sysObjectIdPrefixes = @() }; priority = 0 } }
         @{ Case = 'without any OID'; Content = @{ schemaVersion = 1; name = 'generic'; match = @{ sysObjectIdPrefixes = @() }; priority = 0; oids = @{} } }
@@ -234,22 +252,20 @@ Describe 'Import-MiraVendorProfile' {
             $files['generic'] = $Content
         }
 
-        $loaded = Import-TestProfile -Folder (Initialize-TestVendorFolder -File $files -NoGeneric)
+        $failure = Get-TestImportError -Folder (Initialize-TestVendorFolder -File $files -NoGeneric)
 
-        $loaded.Profiles.Count | Should-Be 0
-        $loaded.Warnings.Count | Should-Be 1
-        $loaded.Warnings[0] | Should-BeLikeString '*generic.json*'
+        $failure.Code | Should-Be 'VENDOR_PROFILE_INVALID'
+        $failure.Message | Should-BeLikeString '*generic.json*'
+        $failure.Advice | Should-BeLikeString '*install MIRA again*'
     }
 
     It 'fails when the folder or the schema is missing' {
         $folder = Initialize-TestVendorFolder
-        $schema = Join-Path -Path $dataPath -ChildPath 'schema/vendor-profile.v1.schema.json'
-        foreach ($paths in @(@{ Path = "$folder-none"; SchemaPath = $schema }, @{ Path = $folder; SchemaPath = "$folder/none.json" })) {
-            $message = Get-MiraTestErrorMessage {
-                InModuleScope $MiraModuleName -Parameters @{ Paths = $paths } { param($Paths) Import-MiraVendorProfile @Paths }
-            }
 
-            $message | Should-BeLikeString '*none*'
+        foreach ($failure in @((Get-TestImportError -Folder "$folder-none"), (Get-TestImportError -Folder $folder -SchemaPath "$folder/none.json"))) {
+            $failure.Code | Should-Be 'VENDOR_PROFILE_INVALID'
+            $failure.Message | Should-BeLikeString '*none*'
+            $failure.Advice | Should-BeLikeString '*install MIRA again*'
         }
     }
 
@@ -258,19 +274,17 @@ Describe 'Import-MiraVendorProfile' {
         @{ Case = 'cut off'; Schema = '{ "type": ' }
         @{ Case = 'not a schema'; Schema = '{ "type": "nonsense" }' }
         @{ Case = 'without any rule'; Schema = '{}' }
+        @{ Case = 'empty'; Schema = '' }
     ) {
         $folder = Initialize-TestVendorFolder
         $schemaPath = Join-Path -Path $folder -ChildPath 'damaged.schema'
-        Set-Content -LiteralPath $schemaPath -Value $Schema
+        Set-Content -LiteralPath $schemaPath -Value $Schema -NoNewline
 
-        $message = Get-MiraTestErrorMessage {
-            InModuleScope $MiraModuleName -Parameters @{ Folder = $folder; SchemaPath = $schemaPath } {
-                param($Folder, $SchemaPath)
-                Import-MiraVendorProfile -Path $Folder -SchemaPath $SchemaPath
-            }
-        }
+        $failure = Get-TestImportError -Folder $folder -SchemaPath $schemaPath
 
-        $message | Should-BeLikeString '*damaged.schema*'
+        $failure.Code | Should-Be 'VENDOR_PROFILE_INVALID'
+        $failure.Message | Should-BeLikeString '*damaged.schema*'
+        $failure.Advice | Should-BeLikeString '*install MIRA again*'
     }
 }
 
@@ -379,8 +393,9 @@ Describe 'Resolve-MiraDeviceModel' {
         $watch.Elapsed.TotalSeconds | Should-BeLessThan 10
     }
 
-    It 'gives up with a warning when a badly written expression is slow anyway' {
+    It 'warns once and stops using a badly written expression that is slow anyway' {
         # Nested counted repeats are slow without backtracking too: this one did not finish in 20 s.
+        # A second match with the same object did not even stop at its time limit.
         $random = [System.Random]::new(1)
         $description = -join @(foreach ($index in 1..255) { 'ab'[$random.Next(2)] })
         $content = Get-TestProfileContent -Change @{ fields = @{ Model = @{ sysDescrRegex = '(?<value>([ab]{1,90}){1,90}c)' } } }
@@ -396,6 +411,35 @@ Describe 'Resolve-MiraDeviceModel' {
         $result.Model | Should-BeNull
         $result.Warnings.Count | Should-Be 1
         $result.Warnings[0] | Should-BeLikeString "*'example'*"
+        # Checked before the next device, so the test fails instead of running without end.
+        $example.ModelRegex | Should-BeNull
+
+        $next = InModuleScope $MiraModuleName -Parameters @{ Example = $example; Description = $description } {
+            param($Example, $Description)
+            $models = @(foreach ($chassisModel in $null, 'EX-24') {
+                    Resolve-MiraDeviceModel -ChassisModel $chassisModel -Description $Description -VendorProfile $Example -WarningVariable +warnings -WarningAction SilentlyContinue
+                })
+            @{ Models = $models; WarningCount = @($warnings).Count }
+        }
+
+        Should-BeCollection -Actual $next.Models -Expected @($null, 'EX-24')
+        $next.WarningCount | Should-Be 0
+    }
+
+    It 'uses a new expression object for each device' {
+        $content = Get-TestProfileContent -Change @{ fields = @{ Model = @{ sysDescrRegex = '^Example (?<value>[^,]*)' } } }
+        $example = (Import-TestProfile -Folder (Initialize-TestVendorFolder -File @{ example = $content })).Profiles[1]
+        # A Regex object that fails when it is used itself: only a copy of it can match.
+        $example.ModelRegex = $example.ModelRegex | Add-Member -MemberType ScriptMethod -Name 'Match' -Value { throw 'reused' } -Force -PassThru
+
+        $models = @(InModuleScope $MiraModuleName -Parameters @{ Example = $example } {
+                param($Example)
+                foreach ($description in 'Example X1, 1', 'Example X2, 1') {
+                    Resolve-MiraDeviceModel -ChassisModel $null -Description $description -VendorProfile $Example
+                }
+            })
+
+        Should-BeCollection -Actual $models -Expected @('X1', 'X2')
     }
 }
 

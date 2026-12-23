@@ -12,7 +12,7 @@ function Select-MiraVendorProfile {
         longest matching prefix, then the first in the order of loading, which is alphabetical
         (plan section 5.6, decision 2026-12-23).
 
-        Returns $null only when no profile is loaded, because generic.json is missing or not valid.
+        There is always a profile: the module does not load without a valid generic.json.
 
     .PARAMETER SysObjectId
         The sysObjectID of the device. Empty or $null when the device gave none: only the generic

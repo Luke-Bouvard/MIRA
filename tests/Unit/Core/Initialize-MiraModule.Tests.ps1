@@ -7,11 +7,11 @@ BeforeAll {
     function Initialize-TestModuleBase {
         # Creates a module folder with Data/events.psd1, one strings file per given culture, and the
         # shipped vendor profiles with their schema.
-        param([Parameter(Mandatory)] [string] $Name, [string[]] $Culture = @('en-US'), [switch] $NoCatalog, [switch] $NoVendorFolder)
+        param([Parameter(Mandatory)] [string] $Name, [string[]] $Culture = @('en-US'), [switch] $NoCatalog)
         $base = Join-Path -Path $TestDrive -ChildPath $Name
         $null = New-Item -ItemType Directory -Path (Join-Path -Path $base -ChildPath 'Data')
         $sourceData = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Data"
-        foreach ($folder in @('schema') + @(if (-not $NoVendorFolder) { 'vendors' })) {
+        foreach ($folder in @('schema', 'vendors')) {
             Copy-Item -LiteralPath (Join-Path -Path $sourceData -ChildPath $folder) -Destination (Join-Path -Path $base -ChildPath 'Data') -Recurse
         }
         if (-not $NoCatalog) {
@@ -107,32 +107,45 @@ Describe 'Initialize-MiraModule' {
 }
 
 Describe 'Initialize-MiraModule and the vendor profiles' {
+    BeforeAll {
+        function Copy-TestModuleBase {
+            # Creates a module folder with the shipped Data and en-US folders, so that errors have
+            # their real event code and texts.
+            param([Parameter(Mandatory)] [string] $Name)
+            $source = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName"
+            $base = Join-Path -Path $TestDrive -ChildPath $Name
+            $null = New-Item -ItemType Directory -Path $base
+            foreach ($folder in @('Data', 'en-US')) {
+                Copy-Item -LiteralPath (Join-Path -Path $source -ChildPath $folder) -Destination $base -Recurse
+            }
+            $base
+        }
+    }
+
     It 'fails and keeps everything loaded before when the folder of the profiles is missing' {
-        $base = Initialize-TestModuleBase -Name 'no-vendors' -NoVendorFolder
+        $base = Copy-TestModuleBase -Name 'no-vendors'
+        Remove-Item -LiteralPath (Join-Path -Path $base -ChildPath 'Data/vendors') -Recurse -Force
 
         # Not with Invoke-Initialize: that restores the tables itself.
         $result = InModuleScope $MiraModuleName -Parameters @{ Base = $base } {
             param($Base)
             $before = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraVendorProfiles)
-            $message = try { Initialize-MiraModule -ModuleBase $Base } catch { $_.Exception.Message }
+            $failure = try { Initialize-MiraModule -ModuleBase $Base } catch { $_ }
             $after = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraVendorProfiles)
             @{
-                Message = $message
+                Code    = $failure.FullyQualifiedErrorId
+                Message = $failure.Exception.Message
                 Same    = @(foreach ($index in 0..3) { [object]::ReferenceEquals($before[$index], $after[$index]) })
             }
         }
 
-        $result.Message | Should-BeLikeString '*vendors*'
+        $result.Code | Should-BeLikeString 'VENDOR_PROFILE_INVALID,*'
+        $result.Message | Should-BeLikeString '*generic.json*'
         Should-BeCollection -Actual $result.Same -Expected @($true, $true, $true, $true)
     }
 
     It 'loads the module and skips a profile that is not valid, with a warning in the texts of that module folder' {
-        $source = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName"
-        $base = Join-Path -Path $TestDrive -ChildPath 'bad-profile'
-        $null = New-Item -ItemType Directory -Path $base
-        foreach ($folder in @('Data', 'en-US')) {
-            Copy-Item -LiteralPath (Join-Path -Path $source -ChildPath $folder) -Destination $base -Recurse
-        }
+        $base = Copy-TestModuleBase -Name 'bad-profile'
         Set-Content -LiteralPath (Join-Path -Path $base -ChildPath 'Data/vendors/broken.json') -Value '{'
 
         try {

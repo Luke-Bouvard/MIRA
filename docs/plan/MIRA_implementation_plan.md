@@ -385,7 +385,7 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 | `Id` | string | Stable identity key (§5.4), for example `mac:00a0c9123456` |
 | `Aliases` | string[] | All identifiers, typed: `chassis:...`, `basemac:...`, `mac:...`, `ip:...` |
 | `DisplayName` | string | `Name`, else `PrimaryIp` |
-| `Name` | string | `sysName` or LLDP `lldpRemSysName` |
+| `Name` | string | `sysName`, else `lldpLocSysName`. For an unmanaged neighbor `lldpRemSysName` |
 | `PrimaryIp` | string | IP that answered SNMP, else ICMP-alive IP, else lowest |
 | `IpAddresses` | string[] | Sorted numerically |
 | `MacAddresses` | string[] | Normalized `aabbccddeeff`, virtual and multicast removed |
@@ -398,9 +398,9 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 | `Location`, `Contact` | string | `sysLocation`, `sysContact` |
 | `UptimeSeconds` | long | From `sysUpTime` (TimeTicks / 100) |
 | `Role` | string | `Router`, `Switch`, `Host`, `Unmanaged` (LLDP placeholder, never contacted), `Unknown`. `Router` requires `ipForwarding = 1` **and** a layer 3 signal (`sysServices` bit or LLDP router capability), because Linux hosts with Docker also forward |
-| `Capabilities` | string[] | From `sysServices` and LLDP capabilities, with the same names. `sysServices` gives `Repeater` (layer 1), `Bridge` (layer 2) and `Router` (layer 3); its other layers give nothing |
+| `Capabilities` | string[] | From `sysServices` and the device's own LLDP capabilities (`lldpLocSysCapEnabled`), with the names of the LLDP-MIB: `Other`, `Repeater`, `Bridge`, `WlanAccessPoint`, `Router`, `Telephone`, `DocsisCableDevice`, `StationOnly`. `sysServices` gives `Repeater` (layer 1), `Bridge` (layer 2) and `Router` (layer 3); its other layers give nothing |
 | `Interfaces` | `Mira.Interface[]` | |
-| `LldpNeighbors` | object[] | Raw neighbor entries, resolved into links in phase 6 |
+| `LldpNeighbors` | object[] | Neighbor entries (see below), resolved into links in step 6 (§5.1) |
 | `Level` | int? | 0 core, 1 distribution, 2 access, 3+ endpoint, `$null` if flat |
 | `LevelName` | string | `Core`, `Distribution`, `Access`, `Endpoint`, `$null` |
 | `Reachability` | object | `Icmp` (bool), `Snmp` (bool), `SnmpVersion` (string), `RoundTripMs` (int?) |
@@ -411,6 +411,15 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 
 * **Chassis.** A switch stack can list several chassis (class 3) in ENTITY-MIB. The one with the lowest `entPhysicalIndex` that has a model or a serial number gives both values, so they always belong together. A value that is empty, only spaces or only `FF` bytes (a memory chip that was never filled) counts as missing. Spaces at the end are removed.
 * **Values that cannot be read.** Any number or address from SNMP that cannot be read or is out of range becomes `$null`, with one `SNMP_DECODE_ERROR` per device and column. The one exception is an interface address (`MacAddress` below). For text, see "Text from devices" in §5.6.
+* **LLDP neighbors.** An entry of `LldpNeighbors` has `LocalPortNum`, `LocalPortIdSubtype`, `LocalPortId`, `LocalPortDescription`, `ChassisIdSubtype`, `ChassisId`, `PortIdSubtype`, `PortId`, `PortDescription`, `SysName` and `SysCapEnabled` (string[], the names of `Capabilities`). The parser joins the local port from `lldpLocPortTable`, because the device has no other place for that table.
+  * A neighbor of which only some values can be read is kept. Local port number 0 becomes `$null` with `SNMP_DECODE_ERROR`. A number above 4096, the highest in the MIB, is kept, because some devices use their ifIndex.
+  * Rows that differ only in `timeMark` are one neighbor. Each value comes from the newest row that has it, and an id and its subtype always come from the same row.
+* **LLDP chassis and port ids** are read by their subtype:
+  * a MAC address (chassis 4, port 3) as lowercase 12-hex. Anything else with that subtype becomes `$null` with `SNMP_DECODE_ERROR`;
+  * a network address (chassis 5, port 4) as IPv4 or IPv6 text, when its family and length fit;
+  * every other id as text, or as its bytes in lowercase hex when it is not valid UTF-8 or holds control characters. Shown with `�`, different ids would become equal and the merge could join two devices.
+  * An id of only spaces and a chassis id of only `FF` bytes count as missing. A port id of `FF` bytes is kept, because it can be a binary port number. An id of more than 255 bytes, the limit of the MIB, becomes `$null` with `SNMP_DECODE_ERROR`.
+  * Without a usable subtype, the subtype is `$null` and the id is read as text or hex.
 
 **`Mira.Interface`**: `IfIndex`, `Name` (`ifName`), `Description` (`ifDescr`), `Alias` (`ifAlias`), `Type` (`ifType`), `MacAddress`, `SpeedMbps` (`ifHighSpeed`), `AdminStatus`, `OperStatus`.
 
@@ -450,6 +459,8 @@ This is core logic and has a coverage target (§7.5).
 
 **Normalization.** MACs become lowercase 12-hex without separators. Excluded from identity (never used as alias): all zeros, broadcast, multicast (least significant bit of first octet set), VRRP `00005e0001xx` and `00005e0002xx`, HSRP `00000c07acxx`, HSRPv2 `00000c9ffxxx`, GLBP `0007b400xxxx`. Locally administered MACs (second-least significant bit of the first octet) are normal strong aliases inside one scan, but are ignored when comparing `MacAddresses` between scans. Do not exclude them from identity.
 
+A chassis id becomes an alias only when its subtype and its value are both known (§5.3). Network addresses that several devices can share are also excluded from identity: unspecified (`0.0.0.0`, `::`), loopback, multicast and broadcast. `ChassisId` still shows the id as the device sent it.
+
 **Merge algorithm** (`Merge-MiraDevice`, union-find over partial devices):
 
 1. Union two partials when they share a **strong** alias.
@@ -468,7 +479,7 @@ A router answering on two IPs is merged through its `ipAddrTable` aliases and it
 
 **Links** (`New-MiraTopology`):
 
-* For each device with LLDP data: each `lldpRemTable` entry yields a link from the local port (`lldpRemLocalPortNum` resolved through `lldpLocPortTable`, **not** assumed to equal `ifIndex`) to the remote chassis.
+* For each device with LLDP data: each entry of `LldpNeighbors` yields a link from the local port to the remote chassis. The entry already holds the local port, which the parser resolved through `lldpLocPortTable` (§5.3). `LocalPortNum` is **not** assumed to equal `ifIndex`.
 * The remote chassis is resolved through the alias index. If unknown, MIRA creates a placeholder device with `Role = 'Unmanaged'`, `Sources = @('Lldp')`, name from `lldpRemSysName`. Placeholders are never contacted.
 * Links are deduplicated: A→B and B→A on the same port pair become one link (key: sorted `deviceId:port` pair).
 * MVP has no port map, so endpoints are attached to **subnet nodes** (`Kind = 'Subnet'`). Subnets come from the address and netmask pairs in routers' `ipAddrTable` that overlap the scope; addresses not covered by any router subnet fall back to the CIDR the user gave. Each subnet node is linked to the router that owns it. Nice-to-have 3 later replaces this with real switch-port links.
@@ -647,13 +658,17 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * Each walk is independent with retries and backoff (§5.11). A failed walk logs `SNMP_WALK_PARTIAL` and the scan continues. Every failure inside a walk (a timeout after its retries, a socket error, an error status, a malformed reply) ends as `SNMP_WALK_PARTIAL` only, with the cause in the message. One problem gets one code: `SNMP_TIMEOUT` means that the probe got no answer, and `SNMP_UNREACHABLE` that the probe failed at once.
 * `Snmp.TimeoutMs` applies to each request, not to a whole walk, and `Messenger.BulkWalk` does not retry. The worker therefore runs the retries, the backoff and the device time budget itself.
 * Per-device time budget (`Snmp.DeviceTimeBudgetSeconds`, default 60). Exceeded: `SNMP_DEVICE_BUDGET_EXCEEDED` only. The worker checks the budget before each walk, each request of the v3 setup (discovery and probe GET) and each retry, because `Messenger.BulkWalk` has no overall limit (PoC 1). Once the budget is spent it starts no further walk or retry, the device keeps the data of the walks that finished, and the message names the walks it skipped. The walk that was cut off does not also log `SNMP_WALK_PARTIAL`.
+* **Data limits per device.** Data from the network is untrusted, so its size is limited. Both limits are far above real values, keep the data already read, and log `SNMP_DATA_LIMIT_EXCEEDED` (Warning) once per device:
+  * `Snmp.MaxVarbindsPerDevice` (default 100 000): the worker counts the varbinds after each walk, and starts no further walk for the device once the limit is passed.
+  * 4 096 LLDP neighbors, fixed: the rest is left out. Each neighbor repeats the text of its local port, so a small answer could otherwise fill the snapshot.
+  * Both numbers are estimates. P3.6 checks them against the tables of a large router, and finds out whether a single endless walk can be stopped, because `Messenger.BulkWalk` has no limit of its own.
 * Router ARP tables are walked on every device with `ipForwarding = 1`. Entries outside scope are dropped and counted (`TARGET_OUT_OF_SCOPE`, one summary entry per router, not one per address).
 * Pass 2 probes in-scope addresses learned from router ARP that were not probed in pass 1. `Snmp.DiscoveryPasses` (default 2) caps this.
 * **Exceptions.** The worker catches `Lextm.SharpSnmpLib.Messaging.TimeoutException` (`SNMP_TIMEOUT`), `System.Net.Sockets.SocketException` (`SNMP_UNREACHABLE`) and `Lextm.SharpSnmpLib.Messaging.ErrorException` (the agent answered with an error status). Inside a walk each of them ends as `SNMP_WALK_PARTIAL` instead (see above). The worker keeps only the exception type and `Exception.Message`. It never reads `ErrorException.Body`: the body is the whole response, including the v1/v2c community. A `SocketException` comes at once, without waiting for the timeout, when this machine cannot send to the address (for example no route). It is not retried, and the message names its `SocketErrorCode`. The library also throws `ErrorException` for a reply with another request id or message type: such a reply gives no data.
 * **Malformed replies.** For a reply it cannot read, the library throws many types: `SnmpException`, `InvalidCastException`, `ArgumentException` and `IndexOutOfRangeException` among them. One faulty device must not end the scan, so every statement that reads a reply runs under a last, untyped `catch`. It is not retried. The probe and the v3 setup end as `SNMP_DECODE_ERROR`, a walk as `SNMP_WALK_PARTIAL`, both with the exception type and message.
 * **Work items.** `New-MiraSnmpWorkItem` (`Private/Snmp`) is the one place that builds them, for a probe or for walks of a list of roots. An item holds one address and one credential, so the provider tries several credentials with one probe item each.
 * **Worker output** is one plain object per item: `Address`, `Mode` (`Probe` or `Walk`), `Responded`, `Varbinds`, `Errors` (event codes, each once) and `IncompleteRoots` (the roots that failed or were skipped). `Responded` is true when anything answered, also a discovery report, an error status or a malformed reply. A varbind is `@{ Oid; Type; Text; Hex }`. `OctetString` values store both printable text and hex, so MAC addresses and chassis IDs are never mangled. For `OctetString`, `Text` is `ToString([System.Text.Encoding]::UTF8)`, because `ToString()` decodes ASCII and turns every other character into `?`, and `Hex` is `ToHexString()` (upper case, no separators). For `TimeTicks`, `Text` is `ToUInt32()` in hundredths of a second, because `ToString()` gives a `TimeSpan` text. Other types use `ToString()`.
-* **Text from devices.** SNMP does not send the encoding of a text. The parsers use the UTF-8 text of the worker, so bytes that are not valid UTF-8 stay `�`: MIRA does not guess another encoding. NUL bytes at the end are removed. Text of more than 4096 characters is cut there and ends in `...`, so a faulty or hostile device cannot fill the snapshot and the report. The MIBs allow at most 255 characters, so no normal value comes near the limit.
+* **Text from devices.** SNMP does not send the encoding of a text. The parsers use the UTF-8 text of the worker, so bytes that are not valid UTF-8 stay `�`: MIRA does not guess another encoding. LLDP chassis and port ids are the exception (§5.3). NUL bytes at the end are removed. Text of more than 4096 characters is cut there and ends in `...`, so a faulty or hostile device cannot fill the snapshot and the report. The MIBs allow at most 255 characters, so no normal value comes near the limit.
 * Secrets are converted from `SecureString` to plain text **inside the worker, immediately before building the SharpSnmpLib objects**, using `[System.Net.NetworkCredential]::new('', $secure).Password`, and never assigned to anything that is returned or logged. Secrets and the v3 user name are sent as UTF-8, because `OctetString` built from text alone encodes ASCII and turns every other character into `?`.
 
 **SharpSnmpLib calls**, verified in PoC 1. `docs/poc/01-sharpsnmplib.md` has the details, and `poc/01-sharpsnmplib/SnmpWalkWorker.ps1` is the reference for the worker until P3.1 builds it:
@@ -819,6 +834,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
         MaxRepetitions          = 25
         ThrottleLimit           = 16
         DeviceTimeBudgetSeconds = 60
+        MaxVarbindsPerDevice    = 100000
         DiscoveryPasses         = 2
     }
     Topology      = @{ CoreDevices = @() }
@@ -846,6 +862,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 | `Snmp.BackoffBaseMs` | 0 to 10000 |
 | `Snmp.MaxRepetitions` | 1 to 100 |
 | `Snmp.DeviceTimeBudgetSeconds` | 1 to 3600. 0 is invalid, so a typo cannot turn the budget off |
+| `Snmp.MaxVarbindsPerDevice` | 1000 to 10000000. 0 is invalid, for the same reason |
 | `Snmp.DiscoveryPasses` | 1 to 5 |
 | `Topology.CoreDevices` | Zero or more texts that are not empty |
 | `Storage.Backend` | `Json` |
@@ -1304,7 +1321,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P3.3 | LLDP parsers: local chassis and port table, remote table with index decoding (`timeMark.localPortNum.index`), capability BITS decoding | M | Fixture tests; BITS bit 0 is the most significant bit of the first octet |
 | P3.4 | Router ARP parsers: `ipNetToPhysicalTable` with fallback to `ipNetToMediaTable`, index decoding to IP | S | Fixture tests; out-of-scope entries dropped and counted |
 | P3.5 | Vendor profiles: schema (with the `oids` section, §5.6), loader, selection, the rest of `generic.json` (started in P3.2), `netsnmp.json`; `Initialize-MiraModule` loads the profiles (§8.2) | S | Adding a test profile file changes the model of a fixture device without code changes |
-| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a target that never answered (a probe timeout or an unreachable address) gives no SNMP device and is logged only (§5.6); a v3 device that answered the engine discovery but not the probe GET gives a device with `SNMP_TIMEOUT` in its `Errors`, because the discovery report is evidence of a host (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here |
+| P3.6 | SNMP provider orchestration: cheap probe, credential order, pass 1 and pass 2, throttles, data limits, per-device errors | M | Contract suite green; timeout (including wrong v2c community), unreachable address and v3 auth-failure paths (each `usmStats` reason, §5.6) covered; failures after the agent answered (`SNMP_AUTH_FAILED`, `SNMP_WALK_PARTIAL`, `SNMP_DEVICE_BUDGET_EXCEEDED`, `SNMP_DATA_LIMIT_EXCEEDED`, `SNMP_DECODE_ERROR`) are in the `Errors` of the device; a device over a data limit keeps the data already read (§5.6); a chassis id that §5.4 excludes gives no alias; a target that never answered (a probe timeout or an unreachable address) gives no SNMP device and is logged only (§5.6); a v3 device that answered the engine discovery but not the probe GET gives a device with `SNMP_TIMEOUT` in its `Errors`, because the discovery report is evidence of a host (§5.6). Whether a router with a wrong v2c community needs more than its log entries is decided here |
 
 ### Phase 4: Lab generator and first integration test
 
@@ -1339,7 +1356,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P7.1 | `New-MiraTopology`: LLDP links, port resolution via `lldpLocPortTable`, placeholders, deduplication, subnet nodes | M | Unit tests with fixture topologies |
+| P7.1 | `New-MiraTopology`: LLDP links with the local port of the neighbor entry (§5.3), placeholders, deduplication, subnet nodes | M | Unit tests with fixture topologies |
 | P7.2 | `Resolve-MiraTopologyLevel` (§5.5) including config override and flat fallback | M | Tests: three-tier, collapsed core (two-tier), two disconnected components, no LLDP at all, phone/AP neighbors as endpoints |
 | P7.3 | Integration: levels in the `small` lab equal `expected.json` | S | Green |
 
@@ -1494,8 +1511,9 @@ Each nice-to-have follows the same rules as the MVP: own branch, tests, help, ch
 | lldpLocChassisIdSubtype | 1.0.8802.1.1.2.1.3.1.0 | Identity |
 | lldpLocChassisId | 1.0.8802.1.1.2.1.3.2.0 | Identity |
 | lldpLocSysName | 1.0.8802.1.1.2.1.3.3.0 | Name fallback |
-| lldpLocPortTable | 1.0.8802.1.1.2.1.3.7.1 | `.3` portId, `.4` portDesc (local port resolution) |
-| lldpRemTable | 1.0.8802.1.1.2.1.4.1.1 | `.4` chassisIdSubtype, `.5` chassisId, `.7` portId, `.8` portDesc, `.9` sysName, `.12` sysCapEnabled |
+| lldpLocSysCapEnabled | 1.0.8802.1.1.2.1.3.6.0 | Capabilities of the device itself |
+| lldpLocPortTable | 1.0.8802.1.1.2.1.3.7.1 | `.2` portIdSubtype, `.3` portId, `.4` portDesc (local port resolution) |
+| lldpRemTable | 1.0.8802.1.1.2.1.4.1.1 | `.4` chassisIdSubtype, `.5` chassisId, `.6` portIdSubtype, `.7` portId, `.8` portDesc, `.9` sysName, `.12` sysCapEnabled |
 | lldpRemManAddrTable | 1.0.8802.1.1.2.1.4.2 | Management address of neighbors (informational, never auto-scanned) |
 
 LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridge, 3 wlanAccessPoint, 4 router, 5 telephone, 6 docsisCableDevice, 7 stationOnly. Bit 0 is the most significant bit of the first octet. Verify all OIDs against the MIB files during P3 and keep them in `Data/vendors/generic.json`, not in code. The LLDP OIDs above are the classic LLDP-MIB, which most devices still offer; devices may also or only offer LLDP-V2-MIB (see §12).
@@ -1509,7 +1527,7 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Scope | `SCOPE_TOO_LARGE`, `SCOPE_EXCLUDED`, `TARGET_OUT_OF_SCOPE` |
 | ICMP | `ICMP_STARTED`, `ICMP_COMPLETED`, `ICMP_ERROR` |
 | ARP | `ARP_STARTED`, `ARP_COMPLETED`, `ARP_READ_FAILED`, `ARP_UNSUPPORTED_PLATFORM` |
-| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_NO_PRIVACY` (Warning), `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT` (Debug), `SNMP_UNREACHABLE` (Debug), `SNMP_AUTH_FAILED` (Warning), `SNMP_WALK_PARTIAL` (Warning), `SNMP_DEVICE_BUDGET_EXCEEDED` (Warning), `SNMP_DECODE_ERROR` (Warning), `SNMP_LIBRARY_MISSING` |
+| SNMP | `SNMP_STARTED`, `SNMP_COMPLETED`, `SNMP_NO_CREDENTIAL`, `SNMP_NO_PRIVACY` (Warning), `SNMP_V2C_IN_USE`, `SNMP_TIMEOUT` (Debug), `SNMP_UNREACHABLE` (Debug), `SNMP_AUTH_FAILED` (Warning), `SNMP_WALK_PARTIAL` (Warning), `SNMP_DEVICE_BUDGET_EXCEEDED` (Warning), `SNMP_DATA_LIMIT_EXCEEDED` (Warning), `SNMP_DECODE_ERROR` (Warning), `SNMP_LIBRARY_MISSING` |
 | Vendor | `VENDOR_PROFILE_INVALID`, `VENDOR_PROFILE_SELECTED` |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT` |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |

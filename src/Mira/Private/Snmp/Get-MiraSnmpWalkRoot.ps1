@@ -74,6 +74,17 @@ function Get-MiraSnmpWalkRoot {
         $names
     ) | Select-Object -Unique
 
+    # A walk of an OID also reads everything below it.
+    [scriptblock] $testCovered = {
+        param([string] $Root, [string[]] $Earlier)
+        foreach ($item in $Earlier) {
+            if ("$Root.".StartsWith("$item.", [System.StringComparison]::Ordinal)) {
+                return $true
+            }
+        }
+        $false
+    }
+
     # Untyped: $true, $false or $null, which a device gives when it has no ipForwarding.
     $forwards = (ConvertFrom-MiraSnmpSystem -Varbind $Varbind -Oid $Oid).IpForwarding
     [string[]] $roots = @(
@@ -83,7 +94,7 @@ function Get-MiraSnmpWalkRoot {
             foreach ($name in $physical) { $Oid[$name] }
             # The index is ifIndex, the address type (1 for IPv4), the length and the address.
             [string[]] $physicalRoots = @(foreach ($name in $physical) { $Oid[$name] })
-            if (@($physicalRoots | Where-Object -FilterScript { $_ -cin $Walked }).Count -gt 0) {
+            if (@($physicalRoots | Where-Object -FilterScript { & $testCovered -Root $_ -Earlier $Walked }).Count -gt 0) {
                 [string] $pattern = '\A(?:{0})\.[0-9]+\.1\.4\.' -f (@($physicalRoots | ForEach-Object -Process { [regex]::Escape($_) }) -join '|')
                 [bool] $hasIpv4Entry = $false
                 # Stops at the first entry: a large router has tens of thousands.
@@ -102,14 +113,7 @@ function Get-MiraSnmpWalkRoot {
 
     [System.Collections.Generic.List[string]] $covered = [System.Collections.Generic.List[string]]::new([string[]]$Walked)
     foreach ($root in $roots) {
-        [bool] $isCovered = $false
-        foreach ($earlier in $covered) {
-            if ("$root.".StartsWith("$earlier.", [System.StringComparison]::Ordinal)) {
-                $isCovered = $true
-                break
-            }
-        }
-        if (-not $isCovered) {
+        if (-not (& $testCovered -Root $root -Earlier $covered)) {
             $covered.Add($root)
             $root
         }

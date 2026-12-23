@@ -120,6 +120,18 @@ Describe 'ConvertTo-MiraSnmpDevice' {
         Should-BeCollection -Actual $device.Subnets -Expected @('198.18.10.0/24')
     }
 
+    It 'gives an alias once when several interfaces have the same MAC address, in the order of the interfaces' {
+        [object[]] $varbinds = @(
+            foreach ($entry in @(@(1, '00005E005302'), @(2, '00005E005301'), @(3, '00005E005302'))) {
+                New-MiraTestVarbind -Oid "1.3.6.1.2.1.2.2.1.6.$($entry[0])" -Hex $entry[1]
+            }
+        )
+
+        $device = (Get-TestSnmpDevice -Varbind $varbinds).Device
+
+        [string]::Join(' ', $device.Aliases) | Should-Be 'mac:00005e005302 mac:00005e005301 ip:198.18.1.11'
+    }
+
     It 'leaves the MAC address that redundant routers share out of the aliases and MacAddresses, not out of the interface' {
         [object[]] $varbinds = @(
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.6.1' -Hex '00005E00010A'

@@ -302,6 +302,28 @@ Describe 'Invoke-MiraSnmpProvider with the probe' {
         (Get-TestLogEntry -Run $run -EventCode 'SNMP_TIMEOUT').Count | Should-Be 0
     }
 
+    It 'puts no secret in a device, a log entry or $Error, also when credentials are refused' {
+        [hashtable] $refused = @{ Accepts = @(); Probe = @{ Responded = $true; Errors = @('SNMP_AUTH_FAILED') } }
+        [hashtable] $runParameters = @{
+            Network        = @{ '198.18.10.1' = $refused; '198.18.10.3' = @{ Varbinds = Get-TestAgent } }
+            Address        = '198.18.10.1', '198.18.10.2', '198.18.10.3'
+            SnmpCredential = (Get-TestCredential -Name 'one' -V3), (Get-TestCredential -Name 'two')
+        }
+        $run = Invoke-TestSnmpProvider @runParameters
+        $broken = @{ '198.18.10.1' = @{ Varbinds = Get-TestAgent; Walk = @(@{ Address = '198.18.20.1' }) } }
+        $message = Get-MiraTestErrorMessage -ScriptBlock { Invoke-TestSnmpProvider -Network $broken }
+
+        $run.Devices.Count | Should-Be 2
+        $message | Should-MatchString '198\.18\.20\.1'
+        [string[]] $texts = @(
+            $run.Devices | ConvertTo-Json -Depth 8
+            $run.Log | ConvertTo-Json -Depth 8
+            $message
+            $global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String }
+        )
+        @($texts | Where-Object { $_ -like '*MIRA-CANARY*' }).Count | Should-Be 0
+    }
+
     It 'keeps SNMP_AUTH_FAILED of an earlier credential on a device that a later one can read' {
         [hashtable] $runParameters = @{
             Network        = @{ '198.18.10.1' = @{ Varbinds = Get-TestAgent; Accepts = @('two'); Probe = @{ Responded = $true; Errors = @('SNMP_AUTH_FAILED') } } }
@@ -411,6 +433,11 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
 
         $run.Probes.Count | Should-Be 2
         Should-BeCollection -Actual (Get-TestItemValue -Call $run.Probes[1] -Key 'Address') -Expected @('198.18.10.5', '198.18.10.6')
+        $started = Get-TestLogEntry -Run $run -EventCode 'SNMP_STARTED'
+        $started.Count | Should-Be 2
+        $started[1].Case | Should-Be 'NextPass'
+        # Two addresses in pass 2: the text names them in this order.
+        [string]::Join(' ', $started[1].ArgumentList) | Should-Be '2 2'
         # No walk of pass 1 comes after the second probe.
         [int] $secondProbe = [array]::IndexOf($run.Calls, $run.Probes[1])
         [object[]] $later = $run.Calls[($secondProbe + 1)..($run.Calls.Count - 1)]

@@ -59,11 +59,13 @@ function Invoke-MiraSnmpProbe {
         if ($pending.Count -eq 0) {
             break
         }
-        [hashtable[]] $items = @(
-            foreach ($item in $pending.Keys) {
-                New-MiraSnmpWorkItem -Address $item -SnmpCredential $credential -Config $Context.Config -LogQueue $Context.LogQueue -Probe
-            }
-        )
+        [hashtable] $itemParameters = @{
+            SnmpCredential = $credential
+            Config         = $Context.Config
+            LogQueue       = $Context.LogQueue
+            Probe          = $true
+        }
+        [hashtable[]] $items = @(foreach ($item in $pending.Keys) { New-MiraSnmpWorkItem -Address $item @itemParameters })
         [hashtable] $workerParameters = @{
             Name          = 'SnmpWalk'
             InputObject   = $items

@@ -121,12 +121,15 @@ function ConvertTo-MiraSnmpDevice {
     $ownAddresses = [System.Collections.Generic.SortedDictionary[long, string]]::new()
     $ownAddresses[(ConvertFrom-MiraIpAddress -Value $Address)] = $Address
     $subnets = [System.Collections.Generic.List[string]]::new()
+    # Sets, because a hostile device can send 100 000 different values: comparing each one with all
+    # the others, as Select-Object -Unique does, would hold up the scan for minutes.
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($entry in $addresses.Addresses) {
         if (Test-MiraIdentityIpAddress -Value $entry.IpAddress) {
             $ownAddresses[(ConvertFrom-MiraIpAddress -Value $entry.IpAddress)] = $entry.IpAddress
             # Untyped: $null means that the netmask gives no subnet.
             $subnet = ConvertTo-MiraSubnet -Address $entry.IpAddress -Netmask $entry.Netmask
-            if ($null -ne $subnet -and -not $subnets.Contains($subnet)) {
+            if ($null -ne $subnet -and $seen.Add($subnet)) {
                 $subnets.Add($subnet)
             }
         }
@@ -151,7 +154,9 @@ function ConvertTo-MiraSnmpDevice {
         foreach ($ownAddress in $ownAddresses.Values) {
             if (Test-MiraTargetInScope -Address $ownAddress -Scope $Scope) { "ip:$ownAddress" }
         }
-    ) | Select-Object -Unique
+    )
+    $seen.Clear()
+    $aliases = @(foreach ($alias in $aliases) { if ($seen.Add($alias)) { $alias } })
     [string[]] $capabilities = @(@($system.Capabilities) + @($lldp.Capabilities) | Sort-Object -Unique)
 
     [hashtable] $deviceParameters = @{

@@ -99,6 +99,14 @@ Describe 'Get-MiraSnmpWalkRoot' {
         '1.3.6.1.2.1.47.1.1.1.1.13' -cin $roots | Should-BeFalse
     }
 
+    It 'walks the old ARP table also when an extra walk already read the new one, which was empty' {
+        [hashtable] $walk = @{ Varbind = $forwarding; ExtraWalk = '1.3.6.1.2.1.4.35' }
+        [string[]] $walked = $systemRoots + (Get-TestRoot @walk -Walked $systemRoots)
+
+        @($walked | Where-Object -FilterScript { $_ -cin $physicalRoots }).Count | Should-Be 0
+        Should-BeCollection -Actual (Get-TestRoot @walk -Walked $walked) -Expected $mediaRoots
+    }
+
     It 'gives nothing when all is walked' {
         [string[]] $walked = $systemRoots + (Get-TestRoot -Walked $systemRoots)
 

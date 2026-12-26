@@ -68,4 +68,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-* MIRA uses an SNMPv3 answer only when it proves that it comes from a device that knows the credential: signed with its password, encrypted when the credential has privacy, for its user name, and from the SNMP engine that MIRA talks to. Before, MIRA also used answers without a signature or with a wrong one, so a device that posed as another could give false data without knowing the password. Such an answer now gives no data, and the device gets `SNMP_AUTH_FAILED` or `SNMP_WALK_PARTIAL`.
+* MIRA uses an SNMPv3 answer only when it proves that it comes from a device that knows the credential: signed with its password, marked as encrypted when the credential has privacy, for its user name, and from the SNMP engine that MIRA talks to. Before, MIRA also used answers without a signature or with a wrong one, so a device that posed as another could give false data without knowing the password. Such an answer now gives no data, and the device gets `SNMP_AUTH_FAILED` or `SNMP_WALK_PARTIAL`.

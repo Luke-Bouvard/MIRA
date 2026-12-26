@@ -63,3 +63,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * When the data folder cannot be read, for example because the user has no access, MIRA stops with `CONFIG_INVALID` instead of using the default settings. Before, it ignored the user's settings, such as a lower `Scope.MaxAddresses`.
 * When `MIRA_HOME` is not a full path, or is on a drive that does not exist, MIRA stops reading its configuration, opening the scan log and removing old logs. Before, it showed the error and could go on, and it returned the default settings as if nothing was wrong.
 * The PoC 2 record counted 50 varbinds for the core1 walk. It is 40: the other 10 Net-SNMP output lines are end-of-MIB markers.
+* A device that refuses the SNMPv3 credential in the middle of a scan gets `SNMP_WALK_PARTIAL` for each table that MIRA could not read, and so does a device that answers a table request without a value. Before, those tables looked complete.
+* An LLDP chassis or port id that is sent as a MAC address but holds only spaces, and such a chassis id of only `FF` bytes, count as missing. Before, six spaces became the MAC address `202020202020`, which could join different devices.
+
+### Security
+
+* MIRA uses an SNMPv3 answer only when it proves that it comes from a device that knows the credential: signed with its password, encrypted when the credential has privacy, for its user name, and from the SNMP engine that MIRA talks to. Before, MIRA also used answers without a signature or with a wrong one, so a device that posed as another could give false data without knowing the password. Such an answer now gives no data, and the device gets `SNMP_AUTH_FAILED` or `SNMP_WALK_PARTIAL`.

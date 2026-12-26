@@ -93,6 +93,33 @@ Describe 'ConvertFrom-MiraLldpId' {
         Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
+    It 'treats <Case> in a <Kind> id with the MAC subtype as a missing id, without a decode error' -ForEach @(
+        # Six spaces would otherwise be a normal MAC address, which identifies a device.
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'six spaces'; Hex = '202020202020' }
+        @{ Kind = 'Port'; Subtype = 3; Case = 'six spaces'; Hex = '202020202020' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'four spaces'; Hex = '20202020' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'five spaces and a NUL byte'; Hex = '202020202000' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'six FF bytes'; Hex = 'FFFFFFFFFFFF' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'four FF bytes'; Hex = 'FFFFFFFF' }
+    ) {
+        $result = Read-TestLldpId -Kind $Kind -Subtype $Subtype -Hex $Hex
+
+        $result.Id | Should-BeNull
+        $result.Subtype | Should-Be $Subtype
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
+    }
+
+    It 'keeps <Case> with the MAC subtype, because it can be a real value' -ForEach @(
+        @{ Kind = 'Port'; Subtype = 3; Case = 'a port id of six FF bytes'; Hex = 'FFFFFFFFFFFF'; Expected = 'ffffffffffff' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'a chassis id of zeros'; Hex = '000000000000'; Expected = '000000000000' }
+        @{ Kind = 'Chassis'; Subtype = 4; Case = 'a chassis id with one other byte than spaces'; Hex = '202020202021'; Expected = '202020202021' }
+    ) {
+        $result = Read-TestLldpId -Kind $Kind -Subtype $Subtype -Hex $Hex
+
+        $result.Id | Should-Be $Expected
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
+    }
+
     It 'gives $null for objects that the device did not send, without a decode error' {
         $result = Read-TestLldpId -Kind 'Chassis'
 

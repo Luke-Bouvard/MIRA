@@ -15,10 +15,10 @@ function ConvertFrom-MiraLldpId {
           device, and replacement characters would make different ids equal, so that two devices
           could be merged (decision 2026-12-23).
 
-        An id that is empty or only spaces counts as missing, and so does a chassis id of only FF
-        bytes, which several devices with an unset id could share. A port id of FF bytes can be a
-        binary port number, so it is kept. NUL bytes at the end of a text are removed. The MIB allows
-        255 bytes: a longer id gives $null and a decode error.
+        An id that is empty or only spaces counts as missing, whatever its subtype, and so does a
+        chassis id of only FF bytes, which several devices with an unset id could share. A port id of
+        FF bytes can be a binary port number, so it is kept. NUL bytes at the end of a text are
+        removed. The MIB allows 255 bytes: a longer id gives $null and a decode error.
 
         The function keeps every address, also all zeros, multicast MAC addresses and 0.0.0.0. The
         identity code decides which ids it uses (plan section 5.4).
@@ -112,6 +112,12 @@ function ConvertFrom-MiraLldpId {
     }
 
     if ($subtype -eq $macSubtype) {
+        # The rules for a missing id, on the bytes and with NUL bytes at the end, as below: six spaces
+        # would be a normal MAC address, and several devices with an unset id would share it. All
+        # zeros stays, see above.
+        if ($hex -cmatch '\A(?:20)+(?:00)*\z' -or ($Kind -ceq 'Chassis' -and $hex -cmatch '\A(?:FF)+(?:00)*\z')) {
+            return $result
+        }
         $result.Id = ConvertFrom-MiraSnmpMacAddress -Varbind $IdVarbind -Column $IdColumn -DecodeError $DecodeError -MacOnly
         return $result
     }

@@ -376,7 +376,7 @@ Behaviour of `Start-MiraScan` without `-SnmpCredential`:
 
 **SNMPv2c is never a default.** It sends the community without encryption, to every address of the scope where SNMPv3 does not work. So `Start-MiraScan` uses it only when both of these are given:
 
-* **An explicit request**: a switch, such as `-AllowSnmpV2c`. P9.1 chooses the name.
+* **An explicit request**: a switch, such as `-AllowSnmpV2c`. P9.1 chooses the name. An SNMPv2c credential without the switch is an error before the scan sends anything. Leaving the credential out silently would look as if its devices had been scanned.
 * **A confirmation before the scan sends anything.** Its text says where the community goes, that it is not encrypted, and to use a community that can only read. `-Confirm:$false` together with the switch answers it beforehand, for scheduled scans (N6). A scan that cannot ask and has only the switch stops with an error before it sends anything.
 
 ### 5.3 Data model
@@ -1419,7 +1419,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P9.1 | `Start-MiraScan` pipeline (§5.1), the step helper (progress Id 1, `STEP_STARTED`, `STEP_COMPLETED`), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log; the step helper, run with a mocked step, logs `STEP_STARTED` and `STEP_COMPLETED` with `durationMs` for a step that finishes, and `SCAN_FAILED` naming the step for one that throws, also when the log is written in `finally` while the pipeline stops. SNMPv2c runs only with its switch and a confirmation (§5.2): tests for a confirmed and a refused scan, for `-Confirm:$false`, and for a scan that cannot ask, which stops before it sends anything |
+| P9.1 | `Start-MiraScan` pipeline (§5.1), the step helper (progress Id 1, `STEP_STARTED`, `STEP_COMPLETED`), `-WhatIf` without traffic, try/finally, cancellation, summary object | L | Full `small` scan in the lab produces snapshot, report, CSV and log; the step helper, run with a mocked step, logs `STEP_STARTED` and `STEP_COMPLETED` with `durationMs` for a step that finishes, and `SCAN_FAILED` naming the step for one that throws, also when the log is written in `finally` while the pipeline stops. SNMPv2c runs only with its switch and a confirmation (§5.2): tests for a confirmed and a refused scan and for `-Confirm:$false`; a scan that cannot ask, and an SNMPv2c credential without the switch, give an error before anything is sent |
 | P9.2 | Credential prompt behaviour (interactive vs non-interactive): asks for SNMPv3 by default (§5.2) | S | Tests with mocked `Read-Host` and a mocked interactivity check; no prompt for a community without the SNMPv2c switch |
 | P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do; an empty or missing list for `-Subnet` or `-Exclude` gets a MIRA message with an example |
 | P9.4 | `Get-MiraLog` | S | Filters on scan, level and code |

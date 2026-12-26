@@ -252,7 +252,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [Lextm.SharpSnmpLib.OctetString] $name = $null
     [Lextm.SharpSnmpLib.Security.IPrivacyProvider] $privacy = $null
     [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $report = $null
-    # The flags that an SNMPv3 answer must have: signed, and encrypted when the credential is.
+    # The flags that an SNMPv3 answer must have: signed, and encrypted when the credential has privacy.
     [int] $securityLevel = [Lextm.SharpSnmpLib.Levels]::Authentication
     if ($isV3) {
         if ($null -ne $credential.PrivacyProtocol) {

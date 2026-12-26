@@ -712,6 +712,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
     Context 'A device that does not answer every request' {
         BeforeEach {
+            $faulty.DelayMs = 0
             $faulty.Requests.Clear()
         }
 
@@ -992,11 +993,12 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $faulty.Requests.Count | Should-Be 1
         }
 
-        It 'refuses a <Version> reply that claims a length of 2 GB, without taking the memory for it' -ForEach @(
+        It 'refuses a <Version> reply that claims a length of 1 GB, without taking the memory for it' -ForEach @(
+            # Not 2 GB: .NET cannot make an array of that size, so the test would never see the memory.
             # A GetResponse with sysDescr.0, whose value has the false length. The other lengths are right.
-            @{ Version = 'v2c'; Hex = '3026020101040141A21E0201010201000201003013301106082B0601020101010004847FFFFFFF41' }
+            @{ Version = 'v2c'; Hex = '3026020101040141A21E0201010201000201003013301106082B0601020101010004844000000041' }
             # The false length is that of the whole message.
-            @{ Version = 'v3'; Hex = '30847FFFFFFF020103300E' }
+            @{ Version = 'v3'; Hex = '308440000000020103300E' }
         ) {
             $faulty.Reply = [System.Convert]::FromHexString($Hex)
             $credential = ($Version -eq 'v3') ? $v3 : $v2c

@@ -189,6 +189,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         #   it: Guessed (signed with another password), Plain (neither signed nor encrypted), Anonymous
         #   (the same, but it claims both, for an empty user name), Stranger (Plain for another user) and
         #   Echo (the request itself).
+        # Silent holds the numbers of the requests that get no answer, in every mode.
         Assert-TestLabAddress -Address $malformed
         if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
             Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$malformed/32", 'dev', 'mira-lab0')
@@ -202,6 +203,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                 Value     = ''
                 ReportOid = ''
                 Answers   = [string[]]@()
+                Silent    = [int[]]@()
                 Requests  = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
                 Providers = & {
                     [System.Text.Encoding] $utf8 = [System.Text.Encoding]::UTF8
@@ -229,6 +231,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                         return
                     }
                     $State.Requests.Enqueue([System.Convert]::ToHexString($request))
+                    if ($State.Requests.Count -in $State.Silent) {
+                        continue
+                    }
                     [byte[]] $answer = $State.Reply
                     if ($State.Mode -in @('Endless', 'Large', 'ErrorStatus')) {
                         $message = [Lextm.SharpSnmpLib.Messaging.MessageFactory]::ParseMessages($request, [Lextm.SharpSnmpLib.Security.UserRegistry]::new())[0]
@@ -705,6 +710,91 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         }
     }
 
+    Context 'A device that does not answer every request' {
+        BeforeEach {
+            $faulty.Requests.Clear()
+        }
+
+        AfterEach {
+            $faulty.Mode = 'Bytes'
+            $faulty.Silent = @()
+        }
+
+        It 'reports that an SNMPv2c device responded when it stops answering in the middle of a walk' {
+            $faulty.Mode = 'Endless'
+            # The first request gets data, and the second one and its retry get nothing.
+            $faulty.Silent = 2..9
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system -Snmp @{ TimeoutMs = 500; Retries = 1; BackoffBaseMs = 100 }
+
+            $run.Results[0].Responded | Should-BeTrue
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Timeout')
+            $faulty.Requests.Count | Should-Be 3
+        }
+
+        It 'reports that an SNMPv2c device did not respond when no request of a walk gets an answer' {
+            $faulty.Silent = 1..9
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system -Snmp @{ TimeoutMs = 500; Retries = 1; BackoffBaseMs = 100 }
+
+            $run.Results[0].Responded | Should-BeFalse
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            $faulty.Requests.Count | Should-Be 2
+        }
+
+        It 'walks an SNMPv3 device when <Name> is only answered the second time' -ForEach @(
+            # usmStatsUnknownEngineIDs answers the engine discovery.
+            @{ Name = 'the engine discovery'; Silent = 1; Answers = @('1.3.6.1.6.3.15.1.1.4.0', '1.3.6.1.6.3.15.1.1.4.0', 'Signed'); Requests = 4 }
+            @{ Name = 'the GET before the walks'; Silent = 2; Answers = @('1.3.6.1.6.3.15.1.1.4.0', 'Signed'); Requests = 4 }
+        ) {
+            $faulty.Mode = 'Script'
+            $faulty.Answers = $Answers
+            $faulty.Silent = @($Silent)
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system -Snmp @{ TimeoutMs = 500; Retries = 1; BackoffBaseMs = 100 }
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted')
+            Assert-MiraTestSequence -Actual @($run.Entries) -Expected @()
+            $faulty.Requests.Count | Should-Be $Requests
+        }
+
+        It 'walks an SNMPv3 device after a second engine discovery, when the first GET is refused with <Name>' -ForEach @(
+            @{ Name = 'usmStatsNotInTimeWindows'; Reason = '1.3.6.1.6.3.15.1.1.2.0' }
+            @{ Name = 'usmStatsUnknownEngineIDs'; Reason = '1.3.6.1.6.3.15.1.1.4.0' }
+        ) {
+            $faulty.Mode = 'Script'
+            $faulty.Answers = @('1.3.6.1.6.3.15.1.1.4.0', $Reason, '1.3.6.1.6.3.15.1.1.4.0', 'Signed')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted')
+            $faulty.Requests.Count | Should-Be 5
+        }
+
+        It 'reports SNMP_TIMEOUT with the case Retried, and starts no walk, when <Name> never gets an answer' -ForEach @(
+            @{ Name = 'the engine discovery'; From = 1; Responded = $false; Requests = 3 }
+            @{ Name = 'the GET before the walks'; From = 2; Responded = $true; Requests = 4 }
+        ) {
+            $faulty.Mode = 'Script'
+            $faulty.Answers = @(, '1.3.6.1.6.3.15.1.1.4.0')
+            $faulty.Silent = $From..9
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system -Snmp @{ TimeoutMs = 500; Retries = 2; BackoffBaseMs = 100 }
+
+            $run.Results[0].Responded | Should-Be $Responded
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_TIMEOUT')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].Case | Should-Be 'Retried'
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 500, [string]$v3.Name, 1161, 3)
+            $faulty.Requests.Count | Should-Be $Requests
+        }
+    }
+
     Context 'Report reasons that snmpsim does not send' {
         It 'reports SNMP_AUTH_FAILED with the case <Case>, after <Requests> requests' -ForEach @(
             @{ Case = 'UnsupportedSecLevel'; ReportOid = '1.3.6.1.6.3.15.1.1.1.0'; Requests = 2 }
@@ -900,6 +990,23 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             $run.Entries[0].EventCode | Should-Be 'SNMP_DECODE_ERROR'
             $run.Entries[0].Arguments[1] | Should-NotBeEmptyString
             $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'refuses a <Version> reply that claims a length of 2 GB, without taking the memory for it' -ForEach @(
+            # A GetResponse with sysDescr.0, whose value has the false length. The other lengths are right.
+            @{ Version = 'v2c'; Hex = '3026020101040141A21E0201010201000201003013301106082B0601020101010004847FFFFFFF41' }
+            # The false length is that of the whole message.
+            @{ Version = 'v3'; Hex = '30847FFFFFFF020103300E' }
+        ) {
+            $faulty.Reply = [System.Convert]::FromHexString($Hex)
+            $credential = ($Version -eq 'v3') ? $v3 : $v2c
+            [long] $before = [System.GC]::GetTotalAllocatedBytes($true)
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $credential
+
+            ([System.GC]::GetTotalAllocatedBytes($true) - $before) | Should-BeLessThan 100MB
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_DECODE_ERROR')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
         }
 
         It 'takes no data from a <Version> reply with another request id, which the library reports as an error of the agent' -ForEach @(

@@ -80,8 +80,9 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [int] $varbindLimit = $Item.MaxVarbindsPerDevice - $Item.VarbindCount
     [long] $byteLimit = $Item.MaxBytesPerDevice - $Item.ByteCount
     # The walk that runs: its varbinds and their size. Report is the engine discovery of SNMPv3, or a
-    # later REPORT with the time of the agent.
-    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); Bytes = [long]0; Report = $null }
+    # later REPORT with the time of the agent. HasAnswer is set by any answer, also in a walk that times
+    # out later: the script blocks below can change this table, not the variables of the worker.
+    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); Bytes = [long]0; Report = $null; HasAnswer = $false }
     [long] $byteCount = 0
     $varbinds = [System.Collections.Generic.List[object]]::new()
     $errors = [System.Collections.Generic.List[string]]::new()
@@ -148,6 +149,9 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     # answer without one is not even invalid. It checks the signature with the key of the user that the
     # answer names, and accepts any signature for an empty name, so the name must be the one MIRA sent.
     # The key belongs to one engine ID, so an answer of another engine is signed by another device.
+    # The security level is what the answer claims. The library also accepts a signed answer that claims
+    # encryption and holds plain data, and keeps nothing that shows it. Only a device with the
+    # authentication password can send one.
     [scriptblock] $isTrusted = {
         param(
             [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Response,
@@ -168,6 +172,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [scriptblock] $ask = {
         param([Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Message, [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Discovery)
         [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $response = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($Message, $timeoutMs, $endpoint)
+        $current.HasAnswer = $true
         [System.Collections.Generic.IList[Lextm.SharpSnmpLib.Variable]] $received = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($response)
         [pscustomobject] $answer = [pscustomobject]@{ Kind = 'Response'; Reason = ''; Variables = @(); Message = $response }
         if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($response) -eq [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
@@ -459,11 +464,8 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                     $hasNewTime = $false
                 }
             }
-            if ($walk.Outcome -eq 'Ok') {
-                $responded = $true
-                if ($walk.Value.Kind -ne 'Response') {
-                    $walk = [pscustomobject]@{ Outcome = $walk.Value.Kind; Value = $null; Attempts = $walk.Attempts; Reason = $walk.Value.Reason; Code = $null }
-                }
+            if ($walk.Outcome -eq 'Ok' -and $walk.Value.Kind -ne 'Response') {
+                $walk = [pscustomobject]@{ Outcome = $walk.Value.Kind; Value = $null; Attempts = $walk.Attempts; Reason = $walk.Value.Reason; Code = $null }
             }
             if ($walk.Outcome -in @('Budget', 'DataLimit', 'SizeLimit')) {
                 $skipped = $roots[$index..($roots.Count - 1)]
@@ -531,7 +533,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [pscustomobject]@{
         Address         = $address
         Mode            = [string]$Item.Mode
-        Responded       = $responded
+        Responded       = $responded -or $current.HasAnswer
         Varbinds        = $varbinds.ToArray()
         Errors          = $errors.ToArray()
         IncompleteRoots = $incomplete.ToArray()

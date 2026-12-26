@@ -19,16 +19,25 @@
     SCOPE_TOO_LARGE             = 'Error'
     # The agent answered, so the user can act: a credential that does not match, or missing data.
     SNMP_AUTH_FAILED            = 'Warning'
+    SNMP_COMPLETED              = 'Information'
+    SNMP_DATA_LIMIT_EXCEEDED    = 'Warning'
     SNMP_DECODE_ERROR           = 'Warning'
     SNMP_DEVICE_BUDGET_EXCEEDED = 'Warning'
     SNMP_NO_PRIVACY             = 'Warning'
+    # One per further address of a device. It explains why that address has less data (decision 2026-12-23).
+    SNMP_SAME_DEVICE            = 'Debug'
+    SNMP_STARTED                = 'Information'
     # Per address and credential. Most hosts that answer ping run no SNMP (decision 2026-12-22).
     SNMP_TIMEOUT                = 'Debug'
     SNMP_UNREACHABLE            = 'Debug'
+    # Once per scan (plan section 7.6).
+    SNMP_V2C_IN_USE             = 'Information'
     SNMP_WALK_PARTIAL           = 'Warning'
     STORAGE_FOLDER_UNSAFE       = 'Error'
     STORAGE_ROOT_EXPOSED        = 'Warning'
     # One per router. A router normally knows hosts outside the scope (decision 2026-12-23).
     TARGET_OUT_OF_SCOPE         = 'Information'
     VENDOR_PROFILE_INVALID      = 'Warning'
+    # One per device, for somebody who writes a profile (decision 2026-12-23).
+    VENDOR_PROFILE_SELECTED     = 'Debug'
 }

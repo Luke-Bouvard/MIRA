@@ -28,7 +28,7 @@ Describe 'Merge-MiraAddressRange' {
             Merge-MiraAddressRange -Range $objects | ForEach-Object { "$($_.First)-$($_.Last)" }
         }
 
-        Should-BeCollection -Actual @($merged) -Expected $Expected
+        Assert-MiraTestSequence -Actual @($merged) -Expected $Expected
     }
 
     It 'leaves the ranges it was given unchanged' {

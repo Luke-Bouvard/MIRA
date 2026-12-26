@@ -42,6 +42,9 @@ function New-MiraDevice {
     .PARAMETER IpAddress
         Every address of the device.
 
+    .PARAMETER Subnet
+        The IPv4 subnets on the interfaces of the device, such as 198.18.10.0/24.
+
     .PARAMETER MacAddress
         Every MAC address of the device, as 12 lowercase hexadecimal characters.
 
@@ -150,6 +153,9 @@ function New-MiraDevice {
         [string[]] $IpAddress,
 
         [Parameter()]
+        [string[]] $Subnet,
+
+        [Parameter()]
         [string[]] $MacAddress,
 
         [Parameter()]
@@ -231,6 +237,11 @@ function New-MiraDevice {
             throw [System.Diagnostics.UnreachableException]::new("IpAddress '$item' is not an IPv4 address such as 198.18.10.5.")
         }
     }
+    foreach ($item in $Subnet) {
+        if ($item -and $item -cnotmatch '\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}/(?:[0-9]|[12][0-9]|3[0-2])\z') {
+            throw [System.Diagnostics.UnreachableException]::new("Subnet '$item' is not an IPv4 subnet such as 198.18.10.0/24.")
+        }
+    }
     foreach ($item in $MacAddress) {
         if ($item -and $item -cnotmatch '\A[0-9a-f]{12}\z') {
             throw [System.Diagnostics.UnreachableException]::new("MacAddress '$item' is not a normalized MAC address such as 00a0c9123456.")
@@ -259,6 +270,7 @@ function New-MiraDevice {
         Name             = $Name ? $Name : $null
         PrimaryIp        = $PrimaryIp ? $PrimaryIp : $null
         IpAddresses      = [string[]]@(foreach ($item in $IpAddress) { if ($item) { $item } })
+        Subnets          = [string[]]@(foreach ($item in $Subnet) { if ($item) { $item } })
         MacAddresses     = [string[]]@(foreach ($item in $MacAddress) { if ($item) { $item } })
         ChassisId        = $ChassisId ? $ChassisId : $null
         ChassisIdSubtype = $ChassisIdSubtype
@@ -504,8 +516,8 @@ function New-MiraScanContext {
         The queue that Open-MiraLog returned. Providers put it in every work item.
 
     .PARAMETER SnmpCredential
-        The Mira.SnmpCredential objects, in the order to try them. Without them the scan has no
-        SNMP.
+        The Mira.SnmpCredential objects, in the order of the user. The SNMP provider tries SNMPv3
+        before SNMPv2c. Without them the scan has no SNMP.
 
     .PARAMETER Scope
         The resolved scope for Test-MiraTargetInScope. The scan resolves it after it builds the

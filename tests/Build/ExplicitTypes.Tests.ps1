@@ -167,7 +167,7 @@ Describe 'Explicit types and parameter names (plan section 4.2)' {
         @{ Reason = 'a second spelling inside a generic type'; Code = '$list = [System.Collections.Generic.List[System.String]]::new()'; Expected = 'test:1 type [System.String] must be written [string]' }
         @{ Reason = 'a second spelling of a type'; Code = '[System.DateTime] $now = [datetime]::UtcNow'; Expected = 'test:1 type [System.DateTime] must be written [datetime]' }
     ) {
-        Should-BeCollection -Actual @(Get-ImplicitCode -Code $Code -Name 'test') -Expected @($Expected)
+        Assert-MiraTestSequence -Actual @(Get-ImplicitCode -Code $Code -Name 'test') -Expected @($Expected)
     }
 
     It 'accepts <Reason>' -ForEach @(
@@ -184,6 +184,6 @@ Describe 'Explicit types and parameter names (plan section 4.2)' {
         @{ Reason = 'the full name of PSCustomObject'; Code = '$value -is [System.Management.Automation.PSCustomObject]' }
         @{ Reason = 'a property, $null and an environment variable'; Code = "`$item.Name = 1`n`$null = 1`n`$env:MIRA_HOME = 'x'" }
     ) {
-        Should-BeCollection -Actual @(Get-ImplicitCode -Code $Code -Name 'test') -Expected @()
+        Assert-MiraTestSequence -Actual @(Get-ImplicitCode -Code $Code -Name 'test') -Expected @()
     }
 }

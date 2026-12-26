@@ -13,6 +13,7 @@
 [hashtable[]] $script:MiraProviderList = @(
     @{ Name = 'Icmp'; Phase = 'Discovery'; Order = 10; Command = 'Invoke-MiraIcmpProvider' }
     @{ Name = 'Arp'; Phase = 'Discovery'; Order = 20; Command = 'Invoke-MiraArpProvider' }
+    @{ Name = 'Snmp'; Phase = 'Discovery'; Order = 30; Command = 'Invoke-MiraSnmpProvider' }
 )
 
 function Initialize-MiraModule {

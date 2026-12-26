@@ -69,7 +69,7 @@ Describe 'ConvertFrom-MiraLldpId' {
 
         [string]::Equals($result.Id, $Expected, [System.StringComparison]::Ordinal) | Should-BeTrue -Because "it gave '$($result.Id)'"
         $result.Subtype | Should-Be $Subtype
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'keeps two binary ids apart that show the same text' {
@@ -90,7 +90,7 @@ Describe 'ConvertFrom-MiraLldpId' {
 
         $result.Id | Should-BeNull
         $result.Subtype | Should-Be 7
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'gives $null for objects that the device did not send, without a decode error' {
@@ -98,7 +98,7 @@ Describe 'ConvertFrom-MiraLldpId' {
 
         $result.Id | Should-BeNull
         $result.Subtype | Should-BeNull
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'gives $null and a decode error for a MAC address of 8 bytes' {
@@ -115,7 +115,7 @@ Describe 'ConvertFrom-MiraLldpId' {
 
         $result.Id | Should-Be 'eth0'
         $result.Subtype | Should-BeNull
-        Should-BeCollection -Actual @($result.Errors.Column) -Expected @('subtype')
+        Assert-MiraTestSequence -Actual @($result.Errors.Column) -Expected @('subtype')
         $result.Errors[0].Value | Should-Be $_
     }
 
@@ -128,7 +128,7 @@ Describe 'ConvertFrom-MiraLldpId' {
         $result = Read-TestLldpId -Kind 'Port' -Subtype 5 -Type 'Integer32' -Hex '37'
 
         $result.Id | Should-BeNull
-        Should-BeCollection -Actual @($result.Errors.Column) -Expected @('id')
+        Assert-MiraTestSequence -Actual @($result.Errors.Column) -Expected @('id')
     }
 
     It 'reads an id of 255 bytes, and refuses a longer one with a decode error' {
@@ -136,9 +136,9 @@ Describe 'ConvertFrom-MiraLldpId' {
         $tooLong = Read-TestLldpId -Kind 'Port' -Subtype 7 -Hex ('61' * 256)
 
         $longest.Id.Length | Should-Be 255
-        Should-BeCollection -Actual $longest.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $longest.Errors -Expected @()
         $tooLong.Id | Should-BeNull
-        Should-BeCollection -Actual @($tooLong.Errors.Column) -Expected @('id')
+        Assert-MiraTestSequence -Actual @($tooLong.Errors.Column) -Expected @('id')
         $tooLong.Errors[0].Value | Should-Be "$('a' * 64)..."
     }
 }
@@ -156,8 +156,8 @@ Describe 'ConvertFrom-MiraLldpCapability' {
     ) {
         $result = Read-TestCapability -Varbind (New-MiraTestVarbind -Hex $Hex)
 
-        Should-BeCollection -Actual $result.Names -Expected @($Expected)
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Names -Expected @($Expected)
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'gives <Expected> for the bytes "<Hex>"' -ForEach @(
@@ -168,21 +168,21 @@ Describe 'ConvertFrom-MiraLldpCapability' {
     ) {
         $result = Read-TestCapability -Varbind (New-MiraTestVarbind -Hex $Hex)
 
-        Should-BeCollection -Actual $result.Names -Expected $Expected
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Names -Expected $Expected
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'gives nothing for a missing value, without a decode error' {
         $result = Read-TestCapability -Varbind $null
 
-        Should-BeCollection -Actual $result.Names -Expected @()
-        Should-BeCollection -Actual $result.Errors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Names -Expected @()
+        Assert-MiraTestSequence -Actual $result.Errors -Expected @()
     }
 
     It 'gives nothing and a decode error for a number' {
         $result = Read-TestCapability -Varbind (New-MiraTestVarbind -Type 'Integer32' -Text '40')
 
-        Should-BeCollection -Actual $result.Names -Expected @()
+        Assert-MiraTestSequence -Actual $result.Names -Expected @()
         $result.Errors[0].Column | Should-Be 'test'
         $result.Errors[0].Value | Should-Be '40'
     }

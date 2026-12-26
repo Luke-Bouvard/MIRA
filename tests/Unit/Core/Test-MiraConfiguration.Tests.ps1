@@ -72,7 +72,7 @@ Describe 'Test-MiraConfiguration' {
         }
         $rulePaths = @(InModuleScope $MiraModuleName { $script:MiraConfigurationRule.Keys })
 
-        Should-BeCollection -Actual @($rulePaths | Sort-Object) -Expected @($defaultPaths | Sort-Object)
+        Assert-MiraTestSequence -Actual @($rulePaths | Sort-Object) -Expected @($defaultPaths | Sort-Object)
     }
 
     It 'accepts a partial configuration' {
@@ -126,6 +126,8 @@ Describe 'Test-MiraConfiguration' {
         @{ Path = 'Snmp.ThrottleLimit'; Value = 256 }
         @{ Path = 'Snmp.DeviceTimeBudgetSeconds'; Value = 1 }
         @{ Path = 'Snmp.DeviceTimeBudgetSeconds'; Value = 3600 }
+        @{ Path = 'Snmp.MaxVarbindsPerDevice'; Value = 1000 }
+        @{ Path = 'Snmp.MaxVarbindsPerDevice'; Value = 10000000 }
         @{ Path = 'Snmp.DiscoveryPasses'; Value = 1 }
         @{ Path = 'Snmp.DiscoveryPasses'; Value = 5 }
         @{ Path = 'Storage.SnapshotRetention'; Value = 0 }
@@ -164,6 +166,8 @@ Describe 'Test-MiraConfiguration' {
         @{ Path = 'Snmp.ThrottleLimit'; Value = 257; Expected = 'Snmp.ThrottleLimit must be between 1 and 256, got 257' }
         @{ Path = 'Snmp.DeviceTimeBudgetSeconds'; Value = 0; Expected = 'Snmp.DeviceTimeBudgetSeconds must be between 1 and 3600, got 0' }
         @{ Path = 'Snmp.DeviceTimeBudgetSeconds'; Value = 3601; Expected = 'Snmp.DeviceTimeBudgetSeconds must be between 1 and 3600, got 3601' }
+        @{ Path = 'Snmp.MaxVarbindsPerDevice'; Value = 0; Expected = 'Snmp.MaxVarbindsPerDevice must be between 1000 and 10000000, got 0' }
+        @{ Path = 'Snmp.MaxVarbindsPerDevice'; Value = 10000001; Expected = 'Snmp.MaxVarbindsPerDevice must be between 1000 and 10000000, got 10000001' }
         @{ Path = 'Snmp.DiscoveryPasses'; Value = 0; Expected = 'Snmp.DiscoveryPasses must be between 1 and 5, got 0' }
         @{ Path = 'Snmp.DiscoveryPasses'; Value = 6; Expected = 'Snmp.DiscoveryPasses must be between 1 and 5, got 6' }
         @{ Path = 'Storage.SnapshotRetention'; Value = -1; Expected = 'Storage.SnapshotRetention must be between 0 and 100000, got -1' }
@@ -230,7 +234,7 @@ Describe 'Test-MiraConfiguration' {
         $outcome = Invoke-TestConfiguration -Configuration $configuration
 
         $outcome.Result | Should-BeFalse
-        Should-BeCollection -Actual @($outcome.Errors.TargetObject | Sort-Object) -Expected @('Icmp.TimeoutMs', 'Snmp.Port', 'Snmp.Retries')
+        Assert-MiraTestSequence -Actual @($outcome.Errors.TargetObject | Sort-Object) -Expected @('Icmp.TimeoutMs', 'Snmp.Port', 'Snmp.Retries')
     }
 
     It 'warns about an unknown key with its full path and still returns true' {

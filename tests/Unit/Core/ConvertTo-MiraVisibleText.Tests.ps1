@@ -40,6 +40,6 @@ Describe 'ConvertTo-MiraVisibleText' {
                 Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains('\p{Cf}') } |
                 ForEach-Object { $_.Name } | Sort-Object)
 
-        Should-BeCollection -Actual $files -Expected @('ConvertTo-MiraVisibleText.ps1', 'Sync-MiraLog.ps1')
+        Assert-MiraTestSequence -Actual $files -Expected @('ConvertTo-MiraVisibleText.ps1', 'Sync-MiraLog.ps1')
     }
 }

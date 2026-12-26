@@ -7,7 +7,7 @@ BeforeAll {
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
     $script:properties = @(
-        'Description', 'SysObjectId', 'UptimeSeconds', 'Contact', 'Name', 'Location', 'Capabilities', 'IpForwarding', 'BaseMacAddress', 'DecodeErrors'
+        'Description', 'SysObjectId', 'UptimeSeconds', 'Contact', 'Name', 'Location', 'Capabilities', 'HasServices', 'IpForwarding', 'BaseMacAddress', 'DecodeErrors'
     )
 }
 
@@ -20,17 +20,17 @@ Describe 'ConvertFrom-MiraSnmpSystem with fixtures' {
     It 'reads every value of the switch' {
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind (Get-MiraTestSnmpFixture -Name 'switch')
 
-        Should-BeCollection -Actual @($system.PSObject.Properties.Name) -Expected $script:properties
+        Assert-MiraTestSequence -Actual @($system.PSObject.Properties.Name) -Expected $script:properties
         $system.Description | Should-Be 'Example Switch Software, Version 1.0'
         $system.SysObjectId | Should-Be '1.3.6.1.4.1.32473.1.1'
         $system.UptimeSeconds | Should-Be 1234
         $system.Contact | Should-Be 'lab@example.invalid'
         $system.Name | Should-Be 'core1'
         $system.Location | Should-Be "Z$([char]0xFC)rich, rack 1"
-        Should-BeCollection -Actual $system.Capabilities -Expected @('Bridge', 'Router')
+        Assert-MiraTestSequence -Actual $system.Capabilities -Expected @('Bridge', 'Router')
         $system.IpForwarding | Should-BeTrue
         $system.BaseMacAddress | Should-Be '00005e005300'
-        Should-BeCollection -Actual $system.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $system.DecodeErrors -Expected @()
     }
 
     It 'gives $null for every object that the old device does not have, without a decode error' {
@@ -39,10 +39,10 @@ Describe 'ConvertFrom-MiraSnmpSystem with fixtures' {
         foreach ($name in @('Contact', 'Name', 'Location', 'BaseMacAddress')) {
             $system.$name | Should-BeNull
         }
-        Should-BeCollection -Actual $system.Capabilities -Expected @()
+        Assert-MiraTestSequence -Actual $system.Capabilities -Expected @()
         $system.UptimeSeconds | Should-Be 0
         $system.IpForwarding | Should-BeFalse
-        Should-BeCollection -Actual $system.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $system.DecodeErrors -Expected @()
     }
 
     It 'removes NUL bytes at the end, keeps line breaks, and keeps bytes that are not UTF-8 as the replacement character' {
@@ -59,7 +59,7 @@ Describe 'ConvertFrom-MiraSnmpSystem with fixtures' {
     It 'reports a sysServices outside 0 to 127 and gives no capabilities' {
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind (Get-MiraTestSnmpFixture -Name 'odd-values')
 
-        Should-BeCollection -Actual $system.Capabilities -Expected @()
+        Assert-MiraTestSequence -Actual $system.Capabilities -Expected @()
         @($system.DecodeErrors).Count | Should-Be 1
         $system.DecodeErrors[0].Column | Should-Be 'sysServices'
         $system.DecodeErrors[0].Value | Should-Be '200'
@@ -71,9 +71,16 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
     It 'returns every property for a device without any varbind' {
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind @()
 
-        Should-BeCollection -Actual @($system.PSObject.Properties.Name) -Expected $script:properties
+        Assert-MiraTestSequence -Actual @($system.PSObject.Properties.Name) -Expected $script:properties
         $system.IpForwarding | Should-BeNull
-        Should-BeCollection -Actual $system.DecodeErrors -Expected @()
+        $system.HasServices | Should-BeFalse
+        Assert-MiraTestSequence -Actual $system.DecodeErrors -Expected @()
+    }
+
+    It 'says that the device sent sysServices, also when the value names no layer' {
+        $varbind = New-MiraTestVarbind -Oid '1.3.6.1.2.1.1.7.0' -Type 'Integer32' -Text '72'
+
+        (Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind).HasServices | Should-BeTrue
     }
 
     It 'turns sysServices <Value> into <Expected>' -ForEach @(
@@ -90,7 +97,7 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
 
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind
 
-        Should-BeCollection -Actual $system.Capabilities -Expected $Expected
+        Assert-MiraTestSequence -Actual $system.Capabilities -Expected $Expected
     }
 
     It 'gives $null and one decode error for <Column> = <Text> (<Type>)' -ForEach @(
@@ -104,7 +111,7 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind
 
         $system.$Property | Should-BeNull
-        Should-BeCollection -Actual @($system.DecodeErrors.Column) -Expected @($Column)
+        Assert-MiraTestSequence -Actual @($system.DecodeErrors.Column) -Expected @($Column)
         $system.DecodeErrors[0].Value | Should-Be $Text
     }
 
@@ -114,7 +121,7 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
         $system = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpSystem' -Varbind $varbind
 
         $system.BaseMacAddress | Should-BeNull
-        Should-BeCollection -Actual @($system.DecodeErrors.Column) -Expected @('dot1dBaseBridgeAddress')
+        Assert-MiraTestSequence -Actual @($system.DecodeErrors.Column) -Expected @('dot1dBaseBridgeAddress')
     }
 }
 

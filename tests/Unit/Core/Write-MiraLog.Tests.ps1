@@ -28,7 +28,7 @@ Describe 'Write-MiraLog with an open log' {
         $null = $queue.TryDequeue([ref]$entry)
         $entry['EventCode'] | Should-Be 'CONFIG_UNKNOWN_KEY'
         $entry['Case'] | Should-Be 'InFile'
-        Should-BeCollection -Actual @($entry['Arguments']) -Expected @('Snmp.Typo', '/data/mira.config.psd1')
+        Assert-MiraTestSequence -Actual @($entry['Arguments']) -Expected @('Snmp.Typo', '/data/mira.config.psd1')
         $entry['Level'] | Should-Be 'Warning'
         $entry['Mirrored'] | Should-BeTrue
     }

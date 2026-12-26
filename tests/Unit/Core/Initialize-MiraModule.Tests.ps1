@@ -141,7 +141,7 @@ Describe 'Initialize-MiraModule and the vendor profiles' {
 
         $result.Code | Should-BeLikeString 'VENDOR_PROFILE_INVALID,*'
         $result.Message | Should-BeLikeString '*generic.json*'
-        Should-BeCollection -Actual $result.Same -Expected @($true, $true, $true, $true)
+        Assert-MiraTestSequence -Actual $result.Same -Expected @($true, $true, $true, $true)
     }
 
     It 'loads the module and skips a profile that is not valid, with a warning in the texts of that module folder' {
@@ -158,7 +158,7 @@ Describe 'Initialize-MiraModule and the vendor profiles' {
             InModuleScope $MiraModuleName { Initialize-MiraModule }
         }
 
-        Should-BeCollection -Actual $result.Names -Expected @('generic', 'netsnmp')
+        Assert-MiraTestSequence -Actual $result.Names -Expected @('generic', 'netsnmp')
         $result.Warnings.Count | Should-Be 1
         $result.Warnings[0] | Should-BeLikeString '*broken.json*'
     }
@@ -202,7 +202,7 @@ Describe 'Initialize-MiraModule and the providers' {
     It 'has registered one provider per file in Providers/ when the module was imported' {
         $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } } | Sort-Object)
 
-        Should-BeCollection -Actual $names -Expected $script:providerFiles
+        Assert-MiraTestSequence -Actual $names -Expected $script:providerFiles
     }
 
     It 'finds in each file of Providers/ exactly one function, the provider command of its file name' {
@@ -210,7 +210,7 @@ Describe 'Initialize-MiraModule and the providers' {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
             $functions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object -Process { $_.Name })
 
-            Should-BeCollection -Actual $functions -Expected @("Invoke-Mira$($file.BaseName)Provider")
+            Assert-MiraTestSequence -Actual $functions -Expected @("Invoke-Mira$($file.BaseName)Provider")
         }
     }
 
@@ -222,7 +222,7 @@ Describe 'Initialize-MiraModule and the providers' {
         $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
 
         $failure | Should-BeNull
-        Should-BeCollection -Actual $names -Expected @('Early', 'Late')
+        Assert-MiraTestSequence -Actual $names -Expected @('Early', 'Late')
     }
 
     It 'keeps the providers registered before when a registration fails' {
@@ -235,7 +235,7 @@ Describe 'Initialize-MiraModule and the providers' {
         $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } })
 
         $failure | Should-BeLikeString "*'Invoke-MiraMissingProvider'*"
-        Should-BeCollection -Actual $names -Expected @('Leftover')
+        Assert-MiraTestSequence -Actual $names -Expected @('Leftover')
     }
 
     It 'starts from an empty registry, so a second run registers each provider once' {
@@ -246,7 +246,7 @@ Describe 'Initialize-MiraModule and the providers' {
                 Get-MiraProvider | ForEach-Object -Process { $_.Name } | Sort-Object
             })
 
-        Should-BeCollection -Actual $names -Expected $script:providerFiles
+        Assert-MiraTestSequence -Actual $names -Expected $script:providerFiles
     }
 
     It 'keeps the registered providers when a file is missing' {

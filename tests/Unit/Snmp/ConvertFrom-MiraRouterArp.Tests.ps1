@@ -43,13 +43,13 @@ Describe 'ConvertFrom-MiraRouterArp with fixtures' {
     It 'reads the live IPv4 entries in scope from ipNetToPhysicalTable, sorted by address' {
         $result = Invoke-TestRouterArp -Varbind (Get-MiraTestSnmpFixture -Name 'router-arp')
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
             '198.18.10.1|00005e005301'
             '198.18.10.5|00005e005305'
             '198.18.10.20|00005e005320'
             '198.18.10.254|00005e00010a'
         )
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'counts the IPv4 entries outside the scope' {
@@ -61,20 +61,20 @@ Describe 'ConvertFrom-MiraRouterArp with fixtures' {
     It 'falls back to ipNetToMediaTable when ipNetToPhysicalTable has only IPv6 entries' {
         $result = Invoke-TestRouterArp -Varbind (Get-MiraTestSnmpFixture -Name 'router-arp-legacy')
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
             '198.18.10.5|00005e005305'
             '198.18.10.6|00005e005306'
         )
         $result.OutOfScopeCount | Should-Be 1
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'returns nothing for a device without ARP tables' {
         $result = Invoke-TestRouterArp -Varbind (Get-MiraTestSnmpFixture -Name 'switch')
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.OutOfScopeCount | Should-Be 0
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 }
 
@@ -82,7 +82,7 @@ Describe 'ConvertFrom-MiraRouterArp and the choice of table' {
     It 'falls back when the device sends only ipNetToMediaTable' {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.198.18.10.5' -Legacy)
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|00005e005305')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|00005e005305')
     }
 
     It 'does not fall back when the only IPv4 entry of ipNetToPhysicalTable is <Case>' -ForEach @(
@@ -94,7 +94,7 @@ Describe 'ConvertFrom-MiraRouterArp and the choice of table' {
             Get-TestArpRow -Index '1.198.18.10.5' -Legacy
         )
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
     }
 
     It 'falls back when no index of ipNetToPhysicalTable can be read, and still reports it' {
@@ -103,8 +103,8 @@ Describe 'ConvertFrom-MiraRouterArp and the choice of table' {
             Get-TestArpRow -Index '1.198.18.10.5' -Legacy
         )
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
     }
 }
 
@@ -125,8 +125,8 @@ Describe 'ConvertFrom-MiraRouterArp and the index' {
             Get-TestArpRow -Index '1.1.4.198.18.10.5'
         )
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
         $result.DecodeErrors[0].Value | Should-Be $Index
         $result.OutOfScopeCount | Should-Be 0
     }
@@ -138,9 +138,9 @@ Describe 'ConvertFrom-MiraRouterArp and the index' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index $Index)
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.OutOfScopeCount | Should-Be 0
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'takes ipNetToMediaNetAddress when the index of ipNetToMediaTable is not an address' {
@@ -149,8 +149,8 @@ Describe 'ConvertFrom-MiraRouterArp and the index' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.22.1.3.7' -Type 'IPAddress' -Text '198.18.10.5'
         )
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|00005e005305')
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|00005e005305')
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'skips a row of ipNetToMediaTable with the index "<Index>" and no address, and reports it' -ForEach @(
@@ -164,16 +164,16 @@ Describe 'ConvertFrom-MiraRouterArp and the index' {
             Get-TestArpRow -Index '1.198.18.10.5' -Legacy
         )
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToMediaNetAddress')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToMediaNetAddress')
         $result.DecodeErrors[0].Value | Should-Be $Index
     }
 
     It 'reports a column without an index and does not fail' {
         $result = Invoke-TestRouterArp -Varbind (New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.35.1.4' -Hex '00005E005305')
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalNetAddress')
     }
 }
 
@@ -185,8 +185,8 @@ Describe 'ConvertFrom-MiraRouterArp and the state of an entry' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.10.5' -Type $Type -State $State)
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'keeps an entry with type "<Type>" and state "<State>"' -ForEach @(
@@ -197,8 +197,8 @@ Describe 'ConvertFrom-MiraRouterArp and the state of an entry' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.10.5' -Type $Type -State $State)
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'keeps an entry when <Column> has the value <Value> outside its list, and reports it' -ForEach @(
@@ -208,8 +208,8 @@ Describe 'ConvertFrom-MiraRouterArp and the state of an entry' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow @Row)
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @($Column)
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @($Column)
         $result.DecodeErrors[0].Value | Should-Be $Value
     }
 }
@@ -223,8 +223,8 @@ Describe 'ConvertFrom-MiraRouterArp and the MAC address' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.10.5' -Hex $Hex)
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'drops an entry of which the device sends no address' {
@@ -232,15 +232,15 @@ Describe 'ConvertFrom-MiraRouterArp and the MAC address' {
 
         $result = Invoke-TestRouterArp -Varbind $varbind
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
     }
 
     It 'keeps the host without a MAC address when the address is not one, and reports it' {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.10.5' -Hex '00005E00530000A2')
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
         $result.Neighbors[0].MacAddress | Should-BeNull
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalPhysAddress')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalPhysAddress')
         $result.DecodeErrors[0].Value | Should-Be '00005E00530000A2'
     }
 
@@ -249,8 +249,8 @@ Describe 'ConvertFrom-MiraRouterArp and the MAC address' {
 
         $result = Invoke-TestRouterArp -Varbind $varbind
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|')
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalPhysAddress')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @('198.18.10.5|')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ipNetToPhysicalPhysAddress')
     }
 
     It 'gives an address with two MAC addresses twice, and an entry on two interfaces once' {
@@ -260,7 +260,7 @@ Describe 'ConvertFrom-MiraRouterArp and the MAC address' {
             Get-TestArpRow -Index '3.1.4.198.18.10.5' -Hex '00005E005306'
         )
 
-        Should-BeCollection -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestNeighborLine -Neighbor $result.Neighbors) -Expected @(
             '198.18.10.5|00005e005306'
             '198.18.10.5|00005e005307'
         )
@@ -277,7 +277,7 @@ Describe 'ConvertFrom-MiraRouterArp and the scope' {
     ) {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index "1.1.4.$Address")
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.OutOfScopeCount | Should-Be 1
     }
 
@@ -287,7 +287,7 @@ Describe 'ConvertFrom-MiraRouterArp and the scope' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.22.1.3.7' -Type 'IPAddress' -Text '198.18.20.9'
         )
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.OutOfScopeCount | Should-Be 1
     }
 
@@ -297,20 +297,20 @@ Describe 'ConvertFrom-MiraRouterArp and the scope' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.22.1.3.1.198.18.10.5' -Type 'IPAddress' -Text '198.18.20.9'
         )
 
-        Should-BeCollection -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
+        Assert-MiraTestSequence -Actual @($result.Neighbors.IpAddress) -Expected @('198.18.10.5')
         $result.OutOfScopeCount | Should-Be 0
     }
 
     It 'reports no decode error for the values of an entry outside the scope' {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.20.9' -Hex '0102' -Type '9' -State '9')
 
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'returns no address without a scope' {
         $result = Invoke-TestRouterArp -Varbind (Get-TestArpRow -Index '1.1.4.198.18.10.5') -Scope $null
 
-        Should-BeCollection -Actual $result.Neighbors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.OutOfScopeCount | Should-Be 1
     }
 }

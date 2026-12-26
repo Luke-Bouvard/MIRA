@@ -55,7 +55,7 @@ Describe 'Built module in out/' {
 
         $registered = [string[]]@(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } } | Sort-Object)
 
-        Should-BeCollection -Actual $registered -Expected $expected
+        Assert-MiraTestSequence -Actual $registered -Expected $expected
     }
 
     It 'loaded every vendor profile of the source from its own Data folder' {
@@ -64,7 +64,7 @@ Describe 'Built module in out/' {
 
         $loaded = [string[]]@(InModuleScope $MiraModuleName { $script:MiraVendorProfiles | ForEach-Object -Process { $_.Name } } | Sort-Object)
 
-        Should-BeCollection -Actual $loaded -Expected $expected
+        Assert-MiraTestSequence -Actual $loaded -Expected $expected
     }
 
     It 'reads the default configuration from its own Data folder' {
@@ -99,7 +99,7 @@ Describe 'Built module in out/' {
     }
 
     It 'loads SharpSnmpLib through RequiredAssemblies' {
-        $manifestData.RequiredAssemblies | Should-BeCollection -Expected @('lib/SharpSnmpLib.dll')
+        Assert-MiraTestSequence -Actual @($manifestData.RequiredAssemblies) -Expected @('lib/SharpSnmpLib.dll')
         $assembly = [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'SharpSnmpLib' }
         @($assembly).Count | Should-Be 1
         ('Lextm.SharpSnmpLib.ObjectIdentifier' -as [type]) | Should-NotBeNull
@@ -134,9 +134,9 @@ Describe 'Built module in out/' {
             })
 
         $results.Count | Should-Be 4
-        Should-BeCollection -Actual @($results.Oid | Sort-Object) -Expected @('1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.4.0')
-        Should-BeCollection -Actual @($results.Privacy | Sort-Object -Unique) -Expected @('Lextm.SharpSnmpLib.Security.AESPrivacyProvider')
-        Should-BeCollection -Actual @($results.Assembly | Sort-Object -Unique) -Expected @([Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location)
+        Assert-MiraTestSequence -Actual @($results.Oid | Sort-Object) -Expected @('1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.2.0', '1.3.6.1.2.1.1.3.0', '1.3.6.1.2.1.1.4.0')
+        Assert-MiraTestSequence -Actual @($results.Privacy | Sort-Object -Unique) -Expected @('Lextm.SharpSnmpLib.Security.AESPrivacyProvider')
+        Assert-MiraTestSequence -Actual @($results.Assembly | Sort-Object -Unique) -Expected @([Lextm.SharpSnmpLib.ObjectIdentifier].Assembly.Location)
         @($results.Runspace | Where-Object { $_ -eq [runspace]::DefaultRunspace.InstanceId }).Count | Should-Be 0
         ($results | ConvertTo-Json -Depth 5).Contains('MIRA-CANARY') | Should-BeFalse
     }

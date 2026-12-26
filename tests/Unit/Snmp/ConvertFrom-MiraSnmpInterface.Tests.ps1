@@ -24,7 +24,7 @@ Describe 'ConvertFrom-MiraSnmpInterface with fixtures' {
     It 'joins ifTable and ifXTable of the switch on the index' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (Get-MiraTestSnmpFixture -Name 'switch')
 
-        Should-BeCollection -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @(
             '1|Vl1|Vlan1||53|00005e005301|1000|Up|Up'
             '2|Nu0|Null0||1||0|Up|Unknown'
             '10101|Gi1/0/1|GigabitEthernet1/0/1|Uplink to dist1|6|00005e005302|1000|Down|LowerLayerDown'
@@ -32,23 +32,23 @@ Describe 'ConvertFrom-MiraSnmpInterface with fixtures' {
         $result.Interfaces[0].PSObject.TypeNames[0] | Should-Be 'Mira.Interface'
         $result.Interfaces[1].MacAddress | Should-BeNull
         $result.Interfaces[1].Alias | Should-BeNull
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'gives $null for the columns that the old device does not have, without a decode error' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (Get-MiraTestSnmpFixture -Name 'legacy')
 
-        Should-BeCollection -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @('1||eth0||6||||Up')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @('1||eth0||6||||Up')
         foreach ($name in @('Name', 'Alias', 'MacAddress', 'SpeedMbps', 'AdminStatus')) {
             $result.Interfaces[0].$name | Should-BeNull
         }
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'reads odd values, keeps an unfamiliar type, and leaves out what is not valid' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (Get-MiraTestSnmpFixture -Name 'odd-values')
 
-        Should-BeCollection -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @(
+        Assert-MiraTestSequence -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @(
             "1||Port $([char]0xFFFD)|||00005e0053a1|||"
             '2||net2|||||Up|'
             '3||net3||99999|3a3a3a3a3a3a|||Dormant'
@@ -59,7 +59,7 @@ Describe 'ConvertFrom-MiraSnmpInterface with fixtures' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (Get-MiraTestSnmpFixture -Name 'odd-values')
 
         [string[]] $actual = @(foreach ($item in $result.DecodeErrors) { '{0}|{1}|{2}' -f $item.Column, $item.Value, $item.Count })
-        Should-BeCollection -Actual @($actual | Sort-Object) -Expected @('ifAdminStatus|9|1', 'ifOperStatus|0|2', 'ifType|0|2')
+        Assert-MiraTestSequence -Actual @($actual | Sort-Object) -Expected @('ifAdminStatus|9|1', 'ifOperStatus|0|2', 'ifType|0|2')
     }
 }
 
@@ -67,8 +67,8 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
     It 'returns no interfaces for a device without ifTable and ifXTable' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind @()
 
-        Should-BeCollection -Actual $result.Interfaces -Expected @()
-        Should-BeCollection -Actual $result.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $result.Interfaces -Expected @()
+        Assert-MiraTestSequence -Actual $result.DecodeErrors -Expected @()
     }
 
     It 'keeps an interface that only one of the two tables lists, and sorts by number' {
@@ -77,7 +77,7 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.31.1.1.1.1.9' -Text 'Eth9'
         )
 
-        Should-BeCollection -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @('9|Eth9|||||||', '10||eth10||||||')
+        Assert-MiraTestSequence -Actual (ConvertTo-TestInterfaceLine -Interface $result.Interfaces) -Expected @('9|Eth9|||||||', '10||eth10||||||')
     }
 
     It 'skips a row whose index is <Index> and reports ifIndex' -ForEach @(
@@ -90,7 +90,7 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
             New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.2.3' -Text 'good'
         )
 
-        Should-BeCollection -Actual @($result.Interfaces.Description) -Expected @('good')
+        Assert-MiraTestSequence -Actual @($result.Interfaces.Description) -Expected @('good')
         $result.DecodeErrors[0].Column | Should-Be 'ifIndex'
         $result.DecodeErrors[0].Value | Should-Be $Index
     }
@@ -103,7 +103,7 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
 
         $result.Interfaces[0].SpeedMbps | Should-Be 4294967295
         $result.Interfaces[1].SpeedMbps | Should-BeNull
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ifHighSpeed')
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ifHighSpeed')
     }
 
     It 'with an 8-byte address on an interface of type <Type> gives <Count> decode errors' -ForEach @(
@@ -118,14 +118,14 @@ Describe 'ConvertFrom-MiraSnmpInterface' {
         )
 
         $result.Interfaces[0].MacAddress | Should-BeNull
-        Should-BeCollection -Actual @($result.DecodeErrors | ForEach-Object { $_.Column }) -Expected @(if ($Count) { 'ifPhysAddress' })
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors | ForEach-Object { $_.Column }) -Expected @(if ($Count) { 'ifPhysAddress' })
     }
 
     It 'reports a column without an index and does not fail' {
         $result = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraSnmpInterface' -Varbind (New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.2' -Text 'eth0')
 
-        Should-BeCollection -Actual $result.Interfaces -Expected @()
-        Should-BeCollection -Actual @($result.DecodeErrors.Column) -Expected @('ifIndex')
+        Assert-MiraTestSequence -Actual $result.Interfaces -Expected @()
+        Assert-MiraTestSequence -Actual @($result.DecodeErrors.Column) -Expected @('ifIndex')
     }
 
     It 'names the status <Value> of <Column> <Expected>' -ForEach @(

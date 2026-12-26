@@ -15,12 +15,12 @@ Describe 'New-MiraDevice' {
         $device = InModuleScope $MiraModuleName { New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' }
 
         $device.PSObject.TypeNames[0] | Should-Be 'Mira.Device'
-        Should-BeCollection -Actual @($device.PSObject.Properties.Name) -Expected @(
-            'Id', 'Aliases', 'DisplayName', 'Name', 'PrimaryIp', 'IpAddresses', 'MacAddresses', 'ChassisId', 'ChassisIdSubtype',
-            'SysObjectId', 'Description', 'Model', 'SerialNumber', 'Location', 'Contact', 'UptimeSeconds', 'Role', 'Capabilities',
+        Assert-MiraTestSequence -Actual @($device.PSObject.Properties.Name) -Expected @(
+            'Id', 'Aliases', 'DisplayName', 'Name', 'PrimaryIp', 'IpAddresses', 'Subnets', 'MacAddresses', 'ChassisId',
+            'ChassisIdSubtype', 'SysObjectId', 'Description', 'Model', 'SerialNumber', 'Location', 'Contact', 'UptimeSeconds', 'Role', 'Capabilities',
             'Interfaces', 'LldpNeighbors', 'Level', 'LevelName', 'Reachability', 'VendorProfile', 'Sources', 'Errors', 'LastSeen'
         )
-        Should-BeCollection -Actual @($device.Reachability.PSObject.Properties.Name) -Expected @('Icmp', 'Snmp', 'SnmpVersion', 'RoundTripMs')
+        Assert-MiraTestSequence -Actual @($device.Reachability.PSObject.Properties.Name) -Expected @('Icmp', 'Snmp', 'SnmpVersion', 'RoundTripMs')
     }
 
     It 'sets <Property> to $null when it is unknown' -ForEach @(
@@ -45,6 +45,7 @@ Describe 'New-MiraDevice' {
 
     It 'keeps <Property> an array without items, with one item and with $null' -ForEach @(
         @{ Property = 'IpAddresses'; Parameter = 'IpAddress'; Value = '198.18.10.5' }
+        @{ Property = 'Subnets'; Parameter = 'Subnet'; Value = '198.18.10.0/24' }
         @{ Property = 'MacAddresses'; Parameter = 'MacAddress'; Value = '00a0c9123456' }
         @{ Property = 'Capabilities'; Parameter = 'Capability'; Value = 'Bridge' }
         @{ Property = 'Errors'; Parameter = 'EventCode'; Value = 'SNMP_TIMEOUT' }
@@ -70,16 +71,16 @@ Describe 'New-MiraDevice' {
             $devices[$case].$Property.Length | Should-Be 0
         }
         Should-HaveType -Actual $devices.One.$Property -Expected ([string[]])
-        Should-BeCollection -Actual $devices.One.$Property -Expected @($Value)
+        Assert-MiraTestSequence -Actual $devices.One.$Property -Expected @($Value)
     }
 
     It 'keeps Aliases and Sources arrays with one item' {
         $device = InModuleScope $MiraModuleName { New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp' }
 
         Should-HaveType -Actual $device.Aliases -Expected ([string[]])
-        Should-BeCollection -Actual $device.Aliases -Expected @('ip:198.18.10.5')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.10.5')
         Should-HaveType -Actual $device.Sources -Expected ([string[]])
-        Should-BeCollection -Actual $device.Sources -Expected @('Icmp')
+        Assert-MiraTestSequence -Actual $device.Sources -Expected @('Icmp')
     }
 
     It 'keeps Interfaces and LldpNeighbors arrays with one item, none and $null' {
@@ -114,6 +115,19 @@ Describe 'New-MiraDevice' {
         $json.Contains('"Errors":[]') | Should-BeTrue
     }
 
+    It 'refuses the subnet <Value>' -ForEach @(
+        @{ Value = '198.18.10.0' }
+        @{ Value = '198.18.10.0/33' }
+        @{ Value = "198.18.10.0/24`n" }
+    ) {
+        {
+            InModuleScope $MiraModuleName -Parameters @{ Value = $Value } {
+                param($Value)
+                New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Snmp' -Subnet $Value
+            }
+        } | Should-Throw -ExceptionType ([System.Diagnostics.UnreachableException])
+    }
+
     It 'puts every given value in its property' {
         $device = InModuleScope $MiraModuleName {
             $parameters = @{
@@ -122,6 +136,7 @@ Describe 'New-MiraDevice' {
                 Name             = 'sw-core-01'
                 PrimaryIp        = '198.18.0.1'
                 IpAddress        = '198.18.0.1', '198.18.1.1'
+                Subnet           = '198.18.0.0/24', '198.18.1.0/24'
                 MacAddress       = '00a0c9123456', '00a0c9123457'
                 ChassisId        = 'rack 4'
                 ChassisIdSubtype = 7
@@ -151,12 +166,13 @@ Describe 'New-MiraDevice' {
         }
 
         $device.Id | Should-Be 'mac:00a0c9123456'
-        Should-BeCollection -Actual $device.Aliases -Expected @('mac:00a0c9123456', 'chassis:7:rack 4', 'basemac:00a0c9123450', 'ip:198.18.0.1')
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('mac:00a0c9123456', 'chassis:7:rack 4', 'basemac:00a0c9123450', 'ip:198.18.0.1')
         $device.DisplayName | Should-Be 'sw-core-01'
         $device.Name | Should-Be 'sw-core-01'
         $device.PrimaryIp | Should-Be '198.18.0.1'
-        Should-BeCollection -Actual $device.IpAddresses -Expected @('198.18.0.1', '198.18.1.1')
-        Should-BeCollection -Actual $device.MacAddresses -Expected @('00a0c9123456', '00a0c9123457')
+        Assert-MiraTestSequence -Actual $device.IpAddresses -Expected @('198.18.0.1', '198.18.1.1')
+        Assert-MiraTestSequence -Actual $device.Subnets -Expected @('198.18.0.0/24', '198.18.1.0/24')
+        Assert-MiraTestSequence -Actual $device.MacAddresses -Expected @('00a0c9123456', '00a0c9123457')
         $device.ChassisId | Should-Be 'rack 4'
         $device.ChassisIdSubtype | Should-Be 7
         $device.SysObjectId | Should-Be '1.3.6.1.4.1.8072.3.2.10'
@@ -168,9 +184,9 @@ Describe 'New-MiraDevice' {
         Should-HaveType -Actual $device.UptimeSeconds -Expected ([long])
         $device.UptimeSeconds | Should-Be 5000000000
         $device.Role | Should-Be 'Switch'
-        Should-BeCollection -Actual $device.Capabilities -Expected @('Bridge', 'Router')
-        Should-BeCollection -Actual @($device.Interfaces.IfIndex) -Expected @(1, 2)
-        Should-BeCollection -Actual @($device.LldpNeighbors.LocalPortNum) -Expected @(1, 2)
+        Assert-MiraTestSequence -Actual $device.Capabilities -Expected @('Bridge', 'Router')
+        Assert-MiraTestSequence -Actual @($device.Interfaces.IfIndex) -Expected @(1, 2)
+        Assert-MiraTestSequence -Actual @($device.LldpNeighbors.LocalPortNum) -Expected @(1, 2)
         Should-HaveType -Actual $device.Level -Expected ([int])
         $device.Level | Should-Be 0
         $device.LevelName | Should-Be 'Core'
@@ -181,8 +197,8 @@ Describe 'New-MiraDevice' {
         $device.Reachability.SnmpVersion | Should-Be 'V2c'
         $device.Reachability.RoundTripMs | Should-Be 0
         $device.VendorProfile | Should-Be 'netsnmp'
-        Should-BeCollection -Actual $device.Sources -Expected @('Icmp', 'Snmp')
-        Should-BeCollection -Actual $device.Errors -Expected @('SNMP_WALK_PARTIAL', 'SNMP_TIMEOUT')
+        Assert-MiraTestSequence -Actual $device.Sources -Expected @('Icmp', 'Snmp')
+        Assert-MiraTestSequence -Actual $device.Errors -Expected @('SNMP_WALK_PARTIAL', 'SNMP_TIMEOUT')
         $device.LastSeen | Should-Be '2026-12-19T10:15:00.0000000Z'
     }
 
@@ -248,7 +264,7 @@ Describe 'New-MiraInterface' {
         $interface = InModuleScope $MiraModuleName { New-MiraInterface -IfIndex 3 }
 
         $interface.PSObject.TypeNames[0] | Should-Be 'Mira.Interface'
-        Should-BeCollection -Actual @($interface.PSObject.Properties.Name) -Expected @('IfIndex', 'Name', 'Description', 'Alias', 'Type', 'MacAddress', 'SpeedMbps', 'AdminStatus', 'OperStatus')
+        Assert-MiraTestSequence -Actual @($interface.PSObject.Properties.Name) -Expected @('IfIndex', 'Name', 'Description', 'Alias', 'Type', 'MacAddress', 'SpeedMbps', 'AdminStatus', 'OperStatus')
         $interface.IfIndex | Should-Be 3
         foreach ($property in @('Name', 'Description', 'Alias', 'Type', 'MacAddress', 'SpeedMbps', 'AdminStatus', 'OperStatus')) {
             $interface.$property | Should-BeNull
@@ -310,8 +326,8 @@ Describe 'New-MiraLink' {
         }
 
         $link.PSObject.TypeNames[0] | Should-Be 'Mira.Link'
-        Should-BeCollection -Actual @($link.PSObject.Properties.Name) -Expected @('Id', 'SourceId', 'SourcePort', 'TargetId', 'TargetPort', 'Kind', 'Discovered')
-        Should-BeCollection -Actual @($link.PSObject.Properties.Value) -Expected @('a:1|b:2', 'mac:00a0c9000001', 'Gi1/0/1', 'mac:00a0c9000002', 'Te1/1/1', 'Lldp', 'Lldp')
+        Assert-MiraTestSequence -Actual @($link.PSObject.Properties.Name) -Expected @('Id', 'SourceId', 'SourcePort', 'TargetId', 'TargetPort', 'Kind', 'Discovered')
+        Assert-MiraTestSequence -Actual @($link.PSObject.Properties.Value) -Expected @('a:1|b:2', 'mac:00a0c9000001', 'Gi1/0/1', 'mac:00a0c9000002', 'Te1/1/1', 'Lldp', 'Lldp')
     }
 
     It 'sets the ports of a subnet link and an unknown origin to $null' {
@@ -332,16 +348,16 @@ Describe 'New-MiraTarget' {
         $target = InModuleScope $MiraModuleName { New-MiraTarget -Address '198.18.10.5' -Source 'Arp' }
 
         $target.PSObject.TypeNames[0] | Should-Be 'Mira.Target'
-        Should-BeCollection -Actual @($target.PSObject.Properties.Name) -Expected @('Address', 'Source')
-        Should-BeCollection -Actual @($target.PSObject.Properties.Value) -Expected @('198.18.10.5', 'Arp')
+        Assert-MiraTestSequence -Actual @($target.PSObject.Properties.Name) -Expected @('Address', 'Source')
+        Assert-MiraTestSequence -Actual @($target.PSObject.Properties.Value) -Expected @('198.18.10.5', 'Arp')
     }
 
     It 'builds one target per address, in the given order' {
         $targets = @(InModuleScope $MiraModuleName { New-MiraTarget -Address '198.18.10.9', '198.18.10.1', '198.18.10.5' -Source 'Scope' })
 
         # Arrays have an Address method, so member enumeration cannot read the property here.
-        Should-BeCollection -Actual @($targets | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.9', '198.18.10.1', '198.18.10.5')
-        Should-BeCollection -Actual @($targets | ForEach-Object -Process { $_.Source } | Sort-Object -Unique) -Expected @('Scope')
+        Assert-MiraTestSequence -Actual @($targets | ForEach-Object -Process { $_.Address }) -Expected @('198.18.10.9', '198.18.10.1', '198.18.10.5')
+        Assert-MiraTestSequence -Actual @($targets | ForEach-Object -Process { $_.Source } | Sort-Object -Unique) -Expected @('Scope')
     }
 
     It 'accepts the edge address <Address>' -ForEach @(
@@ -399,7 +415,7 @@ Describe 'New-MiraScanContext' {
         $context = $result.Context
 
         $context.PSObject.TypeNames[0] | Should-Be 'Mira.ScanContext'
-        Should-BeCollection -Actual @($context.PSObject.Properties.Name) -Expected @('ScanId', 'Config', 'Credentials', 'LogQueue', 'Scope')
+        Assert-MiraTestSequence -Actual @($context.PSObject.Properties.Name) -Expected @('ScanId', 'Config', 'Credentials', 'LogQueue', 'Scope')
         $context.ScanId | Should-Be '20261219T101500Z-0000000a'
         $context.Config.Icmp.ThrottleLimit | Should-Be 128
         Should-HaveType -Actual $context.Credentials -Expected ([object[]])
@@ -476,7 +492,7 @@ Describe 'New-MiraScope' {
         }
 
         $scope.PSObject.TypeNames[0] | Should-Be 'Mira.Scope'
-        Should-BeCollection -Actual @($scope.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'Ranges', 'AddressCount')
+        Assert-MiraTestSequence -Actual @($scope.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'Ranges', 'AddressCount')
         Should-HaveType -Actual $scope.Subnets -Expected ([string[]])
         Should-HaveType -Actual $scope.Exclude -Expected ([string[]])
         Should-HaveType -Actual $scope.Ranges -Expected ([object[]])

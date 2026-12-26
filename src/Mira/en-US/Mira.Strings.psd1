@@ -241,6 +241,24 @@
             }
         }
     }
+    SNMP_COMPLETED        = @{
+        Message     = 'The SNMP step finished. Addresses that answered: {0} of {1}.'
+        Remediation = 'Hosts without an SNMP agent do not answer, so this is normal. If you expect more devices, check that SNMP is enabled on them, that they accept requests from this machine and that they have the community or user of a credential.'
+    }
+    SNMP_DATA_LIMIT_EXCEEDED = @{
+        Message     = '{0} sent more SNMP data than the limit of {1} values. Walks that are not complete: {2}.'
+        Remediation = 'MIRA keeps the values up to the limit. If the device is a large router and not faulty, raise Snmp.MaxVarbindsPerDevice in mira.config.psd1.'
+        Cases       = @{
+            LldpNeighbors = @{
+                Message     = '{0} lists more LLDP neighbors than the limit of {1}. Number of neighbors left out: {2}.'
+                Remediation = 'MIRA keeps the neighbors up to the limit, which is fixed. Real devices have far fewer neighbors, so check the LLDP agent of the device.'
+            }
+            Size          = @{
+                Message     = '{0} sent more SNMP data than the limit of {1} MB. Walks that are not complete: {2}.'
+                Remediation = 'MIRA keeps the values up to the limit, which is fixed. A large router stays far below it, so check the SNMP agent of the device.'
+            }
+        }
+    }
     SNMP_DECODE_ERROR     = @{
         Message     = 'The answer of {0} to an SNMP request cannot be read: {1} ({2})'
         Remediation = 'Another service than an SNMP agent may use UDP port {3} of the device, or its agent has a fault. Check the device, or exclude it from the scan. MIRA does not retry this error.'
@@ -259,10 +277,28 @@
         Message     = 'SNMP credential ''{0}'' has no privacy password, so its SNMPv3 traffic is not encrypted (AuthNoPriv).'
         Remediation = 'Anyone who can capture the traffic can read what the devices answer. Add -PrivacyProtocol and -PrivacyPassword if the devices support it.'
     }
+    SNMP_SAME_DEVICE      = @{
+        Message     = '{0} is another address of the device at {1}, so MIRA does not read all of its tables again.'
+        Remediation = 'No action is needed. Both list each other''s address and the same MAC address. The scan has one device with the data of both.'
+    }
+    SNMP_STARTED          = @{
+        Message     = 'The SNMP step started. Addresses: {0}. Credentials to try: {1}.'
+        Remediation = 'No action is needed. Every extra credential adds a request to each address that does not answer, so use as few as possible.'
+        Cases       = @{
+            NextPass = @{
+                Message     = 'The SNMP step goes on with pass {1}. New addresses from the ARP tables of routers: {0}.'
+                Remediation = 'No action is needed. Snmp.DiscoveryPasses in mira.config.psd1 sets the highest number of passes.'
+            }
+        }
+    }
     SNMP_TIMEOUT          = @{
         Message     = 'No SNMP response from {0} within {1} ms with the credential ''{2}''.'
         Remediation = 'Check that SNMP is enabled on the device and that UDP port {3} is reachable from this machine. A wrong SNMPv2c community looks the same, because agents drop such requests without an answer: check the community or user of the credential too.'
         Cases       = @{
+            NoAnswer = @{
+                Message     = 'No address answered SNMP. Addresses tried: {0}.'
+                Remediation = 'Check the community or user of the credentials first: devices drop a request with a wrong SNMPv2c community without an answer. Then check that SNMP is enabled on the devices, and that no firewall blocks it. The log has an entry per address at the level Debug.'
+            }
             Retried = @{
                 Message = 'No SNMP response from {0} within {1} ms, in {4} attempts with the credential ''{2}''.'
             }
@@ -271,6 +307,10 @@
     SNMP_UNREACHABLE      = @{
         Message     = 'SNMP requests to {0} cannot be sent: {1} ({2})'
         Remediation = 'This machine has no route to the address, or its network refused the request at once. Check the routes and the firewall of this machine. MIRA does not retry this error.'
+    }
+    SNMP_V2C_IN_USE       = @{
+        Message     = 'This scan uses SNMPv2c, which sends the community and all data without encryption.'
+        Remediation = 'Anyone who can capture the traffic can read the community. Use an SNMPv3 credential with privacy and read-only access where the devices support it.'
     }
     SNMP_WALK_PARTIAL     = @{
         Message     = 'The SNMP walk of {1} on {0} stopped before its end.'
@@ -367,6 +407,10 @@
             }
         }
     }
+    VENDOR_PROFILE_SELECTED = @{
+        Message     = 'The device at {0} uses the vendor profile ''{1}''. Its sysObjectID is ''{2}''.'
+        Remediation = 'No action is needed. A device without a profile of its own uses ''generic'', which works with standard SNMP data.'
+    }
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'
         Remediation = 'Use an id that Get-MiraScan shows.'
@@ -413,5 +457,11 @@
     }
     TEXT_PROGRESS_ICMP    = @{
         Message = 'ICMP sweep'
+    }
+    TEXT_PROGRESS_SNMP_PROBE = @{
+        Message = 'SNMP probe'
+    }
+    TEXT_PROGRESS_SNMP_WALK = @{
+        Message = 'Reading SNMP devices'
     }
 }

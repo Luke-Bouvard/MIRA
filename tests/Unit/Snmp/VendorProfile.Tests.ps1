@@ -113,7 +113,7 @@ Describe 'The shipped vendor profiles' {
     It 'gives no warning' {
         $loaded = Import-TestProfile -Folder (Join-Path -Path $dataPath -ChildPath 'vendors')
 
-        Should-BeCollection -Actual $loaded.Warnings -Expected @()
+        Assert-MiraTestSequence -Actual $loaded.Warnings -Expected @()
     }
 
     It 'uses netsnmp for a Net-SNMP agent, without a model from sysDescr' {
@@ -159,13 +159,13 @@ Describe 'Import-MiraVendorProfile' {
     It 'returns every property, with defaults for the sections a profile leaves out' {
         $loaded = Import-TestProfile -Folder (Initialize-TestVendorFolder -File @{ example = (Get-TestProfileContent) })
 
-        Should-BeCollection -Actual $loaded.Warnings -Expected @()
-        Should-BeCollection -Actual @($loaded.Profiles.Name) -Expected @('generic', 'example')
+        Assert-MiraTestSequence -Actual $loaded.Warnings -Expected @()
+        Assert-MiraTestSequence -Actual @($loaded.Profiles.Name) -Expected @('generic', 'example')
         $example = $loaded.Profiles[1]
-        Should-BeCollection -Actual @($example.PSObject.Properties.Name) -Expected @('Name', 'Priority', 'SysObjectIdPrefixes', 'ExtraWalks', 'ModelRegex', 'Oids')
+        Assert-MiraTestSequence -Actual @($example.PSObject.Properties.Name) -Expected @('Name', 'Priority', 'SysObjectIdPrefixes', 'ExtraWalks', 'ModelRegex', 'Oids')
         $example.Priority | Should-Be 10
-        Should-BeCollection -Actual $example.SysObjectIdPrefixes -Expected @('1.3.6.1.4.1.32473.')
-        Should-BeCollection -Actual $example.ExtraWalks -Expected @()
+        Assert-MiraTestSequence -Actual $example.SysObjectIdPrefixes -Expected @('1.3.6.1.4.1.32473.')
+        Assert-MiraTestSequence -Actual $example.ExtraWalks -Expected @()
         $example.ModelRegex | Should-BeNull
     }
 
@@ -174,8 +174,8 @@ Describe 'Import-MiraVendorProfile' {
 
         $example = (Import-TestProfile -Folder (Initialize-TestVendorFolder -File @{ example = $content })).Profiles[1]
 
-        Should-BeCollection -Actual $example.SysObjectIdPrefixes -Expected @('1.3.6.1.4.1.32473.7.')
-        Should-BeCollection -Actual $example.ExtraWalks -Expected @('1.3.6.1.4.1.32473.9')
+        Assert-MiraTestSequence -Actual $example.SysObjectIdPrefixes -Expected @('1.3.6.1.4.1.32473.7.')
+        Assert-MiraTestSequence -Actual $example.ExtraWalks -Expected @('1.3.6.1.4.1.32473.9')
     }
 
     It 'replaces and adds OIDs by name, and leaves generic and the other profiles as they are' {
@@ -233,7 +233,7 @@ Describe 'Import-MiraVendorProfile' {
 
         $loaded = Import-TestProfile -Folder $folder
 
-        Should-BeCollection -Actual @($loaded.Profiles.Name) -Expected @('generic', 'second')
+        Assert-MiraTestSequence -Actual @($loaded.Profiles.Name) -Expected @('generic', 'second')
         $loaded.Warnings.Count | Should-Be 1
         $loaded.Warnings[0] | Should-BeLikeString '*example.json*'
         $loaded.Warnings[0] | Should-BeLikeString $Expected
@@ -422,7 +422,7 @@ Describe 'Resolve-MiraDeviceModel' {
             @{ Models = $models; WarningCount = @($warnings).Count }
         }
 
-        Should-BeCollection -Actual $next.Models -Expected @($null, 'EX-24')
+        Assert-MiraTestSequence -Actual $next.Models -Expected @($null, 'EX-24')
         $next.WarningCount | Should-Be 0
     }
 
@@ -439,7 +439,7 @@ Describe 'Resolve-MiraDeviceModel' {
                 }
             })
 
-        Should-BeCollection -Actual $models -Expected @('X1', 'X2')
+        Assert-MiraTestSequence -Actual $models -Expected @('X1', 'X2')
     }
 }
 

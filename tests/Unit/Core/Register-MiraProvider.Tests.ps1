@@ -34,8 +34,8 @@ Describe 'Register-MiraProvider and Get-MiraProvider' {
         }
 
         @($provider).Count | Should-Be 1
-        Should-BeCollection -Actual @($provider.PSObject.Properties.Name) -Expected @('Name', 'Phase', 'Order', 'Command')
-        Should-BeCollection -Actual @($provider.PSObject.Properties.Value) -Expected @('TestOne', 'Discovery', 10, 'Invoke-MiraTestOneProvider')
+        Assert-MiraTestSequence -Actual @($provider.PSObject.Properties.Name) -Expected @('Name', 'Phase', 'Order', 'Command')
+        Assert-MiraTestSequence -Actual @($provider.PSObject.Properties.Value) -Expected @('TestOne', 'Discovery', 10, 'Invoke-MiraTestOneProvider')
     }
 
     It 'lists the providers by phase, then by order, whatever the order of registration' {
@@ -46,7 +46,7 @@ Describe 'Register-MiraProvider and Get-MiraProvider' {
             @(Get-MiraProvider | ForEach-Object -Process { $_.Name })
         }
 
-        Should-BeCollection -Actual $names -Expected @('TestOne', 'TestTwo', 'TestThree')
+        Assert-MiraTestSequence -Actual $names -Expected @('TestOne', 'TestTwo', 'TestThree')
     }
 
     It 'lists nothing when no provider is registered' {
@@ -73,7 +73,7 @@ Describe 'Register-MiraProvider and Get-MiraProvider' {
         }
 
         $thrown | Should-BeLikeString "*'TestTwo'*order 10*'TestOne'*"
-        Should-BeCollection -Actual @(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } }) -Expected @('TestOne')
+        Assert-MiraTestSequence -Actual @(InModuleScope $MiraModuleName { Get-MiraProvider | ForEach-Object -Process { $_.Name } }) -Expected @('TestOne')
     }
 
     It 'refuses a command that does not carry the name of the provider, as in Invoke-MiraIcmpProvider for Icmp' {

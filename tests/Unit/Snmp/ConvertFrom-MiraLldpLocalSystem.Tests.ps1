@@ -17,12 +17,12 @@ Describe 'ConvertFrom-MiraLldpLocalSystem' {
     It 'reads the chassis id, the name and the enabled capabilities of the switch' {
         $local = Invoke-MiraTestSnmpParser -Name 'ConvertFrom-MiraLldpLocalSystem' -Varbind (Get-MiraTestSnmpFixture -Name 'lldp')
 
-        Should-BeCollection -Actual @($local.PSObject.Properties.Name) -Expected @('ChassisIdSubtype', 'ChassisId', 'Name', 'Capabilities', 'DecodeErrors')
+        Assert-MiraTestSequence -Actual @($local.PSObject.Properties.Name) -Expected @('ChassisIdSubtype', 'ChassisId', 'Name', 'Capabilities', 'DecodeErrors')
         $local.ChassisIdSubtype | Should-Be 4
         $local.ChassisId | Should-Be '00005e005300'
         $local.Name | Should-Be 'core1'
-        Should-BeCollection -Actual $local.Capabilities -Expected @('Bridge', 'Router')
-        Should-BeCollection -Actual $local.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $local.Capabilities -Expected @('Bridge', 'Router')
+        Assert-MiraTestSequence -Actual $local.DecodeErrors -Expected @()
     }
 
     It 'keeps a binary chassis id as hex, and reads no capabilities from an empty value' {
@@ -31,8 +31,8 @@ Describe 'ConvertFrom-MiraLldpLocalSystem' {
         $local.ChassisIdSubtype | Should-Be 7
         $local.ChassisId | Should-Be 'ff0a1b2c'
         [string]::Equals($local.Name, 'odd1', [System.StringComparison]::Ordinal) | Should-BeTrue
-        Should-BeCollection -Actual $local.Capabilities -Expected @()
-        Should-BeCollection -Actual $local.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $local.Capabilities -Expected @()
+        Assert-MiraTestSequence -Actual $local.DecodeErrors -Expected @()
     }
 
     It 'gives $null and an empty list for a device without LLDP' {
@@ -41,8 +41,8 @@ Describe 'ConvertFrom-MiraLldpLocalSystem' {
         $local.ChassisIdSubtype | Should-BeNull
         $local.ChassisId | Should-BeNull
         $local.Name | Should-BeNull
-        Should-BeCollection -Actual $local.Capabilities -Expected @()
-        Should-BeCollection -Actual $local.DecodeErrors -Expected @()
+        Assert-MiraTestSequence -Actual $local.Capabilities -Expected @()
+        Assert-MiraTestSequence -Actual $local.DecodeErrors -Expected @()
     }
 
     It 'reports the values that cannot be read by the names of their objects' {
@@ -53,6 +53,6 @@ Describe 'ConvertFrom-MiraLldpLocalSystem' {
         )
 
         $local.ChassisId | Should-BeNull
-        Should-BeCollection -Actual @($local.DecodeErrors.Column | Sort-Object) -Expected @('lldpLocChassisId', 'lldpLocChassisIdSubtype', 'lldpLocSysCapEnabled')
+        Assert-MiraTestSequence -Actual @($local.DecodeErrors.Column | Sort-Object) -Expected @('lldpLocChassisId', 'lldpLocChassisIdSubtype', 'lldpLocSysCapEnabled')
     }
 }

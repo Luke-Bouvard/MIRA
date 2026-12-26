@@ -37,7 +37,7 @@ Describe 'ConvertTo-MiraSnmpTable' {
 
             $table = ConvertTo-MiraSnmpTable -Varbind $varbinds -Oid @{ scalar = '1.3.1.0'; column = '1.3.2.1' } -Column 'scalar', 'column'
 
-            Should-BeCollection -Actual @($table.Keys | Sort-Object) -Expected @('', '198.18.1.1', '5')
+            Assert-MiraTestSequence -Actual @($table.Keys | Sort-Object) -Expected @('', '198.18.1.1', '5')
             $table['']['scalar'].Text | Should-Be 'scalar'
             $table['5']['column'].Text | Should-Be 'five'
         }

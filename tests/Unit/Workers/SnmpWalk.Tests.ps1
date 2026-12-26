@@ -16,18 +16,21 @@ BeforeAll {
     $script:privacyPassword = ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-privacy'
     $script:roots = @('1.3.6.1.2.1.1', '1.0.8802.1.1.2.1.4.1.1')
 
-    # Runs the real worker through Invoke-MiraWorker on one walk item with a spent budget. Returns
-    # the results and the entries the worker queued.
+    # Runs the real worker through Invoke-MiraWorker on one walk item with a spent budget: a budget
+    # of 0 s, or one that earlier items of the device used up. Returns the results and the entries
+    # the worker queued.
     function Invoke-TestSpentBudget {
-        param([pscustomobject] $SnmpCredential, [bool] $Parallel)
-        [hashtable] $arguments = @{ SnmpCredential = $SnmpCredential; Parallel = $Parallel; Root = $roots }
+        param([pscustomobject] $SnmpCredential, [bool] $Parallel, [long] $ElapsedMs = 0)
+        [hashtable] $arguments = @{ SnmpCredential = $SnmpCredential; Parallel = $Parallel; Root = $roots; ElapsedMs = $ElapsedMs }
         InModuleScope $MiraModuleName -Parameters $arguments {
-            param([pscustomobject] $SnmpCredential, [bool] $Parallel, [string[]] $Root)
+            param([pscustomobject] $SnmpCredential, [bool] $Parallel, [string[]] $Root, [long] $ElapsedMs)
             $config = Get-MiraConfiguration
             $queue = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
-            [hashtable] $item = New-MiraSnmpWorkItem -Address '198.18.1.11' -SnmpCredential $SnmpCredential -Config $config -LogQueue $queue -Root $Root
-            # Below the configured range on purpose: the budget is spent before the first request.
-            $item['DeviceTimeBudgetSeconds'] = 0
+            [hashtable] $item = New-MiraSnmpWorkItem -Address '198.18.1.11' -SnmpCredential $SnmpCredential -Config $config -LogQueue $queue -Root $Root -ElapsedMs $ElapsedMs
+            if ($ElapsedMs -eq 0) {
+                # Below the configured range on purpose: the budget is spent before the first request.
+                $item['DeviceTimeBudgetSeconds'] = 0
+            }
             [object[]] $results = @(Invoke-MiraWorker -Name 'SnmpWalk' -InputObject $item -ThrottleLimit 2 -Parallel:$Parallel)
             [pscustomobject]@{ Results = $results; Entries = @($queue.ToArray()) }
         }
@@ -69,7 +72,7 @@ Describe 'SnmpWalk worker' {
 
             $read = @(@($members | ForEach-Object { $_.Member.Value }) + @($indexes | ForEach-Object { $_.Index.Value }) | Sort-Object -Unique)
 
-            Should-BeCollection -Actual $read -Expected $expected
+            Assert-MiraTestSequence -Actual $read -Expected $expected
         }
 
         It 'calls no function of the module, which parallel runspaces do not have' {
@@ -85,7 +88,7 @@ Describe 'SnmpWalk worker' {
 
             $used = @($calls | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -in $functions } | Sort-Object -Unique)
 
-            Should-BeCollection -Actual $used -Expected @()
+            Assert-MiraTestSequence -Actual $used -Expected @()
         }
 
         It 'queues every log entry with the provider Snmp and the address as target' {
@@ -108,7 +111,7 @@ Describe 'SnmpWalk worker' {
             )
 
             $entries.Count | Should-BeGreaterThan 0
-            Should-BeCollection -Actual $wrong -Expected @()
+            Assert-MiraTestSequence -Actual $wrong -Expected @()
         }
 
         It 'reads replies only inside the requests of $send, which catches whatever a malformed reply throws' {
@@ -136,7 +139,7 @@ Describe 'SnmpWalk worker' {
             $try = @($workerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] }, $true))
 
             $reads.Count | Should-BeGreaterThan 5
-            Should-BeCollection -Actual $outside -Expected @()
+            Assert-MiraTestSequence -Actual $outside -Expected @()
             $try.Count | Should-Be 1
             $try[0].CatchClauses[-1].IsCatchAll | Should-BeTrue
         }
@@ -151,7 +154,7 @@ Describe 'SnmpWalk worker' {
             $wrong = @($constructors | Where-Object { $_.Arguments.Count -ne 2 -or $_.Arguments[1].Extent.Text -ne '[System.Text.Encoding]::UTF8' } | ForEach-Object { "line $($_.Extent.StartLineNumber)" })
 
             $constructors.Count | Should-Be 2
-            Should-BeCollection -Actual $wrong -Expected @()
+            Assert-MiraTestSequence -Actual $wrong -Expected @()
         }
 
         It 'reads no .Body anywhere in src/, which holds the community of a response' {
@@ -170,7 +173,7 @@ Describe 'SnmpWalk worker' {
                 }
             )
 
-            Should-BeCollection -Actual $reads -Expected @()
+            Assert-MiraTestSequence -Actual $reads -Expected @()
         }
     }
 
@@ -192,18 +195,30 @@ Describe 'SnmpWalk worker' {
 
             @($run.Results).Count | Should-Be 1
             $result = $run.Results[0]
-            Should-BeCollection -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots')
+            Assert-MiraTestSequence -Actual @($result.PSObject.Properties.Name) -Expected @('Address', 'Mode', 'Responded', 'Varbinds', 'Errors', 'IncompleteRoots', 'ElapsedMs', 'ByteCount')
+            Should-HaveType -Actual $result.ElapsedMs -Expected ([long])
+            Should-HaveType -Actual $result.ByteCount -Expected ([long])
+            $result.ByteCount | Should-Be 0
             $result.Address | Should-Be '198.18.1.11'
             $result.Mode | Should-Be 'Walk'
             $result.Responded | Should-BeFalse
-            Should-BeCollection -Actual @($result.Varbinds) -Expected @()
-            Should-BeCollection -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
-            Should-BeCollection -Actual @($result.IncompleteRoots) -Expected $roots
+            Assert-MiraTestSequence -Actual @($result.Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($result.Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($result.IncompleteRoots) -Expected $roots
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].EventCode | Should-Be 'SNMP_DEVICE_BUDGET_EXCEEDED'
             $run.Entries[0].Provider | Should-Be 'Snmp'
             $run.Entries[0].Target | Should-Be '198.18.1.11'
-            Should-BeCollection -Actual @($run.Entries[0].Arguments) -Expected @('198.18.1.11', 0, ($roots -join ', '))
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @('198.18.1.11', 0, ($roots -join ', '))
+        }
+
+        It 'counts the time that earlier items of the device took, and names the whole budget' {
+            $credential = InModuleScope $MiraModuleName -Parameters @{ Community = $community } { param([securestring] $Community) New-MiraSnmpCredential -Community $Community }
+
+            $run = Invoke-TestSpentBudget -SnmpCredential $credential -Parallel $false -ElapsedMs 60000
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_DEVICE_BUDGET_EXCEEDED')
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @('198.18.1.11', 60, ($roots -join ', '))
         }
 
         It 'queues arguments that the log accepts' {

@@ -56,14 +56,14 @@ Describe 'Merge-MiraConfiguration' {
         $result = Invoke-TestMerge -Default $default -Override @{ Report = @{ Formats = @('Csv') } }
 
         Should-HaveType -Actual $result['Report']['Formats'] -Expected ([object[]])
-        Should-BeCollection -Actual $result['Report']['Formats'] -Expected @('Csv')
+        Assert-MiraTestSequence -Actual $result['Report']['Formats'] -Expected @('Csv')
     }
 
     It 'turns a single value for a list into a list with one item' {
         $result = Invoke-TestMerge -Default $default -Override @{ Topology = @{ CoreDevices = 'core1' } }
 
         Should-HaveType -Actual $result['Topology']['CoreDevices'] -Expected ([object[]])
-        Should-BeCollection -Actual $result['Topology']['CoreDevices'] -Expected @('core1')
+        Assert-MiraTestSequence -Actual $result['Topology']['CoreDevices'] -Expected @('core1')
     }
 
     It 'keeps an empty list as an empty list' {
@@ -83,8 +83,8 @@ Describe 'Merge-MiraConfiguration' {
     It 'keeps the key names of the defaults when the override uses another case' {
         $result = Invoke-TestMerge -Default $default -Override @{ snmp = @{ timeoutms = 5000 } }
 
-        Should-BeCollection -Actual @($result.Keys | Sort-Object) -Expected @('Parallel', 'Report', 'Snmp', 'Topology')
-        Should-BeCollection -Actual @($result['Snmp'].Keys | Sort-Object) -Expected @('Retries', 'TimeoutMs')
+        Assert-MiraTestSequence -Actual @($result.Keys | Sort-Object) -Expected @('Parallel', 'Report', 'Snmp', 'Topology')
+        Assert-MiraTestSequence -Actual @($result['Snmp'].Keys | Sort-Object) -Expected @('Retries', 'TimeoutMs')
         $result['Snmp']['TimeoutMs'] | Should-Be 5000
     }
 
@@ -94,7 +94,7 @@ Describe 'Merge-MiraConfiguration' {
         $null = Invoke-TestMerge -Default $default -Override $override
 
         $default['Snmp']['TimeoutMs'] | Should-Be 2000
-        Should-BeCollection -Actual $default['Report']['Formats'] -Expected @('Html', 'Csv')
+        Assert-MiraTestSequence -Actual $default['Report']['Formats'] -Expected @('Html', 'Csv')
         $override['Report']['Formats'] | Should-Be 'Csv'
     }
 

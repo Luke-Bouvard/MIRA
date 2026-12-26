@@ -8,8 +8,12 @@ function New-MiraSnmpCredential {
         contacts no device and writes no file. Whether a device accepts the credential shows
         during the scan.
 
-        Prefer SNMPv3 with authentication and privacy, and an account that can only read. SNMPv2c
-        sends the community and all data unencrypted over the network.
+        Prefer SNMPv3 with authentication and privacy, and an account that can only read.
+
+        Use SNMPv2c only for devices that do not support SNMPv3. It sends the community and all data
+        unencrypted over the network. A scan tries all SNMPv3 credentials first, and then sends the
+        community to every address where none of them worked, also to a host that is no network
+        device. Use a community that can only read, and scan only the addresses that need it.
 
         SNMPv3 needs a user name, an authentication protocol and an authentication password. With
         -PrivacyProtocol and -PrivacyPassword the traffic is encrypted too (AuthPriv). Without

@@ -14,6 +14,7 @@
         MaxRepetitions          = 25
         ThrottleLimit           = 16
         DeviceTimeBudgetSeconds = 60
+        MaxVarbindsPerDevice    = 100000
         DiscoveryPasses         = 2
     }
     Topology      = @{ CoreDevices = @() }

@@ -174,6 +174,33 @@ function Get-MiraTestErrorMessage {
     $null
 }
 
+function Assert-MiraTestSequence {
+    <#
+    .SYNOPSIS
+        Checks that a collection has the expected items in the expected order.
+    .DESCRIPTION
+        Should-BeCollection and Should-BeEquivalent of Pester ignore the order, and upper and lower
+        case. This function runs Should-BeCollection first, and then compares item by item.
+    #>
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] [object] $Actual,
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] [object] $Expected
+    )
+
+    Should-BeCollection -Actual $Actual -Expected $Expected
+    [object[]] $actualItems = @($Actual)
+    [object[]] $expectedItems = @($Expected)
+    for ($index = 0; $index -lt $expectedItems.Count; $index++) {
+        if (-not ($actualItems[$index] -ceq $expectedItems[$index])) {
+            [string] $expectedText = @($expectedItems | ForEach-Object -Process { "'$_'" }) -join ', '
+            [string] $actualText = @($actualItems | ForEach-Object -Process { "'$_'" }) -join ', '
+            throw "Expected the items in the order $expectedText, but got $actualText."
+        }
+    }
+}
+
 function ConvertTo-MiraTestSecureString {
     <#
     .SYNOPSIS

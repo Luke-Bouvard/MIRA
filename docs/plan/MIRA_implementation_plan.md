@@ -1030,7 +1030,12 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * Fixtures in `tests/Fixtures/arp/` hold the output of the three ARP commands in its real shape, columns the parsers do not read included (such as `ifIndex` and `PolicyStore` of `Get-NetNeighbor`), so a real capture can replace a fixture as it is. They use lab addresses and documentation MACs (RFC 7042), never captured real ones.
 * For commands that do not exist on the test platform (`Get-NetNeighbor` on Linux, later `Get-ADComputer`), define an empty stub function in `BeforeAll` and mock it.
 * Data-driven tests use `-ForEach`.
-* Snapshot and report-model tests use golden files: the generator output is compared with `Should-BeEquivalent`. Golden files are regenerated only by a deliberate helper, never automatically.
+* Snapshot and report-model tests use golden files. The generated JSON is compared with the golden file as exact, case-sensitive text, because `Should-BeEquivalent` ignores the order and the output must be byte-identical for the same input (§5.4):
+  * The input is fixed, with the scan id, the times and the module version, so nothing changes from run to run.
+  * Both sides get LF line endings before the comparison, because `ConvertTo-Json` and a checkout can give CRLF on Windows.
+  * Golden files are indented, so a pull request shows what changes. The report model is written on one line, so the test indents it first. A failing test shows the first line that differs.
+  * Golden files are regenerated only by a deliberate helper, never automatically.
+  * The whole HTML report has no golden file: it also holds styles, scripts and a library, so every small design change would fail the test.
 
 ```powershell
 BeforeAll {

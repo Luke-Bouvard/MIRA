@@ -7,48 +7,52 @@
 # several items: ElapsedMs, VarbindCount and ByteCount are what the earlier ones used of the limits of
 # the device.
 #
-# * Probe: one GET for sysObjectID.0, without retries. SNMPv3 first runs an engine discovery and
-#   sends the GET as a message, because Messenger.BulkWalk drops a REPORT and returns an empty
-#   list: a wrong v3 credential would look like a device with empty tables (PoC 1).
+# * Probe: one GET for sysObjectID.0, without retries. SNMPv3 first runs an engine discovery.
 # * Walk: SNMPv3 runs the same discovery and GET first, with retries, and walks only when the GET
-#   gets no REPORT. Then one Messenger.BulkWalk (WalkMode.WithinSubtree) per root. Each request of
-#   the setup and each walk gets 1 + Retries attempts for a timeout, with a delay of
+#   gets an answer that MIRA trusts. Then one walk per root: GETBULK requests that each start at the
+#   last varbind of the answer before, until a varbind is outside the subtree. Each request of the
+#   setup and each walk gets 1 + Retries attempts for a timeout, with a delay of
 #   BackoffBaseMs * 2^n plus up to 100 ms of jitter before retry n (plan section 5.11, inlined:
-#   module functions are not available here). Messenger.BulkWalk does not retry, and TimeoutMs
-#   applies to each of its requests. The device budget is checked before each walk, each setup
-#   request and each retry, and for every varbind that arrives, so a device takes no longer than its
-#   budget plus one request. Once it is spent, no further walk or retry starts, the walks that
-#   finished keep their data, and SNMP_DEVICE_BUDGET_EXCEEDED names the walks that were skipped, the
-#   one cut off included, which logs nothing else and loses its varbinds.
+#   module functions are not available here). TimeoutMs applies to each request. The device budget is
+#   checked before each walk, each setup request and each retry, and for every varbind that arrives,
+#   so a device takes no longer than its budget plus one request. Once it is spent, no further walk or
+#   retry starts, the walks that finished keep their data, and SNMP_DEVICE_BUDGET_EXCEEDED names the
+#   walks that were skipped, the one cut off included, which logs nothing else and loses its varbinds.
+# * Trust: SharpSnmpLib gives an SNMPv3 answer to the caller also when it has no signature or a wrong
+#   one, so any device could answer without the password. $ask therefore sends every request but the
+#   engine discovery and the SNMPv2c probe, and $isTrusted checks each SNMPv3 answer. An answer that
+#   fails the check gives no data and is not retried. A REPORT is exempt, because an agent that
+#   refuses a credential cannot sign one, and MIRA takes no data from it. Messenger.BulkWalk is not
+#   used: it hides the answers, and it ends without an error on a REPORT (PoC 1).
 # * The data limits: a device never gives more than MaxVarbindsPerDevice varbinds or MaxBytesPerDevice
 #   bytes. The first varbind above a limit stops the walk, also an endless one. The device keeps all
 #   varbinds up to the limit, also those of the walk that was cut off, no further walk starts, and
 #   SNMP_DATA_LIMIT_EXCEEDED names the walks that are not complete. The bytes are the encoded size of
 #   the names and the values, because a device can make both as long as a datagram. In memory they take
 #   about six times as much (measured in P3.6 with values of 60 000 bytes).
-# * Messenger.BulkWalk has no limit of its own. It adds each varbind to the list of the caller, so the
-#   worker passes a list that reports every addition, and the handler ends the walk with an exception
-#   (tested in P3.6 with an agent that never ends).
 #
 # Failures, each queued as one log entry and added to Errors (decisions 2026-12-22):
 # * The probe, and the v3 setup of a walk, give SNMP_TIMEOUT (no answer: also a wrong v2c
 #   community, which agents drop), SNMP_UNREACHABLE (a SocketException, at once, not retried),
-#   SNMP_AUTH_FAILED (a REPORT whose usmStats counter names the reason, or that names none, not
-#   retried) or SNMP_DECODE_ERROR (a malformed reply, not retried). An unknown engine ID or a
-#   request outside the time window triggers one more discovery first. No walk runs after such a
-#   failure.
-# * Inside a walk, a timeout after its retries, a SocketException, an error status of the agent
-#   (ErrorException, not retried, because the agent would answer the same) and a malformed reply
-#   give SNMP_WALK_PARTIAL. The other walks still run, and the failed walk keeps none of its
-#   varbinds.
+#   SNMP_AUTH_FAILED (a REPORT whose usmStats counter names the reason, or that names none, and an
+#   answer that MIRA does not trust, not retried) or SNMP_DECODE_ERROR (a malformed reply, not
+#   retried). An unknown engine ID or a request outside the time window triggers one more discovery
+#   first. No walk runs after such a failure.
+# * Inside a walk, a timeout after its retries, a SocketException, an error status of the agent (not
+#   retried, because the agent would answer the same), a REPORT, an answer that MIRA does not trust,
+#   one without varbinds and a malformed reply give SNMP_WALK_PARTIAL. The other walks still run, and
+#   the failed walk keeps none of its varbinds. A REPORT that the request is outside the time window
+#   holds the time of the agent, so the walk sends that request once more with it.
 # * A malformed reply must never end the run, and the library throws many types for one:
 #   SnmpException, InvalidCastException, ArgumentException, IndexOutOfRangeException. So every
 #   statement that reads a reply runs inside $send, which catches any type last.
 # * The worker keeps only the type, the message and the SocketErrorCode of an exception. It never
 #   reads ErrorException.Body: the body is the whole response, including the community.
 # * An error status in answer to the probe GET, v2c or v3, means the agent answered: no code, no
-#   varbinds, and the walks still run. The library also throws ErrorException for a reply with
-#   another request id or message type, so such a reply gives no data and ends the same way.
+#   varbinds, and the walks still run. The library throws ErrorException for the error status of a v2c
+#   probe, and for every reply with another message id or type, such as one for another user or a
+#   copy of the request. Over SNMPv3 it can only be the second, so it counts as an answer that MIRA
+#   does not trust. Over SNMPv2c, where no answer proves anything, both end as an error status.
 #
 # The result has Address, Mode, Responded (the agent sent at least one answer, a REPORT included),
 # Varbinds (Oid, Type, Text and Hex, in the order received), Errors (event codes, each once),
@@ -71,13 +75,13 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [string[]] $roots = @($Item.Root)
     [int] $timeoutMs = $Item.TimeoutMs
     [int] $retries = $Item.Retries
-    # The budget limits the walks of a device. A probe sends at most three requests, without retries.
+    # The budget limits the walks of a device. A probe sends at most four requests, without retries.
     [long] $budgetMs = $isProbe ? [long]::MaxValue : [long]$Item.DeviceTimeBudgetSeconds * 1000 - $Item.ElapsedMs
     [int] $varbindLimit = $Item.MaxVarbindsPerDevice - $Item.VarbindCount
     [long] $byteLimit = $Item.MaxBytesPerDevice - $Item.ByteCount
-    # The walk that runs: its varbinds and their size, and Budget, DataLimit or SizeLimit when the
-    # handler of the list ends it.
-    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); Bytes = [long]0; StoppedBy = $null }
+    # The walk that runs: its varbinds and their size. Report is the engine discovery of SNMPv3, or a
+    # later REPORT with the time of the agent.
+    [hashtable] $current = @{ Varbinds = [System.Collections.Generic.List[object]]::new(); Bytes = [long]0; Report = $null }
     [long] $byteCount = 0
     $varbinds = [System.Collections.Generic.List[object]]::new()
     $errors = [System.Collections.Generic.List[string]]::new()
@@ -139,9 +143,61 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
         }
     }
 
+    # Whether an SNMPv3 answer comes from the device that MIRA talks to and from someone who knows the
+    # passwords. The library checks none of this. It only sets IsInvalid for a wrong signature, and an
+    # answer without one is not even invalid. It checks the signature with the key of the user that the
+    # answer names, and accepts any signature for an empty name, so the name must be the one MIRA sent.
+    # The key belongs to one engine ID, so an answer of another engine is signed by another device.
+    [scriptblock] $isTrusted = {
+        param(
+            [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Response,
+            [Lextm.SharpSnmpLib.OctetString] $UserName,
+            [Lextm.SharpSnmpLib.OctetString] $EngineId,
+            [int] $SecurityLevel
+        )
+        $Response.Version -eq [Lextm.SharpSnmpLib.VersionCode]::V3 -and
+        ([int]$Response.Header.SecurityLevel -band $SecurityLevel) -eq $SecurityLevel -and
+        -not $Response.Parameters.IsInvalid -and
+        $Response.Parameters.UserName.Equals($UserName) -and
+        $Response.Parameters.EngineId.Equals($EngineId)
+    }
+
+    # Sends one message and reads the answer: Kind is Response, Report, ErrorStatus or Untrusted.
+    # Reason is the counter of a REPORT, empty when it names none, or the error status. Only a
+    # Response has Variables. GetResponse checks the message id, and none of the rest.
+    [scriptblock] $ask = {
+        param([Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Message, [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $Discovery)
+        [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $response = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($Message, $timeoutMs, $endpoint)
+        [System.Collections.Generic.IList[Lextm.SharpSnmpLib.Variable]] $received = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($response)
+        [pscustomobject] $answer = [pscustomobject]@{ Kind = 'Response'; Reason = ''; Variables = @(); Message = $response }
+        if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($response) -eq [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
+            $answer.Kind = 'Report'
+            # A REPORT without a varbind names no reason. Any device can send one, so it is a refusal
+            # like the others. The name goes to the log, and a device can make it as long as a datagram.
+            $answer.Reason = ($received.Count -gt 0) ? $received[0].Id.ToString() : ''
+            if ($answer.Reason.Length -gt 128) {
+                $answer.Reason = "$($answer.Reason.Substring(0, 128))..."
+            }
+            return $answer
+        }
+        if ($isV3 -and -not (& $isTrusted -Response $response -UserName $name -EngineId $Discovery.Parameters.EngineId -SecurityLevel $securityLevel)) {
+            $answer.Kind = 'Untrusted'
+            return $answer
+        }
+        [int] $errorStatus = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($response).ErrorStatus.ToInt32()
+        if ($errorStatus -ne 0) {
+            $answer.Kind = 'ErrorStatus'
+            # Not a cast: that throws for a number that is no known status. This gives the number then.
+            $answer.Reason = [enum]::ToObject([Lextm.SharpSnmpLib.ErrorCode], $errorStatus).ToString()
+            return $answer
+        }
+        $answer.Variables = $received
+        $answer
+    }
+
     # Sends one request with the retries and the budget described above. Returns the outcome: Ok
-    # with the value, Timeout, Unreachable, ErrorStatus, Malformed, Budget, DataLimit or SizeLimit,
-    # with the attempts made.
+    # with the value, Timeout, Unreachable, ErrorStatus, Untrusted, Malformed or Budget, with the
+    # attempts made.
     [scriptblock] $send = {
         param([scriptblock] $Request)
         [int] $attempt = 0
@@ -151,7 +207,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
         while ($true) {
             $attempt++
             try {
-                # Untyped: the discovery REPORT, an object or an array of varbinds, depending on the request.
+                # Untyped: the discovery REPORT or an object, depending on the request.
                 $value = & $Request
                 return [pscustomobject]@{ Outcome = 'Ok'; Value = $value; Attempts = $attempt; Reason = $null; Code = $null }
             } catch [Lextm.SharpSnmpLib.Messaging.TimeoutException] {
@@ -170,12 +226,8 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
             } catch [Lextm.SharpSnmpLib.Messaging.ErrorException] {
                 # Only the message. The Body of this exception holds the whole response, with the community.
                 [string] $reason = $_.Exception.Message
-                return [pscustomobject]@{ Outcome = 'ErrorStatus'; Value = $null; Attempts = $attempt; Reason = $reason; Code = $null }
+                return [pscustomobject]@{ Outcome = $isV3 ? 'Untrusted' : 'ErrorStatus'; Value = $null; Attempts = $attempt; Reason = $reason; Code = $null }
             } catch {
-                # The handler of a walk ended it. PowerShell wraps its exception, so the flag tells.
-                if ($null -ne $current.StoppedBy) {
-                    return [pscustomobject]@{ Outcome = $current.StoppedBy; Value = $null; Attempts = $attempt; Reason = $null; Code = $null }
-                }
                 # A malformed reply. Untyped on purpose: see the header. The type tells a fault of the
                 # device from one of MIRA in the log.
                 [System.Exception] $malformed = $_.Exception
@@ -195,7 +247,12 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
     [Lextm.SharpSnmpLib.OctetString] $name = $null
     [Lextm.SharpSnmpLib.Security.IPrivacyProvider] $privacy = $null
     [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $report = $null
+    # The flags that an SNMPv3 answer must have: signed, and encrypted when the credential is.
+    [int] $securityLevel = [Lextm.SharpSnmpLib.Levels]::Authentication
     if ($isV3) {
+        if ($null -ne $credential.PrivacyProtocol) {
+            $securityLevel = $securityLevel -bor [int][Lextm.SharpSnmpLib.Levels]::Privacy
+        }
         $version = [Lextm.SharpSnmpLib.VersionCode]::V3
         # RFC 3411 defines the user name as UTF-8 text (SnmpAdminString).
         $name = [Lextm.SharpSnmpLib.OctetString]::new([string]$credential.UserName, [System.Text.Encoding]::UTF8)
@@ -226,7 +283,7 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
         if (-not $isV3) {
             $sent = & $send -Request {
                 [System.Collections.Generic.IList[Lextm.SharpSnmpLib.Variable]] $received = [Lextm.SharpSnmpLib.Messaging.Messenger]::Get($version, $endpoint, $name, $probeList, $timeoutMs)
-                [pscustomobject]@{ Kind = 'Response'; ReportOid = $null; Varbinds = @(foreach ($variable in $received) { & $convert -Variable $variable }) }
+                [pscustomobject]@{ Kind = 'Response'; Reason = ''; Varbinds = @(foreach ($variable in $received) { & $convert -Variable $variable }) }
             }
         } else {
             [int] $discoveries = 0
@@ -251,37 +308,19 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                         $privacy,
                         [Lextm.SharpSnmpLib.Messaging.Messenger]::MaxMessageSize,
                         $report)
-                    [Lextm.SharpSnmpLib.Messaging.ISnmpMessage] $response = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::GetResponse($request, $timeoutMs, $endpoint)
-                    [System.Collections.Generic.IList[Lextm.SharpSnmpLib.Variable]] $received = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Variables($response)
-                    if ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::TypeCode($response) -eq [Lextm.SharpSnmpLib.SnmpType]::ReportPdu) {
-                        # A REPORT without a varbind names no reason. Any device can send one, so it
-                        # is a refusal like the others.
-                        [pscustomobject]@{ Kind = 'Report'; ReportOid = ($received.Count -gt 0) ? $received[0].Id.ToString() : ''; Varbinds = @() }
-                    } elseif ([Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($response).ErrorStatus.ToInt32() -ne 0) {
-                        # GetResponse does not check the error status, which Messenger.Get turns into
-                        # an ErrorException for v2c.
-                        [pscustomobject]@{ Kind = 'ErrorStatus'; ReportOid = $null; Varbinds = @() }
-                    } else {
-                        [pscustomobject]@{ Kind = 'Response'; ReportOid = $null; Varbinds = @(foreach ($variable in $received) { & $convert -Variable $variable }) }
-                    }
+                    [pscustomobject] $answer = & $ask -Message $request -Discovery $report
+                    [pscustomobject]@{ Kind = $answer.Kind; Reason = $answer.Reason; Varbinds = @(foreach ($variable in $answer.Variables) { & $convert -Variable $variable }) }
                 }
-                if ($sent.Outcome -ne 'Ok' -or $sent.Value.Kind -eq 'Response') {
-                    break
-                }
-                if ($sent.Value.Kind -eq 'ErrorStatus') {
-                    $sent = [pscustomobject]@{ Outcome = 'ErrorStatus'; Value = $null; Attempts = $sent.Attempts; Reason = $null; Code = $null }
-                    break
-                }
-                $responded = $true
-                [string] $reportOid = $sent.Value.ReportOid
                 # usmStatsUnknownEngineIDs and usmStatsNotInTimeWindows belong to engine discovery:
                 # discover once more and send the GET again.
-                if ($reportOid -in @('1.3.6.1.6.3.15.1.1.4.0', '1.3.6.1.6.3.15.1.1.2.0') -and $discoveries -lt 2) {
-                    $report = $null
-                    continue
+                [bool] $isStale = $sent.Outcome -eq 'Ok' -and $sent.Value.Kind -eq 'Report' -and $sent.Value.Reason -in @('1.3.6.1.6.3.15.1.1.4.0', '1.3.6.1.6.3.15.1.1.2.0')
+                if (-not $isStale -or $discoveries -ge 2) {
+                    break
                 }
-                $sent = [pscustomobject]@{ Outcome = 'Report'; Value = $null; Attempts = $sent.Attempts; Reason = $reportOid; Code = $null }
-                break
+                $report = $null
+            }
+            if ($sent.Outcome -eq 'Ok' -and $sent.Value.Kind -ne 'Response') {
+                $sent = [pscustomobject]@{ Outcome = $sent.Value.Kind; Value = $null; Attempts = $sent.Attempts; Reason = $sent.Value.Reason; Code = $null }
             }
         }
 
@@ -316,7 +355,14 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
                 $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_UNREACHABLE'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $sent.Reason, $sent.Code) })
                 & $addError -Code 'SNMP_UNREACHABLE'
             }
+            'Untrusted' {
+                $responded = $true
+                $ready = $false
+                $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_AUTH_FAILED'; Case = 'UntrustedAnswer'; Provider = 'Snmp'; Target = $address; Arguments = @($address, [string]$credential.Name) })
+                & $addError -Code 'SNMP_AUTH_FAILED'
+            }
             'Report' {
+                $responded = $true
                 $ready = $false
                 [object[]] $reportArguments = @($address, [string]$credential.Name, $sent.Reason)
                 switch ($sent.Reason) {
@@ -340,47 +386,86 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
 
     # The walks, each independent: a failed walk keeps none of its varbinds, and the next one runs.
     if ($ready -and -not $isProbe) {
+        $current.Report = $report
         for ([int] $index = 0; $index -lt $roots.Count; $index++) {
             [string] $root = $roots[$index]
+            # The value of a walk is an object with Kind: Response when it reached its end, the Kind of
+            # $ask when an answer ended it, or Empty, Budget, DataLimit or SizeLimit.
             [pscustomobject] $walk = & $send -Request {
                 # A retry starts the walk again, so what the failed attempt received does not count.
                 $current.Varbinds.Clear()
                 $current.Bytes = [long]0
-                $current.StoppedBy = $null
-                $list = [System.Collections.ObjectModel.ObservableCollection[Lextm.SharpSnmpLib.Variable]]::new()
-                $list.add_CollectionChanged({
-                        # $_ is the NotifyCollectionChangedEventArgs, with the varbind that was added.
-                        [Lextm.SharpSnmpLib.Variable] $added = $_.NewItems[0]
-                        [long] $size = [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($added.Id).Length + [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($added.Data).Length
+                [Lextm.SharpSnmpLib.ObjectIdentifier] $last = [Lextm.SharpSnmpLib.ObjectIdentifier]::new($root)
+                [bool] $hasNewTime = $false
+                while ($true) {
+                    $start = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
+                    $start.Add([Lextm.SharpSnmpLib.Variable]::new($last))
+                    [int] $requestId = [Lextm.SharpSnmpLib.Messaging.Messenger]::NextRequestId
+                    [Lextm.SharpSnmpLib.Messaging.GetBulkRequestMessage] $request = if ($isV3) {
+                        [Lextm.SharpSnmpLib.Messaging.GetBulkRequestMessage]::new(
+                            $version,
+                            [Lextm.SharpSnmpLib.Messaging.Messenger]::NextMessageId,
+                            $requestId,
+                            $name,
+                            $context,
+                            0,
+                            [int]$Item.MaxRepetitions,
+                            $start,
+                            $privacy,
+                            [Lextm.SharpSnmpLib.Messaging.Messenger]::MaxMessageSize,
+                            $current.Report)
+                    } else {
+                        [Lextm.SharpSnmpLib.Messaging.GetBulkRequestMessage]::new($requestId, $version, $name, 0, [int]$Item.MaxRepetitions, $start)
+                    }
+                    [pscustomobject] $answer = & $ask -Message $request -Discovery $current.Report
+                    # usmStatsNotInTimeWindows. The engine ID must stay the same, because the REPORT is
+                    # not signed and the next answer is checked against it.
+                    if ($answer.Kind -eq 'Report' -and $answer.Reason -eq '1.3.6.1.6.3.15.1.1.2.0' -and -not $hasNewTime -and
+                        $answer.Message.Parameters.EngineId.Equals($current.Report.Parameters.EngineId)) {
                         if ($clock.ElapsedMilliseconds -ge $budgetMs) {
-                            $current.StoppedBy = 'Budget'
-                        } elseif ($varbinds.Count + $current.Varbinds.Count -ge $varbindLimit) {
-                            $current.StoppedBy = 'DataLimit'
-                        } elseif ($byteCount + $current.Bytes + $size -gt $byteLimit) {
-                            $current.StoppedBy = 'SizeLimit'
+                            return [pscustomobject]@{ Kind = 'Budget'; Reason = '' }
                         }
-                        if ($null -ne $current.StoppedBy) {
-                            throw [System.OperationCanceledException]::new()
+                        $hasNewTime = $true
+                        $current.Report = $answer.Message
+                        continue
+                    }
+                    if ($answer.Kind -ne 'Response') {
+                        return $answer
+                    }
+                    # The end of the data has a varbind too, so without one the table is not complete.
+                    if ($answer.Variables.Count -eq 0) {
+                        return [pscustomobject]@{ Kind = 'Empty'; Reason = '' }
+                    }
+                    foreach ($variable in $answer.Variables) {
+                        if ($variable.Data.TypeCode -eq [Lextm.SharpSnmpLib.SnmpType]::EndOfMibView -or -not $variable.Id.ToString().StartsWith("$root.", [System.StringComparison]::Ordinal)) {
+                            return $answer
                         }
-                        $current.Varbinds.Add((& $convert -Variable $added))
+                        [long] $size = [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($variable.Id).Length + [Lextm.SharpSnmpLib.SnmpDataExtension]::ToBytes($variable.Data).Length
+                        if ($clock.ElapsedMilliseconds -ge $budgetMs) {
+                            return [pscustomobject]@{ Kind = 'Budget'; Reason = '' }
+                        }
+                        if ($varbinds.Count + $current.Varbinds.Count -ge $varbindLimit) {
+                            return [pscustomobject]@{ Kind = 'DataLimit'; Reason = '' }
+                        }
+                        if ($byteCount + $current.Bytes + $size -gt $byteLimit) {
+                            return [pscustomobject]@{ Kind = 'SizeLimit'; Reason = '' }
+                        }
+                        $current.Varbinds.Add((& $convert -Variable $variable))
                         $current.Bytes += $size
-                    })
-                $null = [Lextm.SharpSnmpLib.Messaging.Messenger]::BulkWalk(
-                    $version,
-                    $endpoint,
-                    $name,
-                    $context,
-                    [Lextm.SharpSnmpLib.ObjectIdentifier]::new($root),
-                    $list,
-                    $timeoutMs,
-                    [int]$Item.MaxRepetitions,
-                    [Lextm.SharpSnmpLib.Messaging.WalkMode]::WithinSubtree,
-                    $privacy,
-                    $report)
+                        $last = $variable.Id
+                    }
+                    # The library never advances the time of the agent, so a long walk leaves the time
+                    # window again and again. Each answer with data allows one more resend.
+                    $hasNewTime = $false
+                }
+            }
+            if ($walk.Outcome -eq 'Ok') {
+                $responded = $true
+                if ($walk.Value.Kind -ne 'Response') {
+                    $walk = [pscustomobject]@{ Outcome = $walk.Value.Kind; Value = $null; Attempts = $walk.Attempts; Reason = $walk.Value.Reason; Code = $null }
+                }
             }
             if ($walk.Outcome -in @('Budget', 'DataLimit', 'SizeLimit')) {
-                # A handler that ends a walk was called for a varbind, so the agent answered.
-                $responded = $responded -or $null -ne $current.StoppedBy
                 $skipped = $roots[$index..($roots.Count - 1)]
                 if ($walk.Outcome -ne 'Budget') {
                     $varbinds.AddRange($current.Varbinds)
@@ -391,9 +476,21 @@ Register-MiraWorker -Name 'SnmpWalk' -ScriptBlock {
             }
             switch ($walk.Outcome) {
                 'Ok' {
-                    $responded = $true
                     $varbinds.AddRange($current.Varbinds)
                     $byteCount += $current.Bytes
+                }
+                'Report' {
+                    if ($walk.Reason) {
+                        $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'Report'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $walk.Reason) })
+                    } else {
+                        $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'EmptyReport'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root) })
+                    }
+                }
+                'Empty' {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'EmptyAnswer'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root) })
+                }
+                'Untrusted' {
+                    $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'UntrustedAnswer'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root) })
                 }
                 'Timeout' {
                     $Item.LogQueue.Enqueue(@{ EventCode = 'SNMP_WALK_PARTIAL'; Case = 'Timeout'; Provider = 'Snmp'; Target = $address; Arguments = @($address, $root, $timeoutMs, $walk.Attempts) })

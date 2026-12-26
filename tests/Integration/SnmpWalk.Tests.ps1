@@ -177,7 +177,18 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         # * Bytes: with the bytes in Reply;
         # * Endless: with 25 varbinds under 1.3.6.1.2.1.1.9 that no request saw before, DelayMs later;
         # * Large: the same with one varbind, whose name ends in Suffix and whose value is Value;
-        # * Report: with an SNMPv3 REPORT whose varbind is ReportOid, also to the engine discovery.
+        # * ErrorStatus: as Endless, but with the error status genErr;
+        # * Report: with an SNMPv3 REPORT whose varbind is ReportOid, also to the engine discovery. An
+        #   empty ReportOid gives a REPORT without a varbind;
+        # * Script: SNMPv3, the request with number n gets answer n of Answers, and later ones the last.
+        #   A REPORT is given by its OID, or OtherEngine for one outside the time window from another
+        #   engine. Its engine time is 100 plus n. The other answers are responses with sysName.0 =
+        #   scripted and ifNumber.0. With the password: Signed (as the credential v3 asks), SignedOnly
+        #   (not encrypted), WrongId (another message id), Inside (without ifNumber.0, so a walk of the
+        #   system group goes on), Empty (no varbinds) and Status99 (an unknown error status). Without
+        #   it: Guessed (signed with another password), Plain (neither signed nor encrypted), Anonymous
+        #   (the same, but it claims both, for an empty user name), Stranger (Plain for another user) and
+        #   Echo (the request itself).
         Assert-TestLabAddress -Address $malformed
         if ($present -notmatch "inet $([regex]::Escape($malformed))/32 ") {
             Invoke-TestSudoIp -ArgumentList @('addr', 'add', "$malformed/32", 'dev', 'mira-lab0')
@@ -190,7 +201,20 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                 Suffix    = ''
                 Value     = ''
                 ReportOid = ''
+                Answers   = [string[]]@()
                 Requests  = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+                Providers = & {
+                    [System.Text.Encoding] $utf8 = [System.Text.Encoding]::UTF8
+                    $privacyKey = [Lextm.SharpSnmpLib.OctetString]::new($privacyText, $utf8)
+                    $signed = [Lextm.SharpSnmpLib.Security.SHA256AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new($authText, $utf8))
+                    $guessed = [Lextm.SharpSnmpLib.Security.SHA256AuthenticationProvider]::new([Lextm.SharpSnmpLib.OctetString]::new('MIRA-CANARY-guess-p31', $utf8))
+                    @{
+                        Signed     = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new($privacyKey, $signed)
+                        SignedOnly = [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::new($signed)
+                        Guessed    = [Lextm.SharpSnmpLib.Security.AESPrivacyProvider]::new($privacyKey, $guessed)
+                        Plain      = [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::DefaultPair
+                    }
+                }
             })
         $script:faultySocket = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($malformed), 1161))
         $script:faultyShell = [powershell]::Create().AddScript({
@@ -206,7 +230,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                     }
                     $State.Requests.Enqueue([System.Convert]::ToHexString($request))
                     [byte[]] $answer = $State.Reply
-                    if ($State.Mode -in @('Endless', 'Large')) {
+                    if ($State.Mode -in @('Endless', 'Large', 'ErrorStatus')) {
                         $message = [Lextm.SharpSnmpLib.Messaging.MessageFactory]::ParseMessages($request, [Lextm.SharpSnmpLib.Security.UserRegistry]::new())[0]
                         $requestId = [Lextm.SharpSnmpLib.Messaging.SnmpMessageExtension]::Pdu($message).RequestId.ToInt32()
                         $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
@@ -220,23 +244,81 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                             }
                         }
                         Start-Sleep -Milliseconds $State.DelayMs
-                        $answer = [Lextm.SharpSnmpLib.Messaging.ResponseMessage]::new($requestId, [Lextm.SharpSnmpLib.VersionCode]::V2, [Lextm.SharpSnmpLib.OctetString]::new('x'), [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list).ToBytes()
-                    } elseif ($State.Mode -eq 'Report') {
+                        $status = ($State.Mode -eq 'ErrorStatus') ? [Lextm.SharpSnmpLib.ErrorCode]::GenError : [Lextm.SharpSnmpLib.ErrorCode]::NoError
+                        $answer = [Lextm.SharpSnmpLib.Messaging.ResponseMessage]::new($requestId, [Lextm.SharpSnmpLib.VersionCode]::V2, [Lextm.SharpSnmpLib.OctetString]::new('x'), $status, 0, $list).ToBytes()
+                    } elseif ($State.Mode -in @('Report', 'Script')) {
+                        [string] $kind = $State.ReportOid
+                        if ($State.Mode -eq 'Script') {
+                            $kind = $State.Answers[[math]::Min($State.Requests.Count, $State.Answers.Count) - 1]
+                        }
                         # The message id is the first INTEGER after the version: 02 01 03 30 xx 02 <length> <id>.
                         $start = [System.Convert]::ToHexString($request).IndexOf('020103') / 2 + 5
                         $messageId = 0
                         foreach ($byte in $request[($start + 2)..($start + 1 + $request[$start + 1])]) { $messageId = $messageId * 256 + $byte }
                         $engineId = [Lextm.SharpSnmpLib.OctetString]::new([byte[]]@(0x80, 0, 0x7E, 0xD9, 5, 1, 2, 3, 4))
                         $list = [System.Collections.Generic.List[Lextm.SharpSnmpLib.Variable]]::new()
-                        $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new($State.ReportOid), [Lextm.SharpSnmpLib.Counter32]::new([long]1)))
                         $empty = [Lextm.SharpSnmpLib.OctetString]::Empty
-                        $answer = [Lextm.SharpSnmpLib.Messaging.ReportMessage]::new(
-                            [Lextm.SharpSnmpLib.VersionCode]::V3,
-                            [Lextm.SharpSnmpLib.Header]::new([Lextm.SharpSnmpLib.Integer32]::new($messageId), [Lextm.SharpSnmpLib.Integer32]::new(65507), [Lextm.SharpSnmpLib.Levels]0),
-                            [Lextm.SharpSnmpLib.SecurityParameters]::new($engineId, [Lextm.SharpSnmpLib.Integer32]::new(1), [Lextm.SharpSnmpLib.Integer32]::new(1), $empty, $empty, $empty),
-                            [Lextm.SharpSnmpLib.Scope]::new($engineId, $empty, [Lextm.SharpSnmpLib.ReportPdu]::new($messageId, [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list)),
-                            [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::DefaultPair,
-                            $null).ToBytes()
+                        $one = [Lextm.SharpSnmpLib.Integer32]::new(1)
+                        $id = [Lextm.SharpSnmpLib.Integer32]::new($messageId)
+                        $size = [Lextm.SharpSnmpLib.Integer32]::new(65507)
+                        # The provider and the security level that the answer claims.
+                        [hashtable] $shapes = @{
+                            Signed     = @('Signed', 3)
+                            SignedOnly = @('SignedOnly', 1)
+                            WrongId    = @('Signed', 3)
+                            Inside     = @('Signed', 3)
+                            Empty      = @('Signed', 3)
+                            Status99   = @('Signed', 3)
+                            Guessed    = @('Guessed', 3)
+                            Plain      = @('Plain', 0)
+                            Anonymous  = @('Plain', 3)
+                            Stranger   = @('Plain', 0)
+                        }
+                        if ($kind -eq 'Echo') {
+                            $answer = $request
+                        } elseif ($shapes.ContainsKey($kind)) {
+                            if ($kind -ne 'Empty') {
+                                $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new('1.3.6.1.2.1.1.5.0'), [Lextm.SharpSnmpLib.OctetString]::new('scripted')))
+                            }
+                            if ($kind -notin @('Empty', 'Inside')) {
+                                $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new('1.3.6.1.2.1.2.1.0'), $one))
+                            }
+                            if ($kind -eq 'WrongId') {
+                                $id = [Lextm.SharpSnmpLib.Integer32]::new($messageId - 1)
+                            }
+                            $user = switch ($kind) {
+                                'Anonymous' { $empty }
+                                'Stranger' { [Lextm.SharpSnmpLib.OctetString]::new('stranger') }
+                                default { [Lextm.SharpSnmpLib.OctetString]::new('sha256-aes') }
+                            }
+                            $status = [System.Enum]::ToObject([Lextm.SharpSnmpLib.ErrorCode], ($kind -eq 'Status99' ? 99 : 0))
+                            $provider = $State.Providers[$shapes[$kind][0]]
+                            $level = $shapes[$kind][1]
+                            $answer = [Lextm.SharpSnmpLib.Messaging.ResponseMessage]::new(
+                                [Lextm.SharpSnmpLib.VersionCode]::V3,
+                                [Lextm.SharpSnmpLib.Header]::new($id, $size, [Lextm.SharpSnmpLib.Levels]$level),
+                                [Lextm.SharpSnmpLib.SecurityParameters]::new($engineId, $one, $one, $user, $provider.AuthenticationProvider.CleanDigest, $provider.Salt),
+                                [Lextm.SharpSnmpLib.Scope]::new($engineId, $empty, [Lextm.SharpSnmpLib.ResponsePdu]::new($messageId, $status, 0, $list)),
+                                $provider,
+                                $true,
+                                $null).ToBytes()
+                        } else {
+                            if ($kind -eq 'OtherEngine') {
+                                $kind = '1.3.6.1.6.3.15.1.1.2.0'
+                                $engineId = [Lextm.SharpSnmpLib.OctetString]::new([byte[]]@(0x80, 0, 0x7E, 0xD9, 5, 9, 9, 9, 9))
+                            }
+                            $time = [Lextm.SharpSnmpLib.Integer32]::new(100 + $State.Requests.Count)
+                            if ($kind) {
+                                $list.Add([Lextm.SharpSnmpLib.Variable]::new([Lextm.SharpSnmpLib.ObjectIdentifier]::new($kind), [Lextm.SharpSnmpLib.Counter32]::new([long]1)))
+                            }
+                            $answer = [Lextm.SharpSnmpLib.Messaging.ReportMessage]::new(
+                                [Lextm.SharpSnmpLib.VersionCode]::V3,
+                                [Lextm.SharpSnmpLib.Header]::new($id, $size, [Lextm.SharpSnmpLib.Levels]0),
+                                [Lextm.SharpSnmpLib.SecurityParameters]::new($engineId, $one, $time, $empty, $empty, $empty),
+                                [Lextm.SharpSnmpLib.Scope]::new($engineId, $empty, [Lextm.SharpSnmpLib.ReportPdu]::new($messageId, [Lextm.SharpSnmpLib.ErrorCode]::NoError, 0, $list)),
+                                [Lextm.SharpSnmpLib.Security.DefaultPrivacyProvider]::DefaultPair,
+                                $null).ToBytes()
+                        }
                     }
                     $null = $Socket.Send($answer, $answer.Length, $client)
                 }
@@ -594,6 +676,19 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($malformed, 16, "$system, $lldpRemote")
         }
 
+        It 'uses nothing of a walk answer with an error status, and does not retry it' {
+            $faulty.Mode = 'ErrorStatus'
+            $faulty.Requests.Clear()
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v2c -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            $run.Entries[0].Case | Should-Be 'ErrorStatus'
+            Assert-MiraTestSequence -Actual @($run.Entries[0].Arguments) -Expected @($malformed, $system, 'GenError')
+            $faulty.Requests.Count | Should-Be 1
+        }
+
         It 'stops an endless walk at the device budget, within one request, and drops its varbinds' {
             $faulty.DelayMs = 100
 
@@ -615,6 +710,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             @{ Case = 'UnsupportedSecLevel'; ReportOid = '1.3.6.1.6.3.15.1.1.1.0'; Requests = 2 }
             @{ Case = 'NotInTimeWindow'; ReportOid = '1.3.6.1.6.3.15.1.1.2.0'; Requests = 4 }
             @{ Case = 'UnknownEngineId'; ReportOid = '1.3.6.1.6.3.15.1.1.4.0'; Requests = 4 }
+            @{ Case = 'EmptyReport'; ReportOid = ''; Requests = 2 }
         ) {
             $faulty.Mode = 'Report'
             $faulty.ReportOid = $ReportOid
@@ -631,6 +727,153 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
             @($run.Entries).Count | Should-Be 1
             $run.Entries[0].Case | Should-Be $Case
             $faulty.Requests.Count | Should-Be $Requests
+        }
+    }
+
+    Context 'SNMPv3 answers of a device that may not know the password' {
+        BeforeAll {
+            # The engine discovery is answered by a REPORT with usmStatsUnknownEngineIDs.
+            $script:discovery = '1.3.6.1.6.3.15.1.1.4.0'
+        }
+
+        BeforeEach {
+            $faulty.Mode = 'Script'
+            $faulty.Requests.Clear()
+        }
+
+        AfterEach {
+            $faulty.Mode = 'Bytes'
+        }
+
+        It 'reads a device that signs and encrypts its answers' {
+            $faulty.Answers = @($discovery, 'Signed')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted')
+        }
+
+        It 'uses nothing of a probe answer that is <Answer>, and starts no walk after one' -ForEach @(
+            @{ Answer = 'Plain' }
+            @{ Answer = 'SignedOnly' }
+            @{ Answer = 'Guessed' }
+            @{ Answer = 'Anonymous' }
+            @{ Answer = 'Stranger' }
+            @{ Answer = 'WrongId' }
+            @{ Answer = 'Echo' }
+        ) {
+            $faulty.Answers = @($discovery, $Answer)
+            $probe = Invoke-TestWorker -Address $malformed -SnmpCredential $v3
+            $faulty.Requests.Clear()
+            $walk = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            foreach ($run in @($probe, $walk)) {
+                $run.Results[0].Responded | Should-BeTrue
+                Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+                Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_AUTH_FAILED')
+                @($run.Entries).Count | Should-Be 1
+                $run.Entries[0].Case | Should-Be 'UntrustedAnswer'
+            }
+            $faulty.Requests.Count | Should-Be 2
+        }
+
+        It 'does not count a credential as working when the engine discovery is answered with <Answer>' -ForEach @(
+            @{ Answer = 'WrongId' }
+            @{ Answer = 'Echo' }
+        ) {
+            $faulty.Answers = @(, $Answer)
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_AUTH_FAILED')
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            $faulty.Requests.Count | Should-Be 1
+        }
+
+        It 'walks after a signed answer with an unknown error status, because the credential works' {
+            $faulty.Answers = @($discovery, 'Status99', 'Signed')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted')
+        }
+
+        It 'reports <Case> when a walk answer is <Answer>' -ForEach @(
+            @{ Answer = 'Status99'; Case = 'ErrorStatus' }
+            @{ Answer = 'Empty'; Case = 'EmptyAnswer' }
+            @{ Answer = ''; Case = 'EmptyReport' }
+            @{ Answer = 'OtherEngine'; Case = 'Report' }
+        ) {
+            # The first answer of the walk has data, so the walk stops halfway through the table.
+            $faulty.Answers = @($discovery, 'Signed', 'Inside', $Answer)
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($run.Results[0].IncompleteRoots) -Expected @($system)
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @($Case)
+            $faulty.Requests.Count | Should-Be 4
+        }
+
+        It 'uses nothing of a walk answer that is <Answer>, and goes on with the next walk' -ForEach @(
+            @{ Answer = 'Plain' }
+            @{ Answer = 'SignedOnly' }
+            @{ Answer = 'Guessed' }
+            @{ Answer = 'Anonymous' }
+            @{ Answer = 'Stranger' }
+            @{ Answer = 'WrongId' }
+            @{ Answer = 'Echo' }
+        ) {
+            $faulty.Answers = @($discovery, 'Signed', $Answer, 'Signed')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $lldpRemote, $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($run.Results[0].IncompleteRoots) -Expected @($lldpRemote)
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted')
+            @($run.Entries).Count | Should-Be 1
+            $run.Entries[0].Case | Should-Be 'UntrustedAnswer'
+            $faulty.Requests.Count | Should-Be 4
+        }
+
+        It 'reports SNMP_WALK_PARTIAL when the device refuses the user during a walk, not an empty table' {
+            # usmStatsUnknownUserNames, as when the user is removed during the scan.
+            $faulty.Answers = @($discovery, 'Signed', '1.3.6.1.6.3.15.1.1.3.0')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @('SNMP_WALK_PARTIAL')
+            Assert-MiraTestSequence -Actual @($run.Results[0].IncompleteRoots) -Expected @($system)
+            Assert-MiraTestSequence -Actual @($run.Entries | ForEach-Object { $_.Case }) -Expected @('Report')
+        }
+
+        It 'sends a request of a walk once more when it is outside the time window: <Case>' -ForEach @(
+            @{ Case = 'then it goes on'; Last = 'Signed'; Errors = @(); Requests = 4 }
+            @{ Case = 'and stops when that fails too'; Last = '1.3.6.1.6.3.15.1.1.2.0'; Errors = @('SNMP_WALK_PARTIAL'); Requests = 4 }
+        ) {
+            $faulty.Answers = @($discovery, 'Signed', '1.3.6.1.6.3.15.1.1.2.0', $Last)
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected $Errors
+            $faulty.Requests.Count | Should-Be $Requests
+            # Boots 1 and the engine time of the REPORT that answered request 3, which is 103.
+            $faulty.Requests.ToArray()[3] | Should-MatchString '020101020167'
+            $faulty.Requests.ToArray()[2] | Should-NotMatchString '020101020167'
+        }
+
+        It 'takes a new time again after an answer with data, because a long walk leaves the time window more than once' {
+            [string] $outsideWindow = '1.3.6.1.6.3.15.1.1.2.0'
+            $faulty.Answers = @($discovery, 'Signed', $outsideWindow, 'Inside', $outsideWindow, 'Signed')
+
+            $run = Invoke-TestWorker -Address $malformed -SnmpCredential $v3 -Root $system
+
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds.Text) -Expected @('scripted', 'scripted')
+            $faulty.Requests.Count | Should-Be 6
         }
     }
 
@@ -660,8 +903,9 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         }
 
         It 'takes no data from a <Version> reply with another request id, which the library reports as an error of the agent' -ForEach @(
-            @{ Version = 'v2c' }
-            @{ Version = 'v3' }
+            @{ Version = 'v2c'; Errors = @() }
+            # Over SNMPv3 an answer must prove who sent it, so this one counts as a refusal.
+            @{ Version = 'v3'; Errors = @('SNMP_AUTH_FAILED') }
         ) {
             # A GetResponse with request id 1 and sysObjectID.0 = 1.3.6.1.4.1.
             $faulty.Reply = [System.Convert]::FromHexString('3026020101040141A21E020101020100020100301330' + '1106082B0601020101020006052B06010401')
@@ -671,7 +915,7 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
 
             $run.Results[0].Responded | Should-BeTrue
             Assert-MiraTestSequence -Actual @($run.Results[0].Varbinds) -Expected @()
-            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected @()
+            Assert-MiraTestSequence -Actual @($run.Results[0].Errors) -Expected $Errors
         }
 
         It 'reports SNMP_WALK_PARTIAL with the case Malformed for each walk, and goes on with the next' {

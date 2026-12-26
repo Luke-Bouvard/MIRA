@@ -239,6 +239,10 @@
                 Message     = 'The SNMPv3 agent at {0} reported that the requests of the credential ''{1}'' are outside its time window, also after a new discovery.'
                 Remediation = 'The engine time of the device may have jumped, for example after a restart during the scan. Scan again, and check the device if it happens again.'
             }
+            UntrustedAnswer     = @{
+                Message     = 'The answer of {0} to the SNMPv3 credential ''{1}'' does not prove that it comes from a device that knows the credential, so MIRA does not use it.'
+                Remediation = 'The answer has no signature or a wrong one, is not encrypted although the credential is, names another user or SNMP engine, or does not belong to the request. Check which device answers at this address: another device may be posing as it, or its SNMPv3 agent has a fault.'
+            }
         }
     }
     SNMP_COMPLETED        = @{
@@ -316,21 +320,36 @@
         Message     = 'The SNMP walk of {1} on {0} stopped before its end.'
         Remediation = 'The device keeps the data of its other walks. Scan again to read the missing data.'
         Cases       = @{
-            Timeout     = @{
+            Timeout         = @{
                 Message     = 'The SNMP walk of {1} on {0} got no answer within {2} ms, in {3} attempts.'
                 Remediation = 'The device keeps the data of its other walks. A slow or busy device may need a higher Snmp.TimeoutMs or Snmp.Retries, or a lower Snmp.MaxRepetitions, in mira.config.psd1.'
             }
-            Unreachable = @{
+            Unreachable     = @{
                 Message     = 'The SNMP walk of {1} on {0} stopped, because requests cannot be sent: {2} ({3})'
                 Remediation = 'The device keeps the data of its other walks. Check the routes and the firewall of this machine.'
             }
-            ErrorStatus = @{
+            ErrorStatus     = @{
                 Message     = 'The SNMP agent at {0} answered the walk of {1} with an error: {2}'
                 Remediation = 'The device keeps the data of its other walks. The agent may not support this table, or may limit the size of its answers: a lower Snmp.MaxRepetitions in mira.config.psd1 can help.'
             }
-            Malformed   = @{
+            Malformed       = @{
                 Message     = 'The SNMP walk of {1} on {0} got an answer that cannot be read: {2} ({3})'
                 Remediation = 'The device keeps the data of its other walks. The SNMP agent of the device may have a fault: check for a firmware update.'
+            }
+            EmptyAnswer     = @{
+                Message     = 'The SNMP agent at {0} answered the walk of {1} without a value, so the table may not be complete.'
+                Remediation = 'The device keeps the data of its other walks. The agent may limit the size of its answers: a lower Snmp.MaxRepetitions in mira.config.psd1 can help.'
+            }
+            Report          = @{
+                Message     = 'The SNMPv3 agent at {0} refused a request in the walk of {1} with the report {2}.'
+                Remediation = 'The device keeps the data of its other walks. The SNMPv3 user may have changed on the device during the scan, or the device restarted. Scan again to read the missing data.'
+            }
+            EmptyReport     = @{
+                Message = 'The SNMPv3 agent at {0} refused a request in the walk of {1} with a report that names no reason.'
+            }
+            UntrustedAnswer = @{
+                Message     = 'The SNMP walk of {1} on {0} got an SNMPv3 answer that does not prove that it comes from a device that knows the credential, so MIRA does not use it.'
+                Remediation = 'The device keeps the data of its other walks. Another device may be posing as it, or its SNMPv3 agent has a fault. Check which device answers at this address.'
             }
         }
     }

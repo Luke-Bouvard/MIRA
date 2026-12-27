@@ -1,15 +1,17 @@
 # Integration test of the SnmpWalk worker against the PoC lab: the P3.1 smoke test (plan section
 # 5.6, PoC 1 and PoC 2). It runs the real worker through Invoke-MiraWorker, in a loop and in
 # parallel runspaces, against snmpsim with the hand-written devices of poc/02-snmpsim-lab and
-# poc/01-sharpsnmplib.
+# poc/01-sharpsnmplib. They have answers that the generated lab does not give.
 #
 # Linux only. Needs snmpsim from lab/requirements.txt in .venv and the limited sudo for mira-lab0.
-# Sends SNMP only to 198.18.1.0/24, on mira-lab0, and removes the lab network afterwards when it
-# created it. The credentials are canary values (plan section 7.6). The lab folder under TestDrive
-# holds the community in file names, as snmpsim needs (plan section 7.2), so the canary search
-# covers MIRA_HOME, the results, the log entries, the streams and $Error, not that folder.
+# It starts an snmpsim of its own, on addresses of its own, so it runs with and without the lab of
+# lab/Start-MiraLab.ps1. Sends SNMP only to 198.18.1.0/24, on mira-lab0. Afterwards it removes the
+# addresses that it added, and the lab network only when it created it. The credentials are canary
+# values (plan section 7.6). The lab folder under TestDrive holds the community in file names, as
+# snmpsim needs (plan section 7.2), so the canary search covers MIRA_HOME, the results, the log
+# entries, the streams and $Error, not that folder.
 #
-# Run it by hand until P4 adds the IntegrationTest task and the generated lab:
+# Run it with ./build/build.ps1 -Task IntegrationTest, or alone:
 #   Invoke-Pester -Path ./tests/Integration/SnmpWalk.Tests.ps1 -Output Detailed
 
 BeforeAll {
@@ -41,18 +43,20 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
         $script:authText = 'MIRA-CANARY-auth-p31'
         $script:privacyText = 'MIRA-CANARY-privacy-p31'
         # No secret outside ASCII: snmpsim stores keys as ISO-8859-1 (pyasn1), MIRA sends UTF-8.
+        # Addresses that no topology in lab/topologies uses, so these tests run next to the lab. The data
+        # of core1, dist1 and types1 names the older addresses of the PoC. MIRA contacts none of those.
         $script:address = @{
-            core1    = '198.18.1.11'
-            dist1    = '198.18.1.12'
-            printer1 = '198.18.1.14'
-            server1  = '198.18.1.15'
-            types1   = '198.18.1.17'
+            core1    = '198.18.1.111'
+            dist1    = '198.18.1.112'
+            printer1 = '198.18.1.114'
+            server1  = '198.18.1.115'
+            types1   = '198.18.1.117'
             # One router on two addresses.
-            router1a = '198.18.1.19'
-            router1b = '198.18.1.20'
+            router1a = '198.18.1.119'
+            router1b = '198.18.1.120'
         }
         $script:unassigned = '198.18.1.200'
-        $script:malformed = '198.18.1.18'
+        $script:malformed = '198.18.1.118'
         $script:deviceFile = @{
             core1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/core1.snmprec'
             dist1    = Join-Path -Path $repositoryRoot -ChildPath 'poc/02-snmpsim-lab/devices/dist1.snmprec'
@@ -1186,7 +1190,8 @@ Describe 'SnmpWalk worker against the PoC lab' -Skip:(-not $IsLinux) {
                 ($allResults | ConvertTo-Json -Depth 6)
                 ($entries | ConvertTo-Json -Depth 6)
                 # Every property of each record and its exception, not only the message.
-                @($global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String; $_.Exception | Format-List -Property * -Force | Out-String })
+                # The width keeps Out-String from splitting a long value over two lines.
+                @($global:Error | ForEach-Object { $_ | Format-List -Property * -Force | Out-String -Width 100000; $_.Exception | Format-List -Property * -Force | Out-String -Width 100000 })
             )
             @($texts | Where-Object { $_ -like '*MIRA-CANARY*' }).Count | Should-Be 0
         }

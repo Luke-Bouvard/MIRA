@@ -7,7 +7,7 @@
 # Sends SNMP only to the lab range, on mira-lab0. It uses the lab in lab/out, one topology after the
 # other. Afterwards it starts the topology that ran before, or stops the lab when none did.
 #
-# Run it by hand until P4.4 adds the IntegrationTest task:
+# Run it with ./build/build.ps1 -Task IntegrationTest, or alone:
 #   Invoke-Pester -Path ./tests/Integration/LabData.Tests.ps1 -Output Detailed
 
 BeforeAll {

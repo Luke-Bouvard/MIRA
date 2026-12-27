@@ -75,14 +75,15 @@ Import-Module ./src/Mira      # needs Fetch first: the manifest loads lib/SharpS
 
 * `Analyze` runs PSScriptAnalyzer with [build/PSScriptAnalyzerSettings.psd1](build/PSScriptAnalyzerSettings.psd1) over `src/`, `tests/`, `build/`, `lab/` and `poc/`.
 * `UnitTest` runs Pester 6 and writes results and Cobertura coverage to `out/test-results`. It fails when line coverage of the core folders drops below 80 %, or when fewer tests run than [tests/expected-test-count.txt](tests/expected-test-count.txt) says.
-* Unit tests send no network traffic. Integration tests will run against an SNMP lab simulated with snmpsim on the reserved range `198.18.0.0/15`, from Phase 4 on.
+* Unit tests send no network traffic. `IntegrationTest` runs the module against a network simulated with snmpsim on the reserved range `198.18.0.0/15`, and also checks its number of tests. CI runs it on Ubuntu.
 
-To run the simulated lab by hand on Linux, with Python 3.12 and `sudo`:
+To start the simulated lab on Linux, with Python 3.12 and `sudo`, and run the integration tests in it:
 
 ```powershell
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r lab/requirements.txt
 ./lab/Start-MiraLab.ps1 -Topology small      # ready after about 10 seconds
+./build/build.ps1 -Task IntegrationTest
 ./lab/Stop-MiraLab.ps1
 ```
 

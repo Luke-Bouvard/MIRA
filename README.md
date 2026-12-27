@@ -77,6 +77,17 @@ Import-Module ./src/Mira      # needs Fetch first: the manifest loads lib/SharpS
 * `UnitTest` runs Pester 6 and writes results and Cobertura coverage to `out/test-results`. It fails when line coverage of the core folders drops below 80 %, or when fewer tests run than [tests/expected-test-count.txt](tests/expected-test-count.txt) says.
 * Unit tests send no network traffic. Integration tests will run against an SNMP lab simulated with snmpsim on the reserved range `198.18.0.0/15`, from Phase 4 on.
 
+To run the simulated lab by hand on Linux, with Python 3.12 and `sudo`:
+
+```powershell
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r lab/requirements.txt
+./lab/Start-MiraLab.ps1 -Topology small      # ready after about 10 seconds
+./lab/Stop-MiraLab.ps1
+```
+
+The lab exists only on this machine: a dummy interface `mira-lab0`, a route that blocks every other address in the lab range, and two snmpsim processes. `sudo` is used only for the interface and the route.
+
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch, Build, Analyze, UnitTest` on Ubuntu and Windows for every pull request and every push to `main`.
 
 ### Repository layout
@@ -86,7 +97,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch
 | `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, `Public/` (one file per command), and later `Providers/` and `Storage/` |
 | `tests/` | `Unit/`, `Contract/`, `Build/` (build script and CI), `Lab/` (lab files and scripts), `Integration/`, and later `Browser/`. `Helpers/` holds the shared test setup |
 | `build/` | Build script, pinned dependencies, analyzer settings |
-| `lab/` | The simulated networks for the snmpsim lab in `topologies/`, their JSON schema in `schema/`, hashed Python requirements, and later the lab scripts |
+| `lab/` | The simulated networks for the snmpsim lab in `topologies/`, their JSON schema in `schema/`, hashed Python requirements, and the scripts that generate the lab data and start and stop the lab |
 | `poc/`, `docs/poc/` | Proof of concept scripts and their records |
 | `docs/plan/` | The implementation plan |
 

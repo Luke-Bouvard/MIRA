@@ -360,29 +360,24 @@ cat "$(dirname "$0")/answers.json"
 
         It 'says how to install snmpsim when it is missing' {
             Remove-Item -LiteralPath "$binFolder/snmpsim-command-responder-lite"
+
+            { & $start -Topology small } | Should-Throw -ExceptionMessage '*pip install --require-hashes -r lab/requirements.txt*'
+
+            $network.Calls.Count | Should-Be 0
+        }
+
+        It 'refuses to run without .venv, also when snmpsim is on the PATH' {
+            # Another snmpsim could have another version than the pinned one.
+            $otherFolder = Join-Path -Path $testRoot -ChildPath 'python-bin'
+            Move-Item -LiteralPath $binFolder -Destination $otherFolder
             $previousPath = $env:PATH
             try {
-                # A folder without snmpsim: the lab also looks there.
-                $env:PATH = $labFolder
-                { & $start -Topology small } | Should-Throw -ExceptionMessage '*pip install --require-hashes -r lab/requirements.txt*'
+                $env:PATH = "$otherFolder$([System.IO.Path]::PathSeparator)$previousPath"
+                { & $start -Topology small } | Should-Throw -ExceptionMessage '*python3 -m venv .venv*'
             } finally {
                 $env:PATH = $previousPath
             }
             $network.Calls.Count | Should-Be 0
-        }
-
-        It 'finds snmpsim on the PATH when the repository has no .venv' {
-            $otherFolder = Join-Path -Path $testRoot -ChildPath 'python-bin'
-            Move-Item -LiteralPath $binFolder -Destination $otherFolder
-            $script:binFolder = $otherFolder
-            $previousPath = $env:PATH
-            try {
-                $env:PATH = "$otherFolder$([System.IO.Path]::PathSeparator)$previousPath"
-                $null = & $start -Topology small
-            } finally {
-                $env:PATH = $previousPath
-            }
-            @(Get-TestResponder).Count | Should-Be 2
         }
 
         It 'stops with the command that sudo refused, and starts no snmpsim' {

@@ -13,8 +13,8 @@
     When the lab already runs, snmpsim is started again with new data, and only the addresses that differ
     are changed. So a second start gives the same lab, and another topology replaces the first one.
 
-    The script runs only on Linux. It needs the packages of lab/requirements.txt, in .venv or on the PATH,
-    and uses sudo only for ip commands on mira-lab0 and for the route. sudo must not ask for a password: run
+    The script runs only on Linux. It needs the packages of lab/requirements.txt in .venv, and
+    uses sudo only for ip commands on mira-lab0 and for the route. sudo must not ask for a password: run
     "sudo -v" first when it does. Before the first of these commands the script checks that every address is
     in 198.18.0.0/15, and that no other route covers a part of that range.
 
@@ -58,18 +58,16 @@ if (-not $IsLinux) {
 [hashtable] $script:Program = @{ v2c = 'snmpsim-command-responder-lite'; v3 = 'snmpsim-command-responder' }
 
 function Find-MiraLabProgramFolder {
-    # The folder with snmpsim and its Python: .venv, or the PATH, as in CI.
+    # The folder with snmpsim and its Python, in the .venv of the repository.
     [OutputType([string])]
     param()
-    [string[]] $folders = @(
-        Join-Path -Path $PSScriptRoot -ChildPath '../.venv/bin'
-        Get-Command -Name $Program['v3'] -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object -Process { [System.IO.Path]::GetDirectoryName($_.Source) }
-    )
-    foreach ($folder in $folders) {
-        [string[]] $missing = @(@($Program.Values) + 'python' | Where-Object -FilterScript { -not (Test-Path -LiteralPath (Join-Path -Path $folder -ChildPath $_) -PathType Leaf) })
-        if ($missing.Count -eq 0) { return [System.IO.Path]::GetFullPath($folder) }
+    [string] $folder = [System.IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '../.venv/bin'))
+    foreach ($name in @($Program.Values) + 'python') {
+        if (-not (Test-Path -LiteralPath (Join-Path -Path $folder -ChildPath $name) -PathType Leaf)) {
+            throw "$folder has no $name. Run: python3 -m venv .venv, and then: .venv/bin/pip install --require-hashes -r lab/requirements.txt"
+        }
     }
-    throw 'snmpsim is not installed. Run: .venv/bin/pip install --require-hashes -r lab/requirements.txt'
+    $folder
 }
 
 function Test-MiraLabAddress {

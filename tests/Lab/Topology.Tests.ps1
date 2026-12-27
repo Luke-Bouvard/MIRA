@@ -111,6 +111,8 @@ Describe 'lab/schema/topology.v1.schema.json' {
         @{ Case = 'a host with SNMP data'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'host-01')['snmp'] = (Get-TestTopologyDevice -Topology $t -Name 'srv-1')['snmp'] } }
         @{ Case = 'an SNMP device that accepts no version'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'core-1')['snmp']['accepts'] = @{} } }
         @{ Case = 'a credential instead of "scan" or "other"'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'core-1')['snmp']['accepts'] = @{ v2c = 'public' } } }
+        @{ Case = 'a description with a line break'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'core-1')['snmp']['sysDescr'] = "x`n1.3.6.1.2.1.1.5.0|4|other" } }
+        @{ Case = 'a model that ends in a line break'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'core-1')['snmp']['model'] = "LS-900`n" } }
         @{ Case = 'a router without virtual gateways'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'rtr-1').Remove('virtualGateways') } }
         @{ Case = 'a switch with virtual gateways'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'core-1')['virtualGateways'] = @() } }
         @{ Case = 'a virtual gateway without a VRRP MAC address'; Change = { param($t) (Get-TestTopologyDevice -Topology $t -Name 'rtr-1')['virtualGateways'][0]['mac'] = '00a0c9000100' } }

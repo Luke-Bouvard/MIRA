@@ -73,7 +73,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P4.1 | Lab topology schema and topologies | S | Todo | | |
+| P4.1 | Lab topology schema and topologies | S | In progress | `task/p4-1-lab-topologies` | |
 | P4.2 | `New-MiraLabData.ps1` | L | Todo | | |
 | P4.3 | `Start-MiraLab.ps1` and `Stop-MiraLab.ps1` | M | Todo | | |
 | P4.4 | Integration job in CI and first integration test | S | Todo | | Approval prompt for the workflow |

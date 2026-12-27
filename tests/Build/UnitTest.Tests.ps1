@@ -33,7 +33,7 @@ Describe 'build.ps1 -Task UnitTest' {
         $script:root = Initialize-MiraTestRepository -Parent $TestDrive
         $script:buildScript = "$root/build/build.ps1"
         $script:countFile = "$root/tests/expected-test-count.txt"
-        Set-Content -LiteralPath $countFile -Value '5'
+        Set-Content -LiteralPath $countFile -Value '5 unit', '50 integration'
         # build.ps1 has its own script scope, so the mock reads the result and the coverage report
         # through this hashtable. Coverage $null means Pester writes no coverage file.
         $state = @{
@@ -92,12 +92,14 @@ Describe 'build.ps1 -Task UnitTest' {
     It 'fails when tests/expected-test-count.txt is <Case>' -ForEach @(
         @{ Case = 'missing'; Content = $null }
         @{ Case = 'not a number'; Content = 'about 30' }
+        @{ Case = 'without a unit count'; Content = '50 integration' }
+        @{ Case = 'holding two unit counts'; Content = '5 unit', '3 unit' }
     ) {
         if ($null -eq $Content) { Remove-Item -LiteralPath $countFile } else { Set-Content -LiteralPath $countFile -Value $Content }
 
         $message = Get-MiraTestErrorMessage { & $buildScript -Task UnitTest -InformationAction Ignore }
 
-        $message | Should-BeLikeString '*tests/expected-test-count.txt must exist and hold one number*'
+        $message | Should-BeLikeString "UnitTest: tests/expected-test-count.txt must exist and hold one line such as '120 unit'*"
     }
 
     It 'fails when <Case>' -ForEach @(
@@ -117,7 +119,7 @@ Describe 'build.ps1 -Task UnitTest coverage gate' {
     BeforeEach {
         $script:root = Initialize-MiraTestRepository -Parent $TestDrive
         $script:buildScript = "$root/build/build.ps1"
-        Set-Content -LiteralPath "$root/tests/expected-test-count.txt" -Value '5'
+        Set-Content -LiteralPath "$root/tests/expected-test-count.txt" -Value '5 unit', '50 integration'
         foreach ($file in @('Private/Scope/Resolve-MiraScope.ps1', 'Private/Snmp/Parsers/ConvertFrom-MiraLldp.ps1')) {
             $path = Join-Path -Path "$root/src/Mira" -ChildPath $file
             $null = New-Item -ItemType Directory -Path ([System.IO.Path]::GetDirectoryName($path)) -Force

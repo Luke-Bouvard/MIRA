@@ -18,11 +18,18 @@
                to avoid a race in PSScriptAnalyzer.
     UnitTest   Runs Pester on tests/Unit, tests/Contract, tests/Build and tests/Lab, and writes NUnit
                XML and Cobertura line coverage of src/<module> to out/test-results. Fails on a failed
-               test, a failed container, fewer tests than tests/expected-test-count.txt, or line
-               coverage below 80 % on the core folders of plan section 7.5. Prints the whole-module
-               coverage.
+               test, a failed container, fewer tests than the unit line of tests/expected-test-count.txt,
+               or line coverage below 80 % on the core folders of plan section 7.5. Prints the
+               whole-module coverage.
+    IntegrationTest
+               Runs Pester on tests/Integration against the running lab, and writes NUnit XML to
+               out/test-results. Needs ./lab/Start-MiraLab.ps1 -Topology small first, on Linux. Fails on
+               a failed test, a failed container, or fewer tests than the integration line of
+               tests/expected-test-count.txt. Some tests restart the lab, with other topologies too.
+               Afterwards the topology that ran before runs again.
 
-    Fetch and Bootstrap are the only tasks that use the network.
+    Fetch and Bootstrap are the only tasks that use the network. IntegrationTest sends packets only to
+    the lab range 198.18.0.0/15, which exists only on this machine.
 .PARAMETER Task
     One or more tasks, run in the order given.
 .PARAMETER DependencyFile
@@ -40,11 +47,16 @@
 
     Builds out/Mira, runs the analyzer and the unit, contract and build tests. The coverage report
     is out/test-results/coverage.xml.
+.EXAMPLE
+    ./lab/Start-MiraLab.ps1 -Topology small
+    ./build/build.ps1 -Task IntegrationTest
+
+    Starts the simulated lab and runs the integration tests against it.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Bootstrap', 'Fetch', 'Build', 'Analyze', 'UnitTest')]
+    [ValidateSet('Bootstrap', 'Fetch', 'Build', 'Analyze', 'UnitTest', 'IntegrationTest')]
     [string[]] $Task,
 
     [ValidateNotNullOrEmpty()]
@@ -613,37 +625,85 @@ function Measure-MiraBuildCoverage {
     }
 }
 
+function Get-MiraBuildExpectedCount {
+    # The lowest number of tests that a test task must run (plan section 7.3). The file has one line per
+    # task: '120 unit' and '30 integration' (decision 2026-12-27).
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)] [string] $TaskName,
+        [Parameter(Mandatory)] [ValidateSet('unit', 'integration')] [string] $Kind
+    )
+
+    [string] $countFile = Join-Path -Path $script:RepositoryRoot -ChildPath 'tests/expected-test-count.txt'
+    [string[]] $lines = @(if (Test-Path -LiteralPath $countFile -PathType Leaf) { [System.IO.File]::ReadAllLines($countFile) })
+    [string[]] $counts = @($lines | Where-Object -FilterScript { $_ -cmatch "\A\d+ $Kind\z" })
+    if ($counts.Count -ne 1) {
+        throw "${TaskName}: tests/expected-test-count.txt must exist and hold one line such as '120 $Kind' (plan section 7.3)."
+    }
+    [int]$counts[0].Split(' ')[0]
+}
+
+function Get-MiraBuildTestConfiguration {
+    # The Pester configuration that the test tasks share: the folders to run, and NUnit XML in out/test-results.
+    [CmdletBinding()]
+    [OutputType([PesterConfiguration])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Folder,
+        [Parameter(Mandatory)] [string] $ResultFile
+    )
+
+    [string] $resultsFolder = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results')
+    $null = New-Item -ItemType Directory -Path $resultsFolder -Force
+    [PesterConfiguration] $configuration = New-PesterConfiguration
+    $configuration.Run.Path = $Folder
+    $configuration.Run.PassThru = $true
+    $configuration.TestResult.Enabled = $true
+    $configuration.TestResult.OutputFormat = 'NUnitXml'
+    $configuration.TestResult.OutputPath = Join-Path -Path $resultsFolder -ChildPath $ResultFile
+    $configuration.Output.Verbosity = 'Normal'
+    $configuration
+}
+
+function Measure-MiraBuildTestResult {
+    # Guards against failed and silently missing tests (plan section 7.3). Returns the problems and the
+    # number of tests that ran.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        # [object], not [Pester.Run]: the build tests replace Invoke-Pester and return an object of their own.
+        [Parameter(Mandatory)] [object] $Result,
+        [Parameter(Mandatory)] [int] $ExpectedCount
+    )
+
+    # Skipped tests were discovered and reached, so they count. Tests in a failed container do not.
+    [int] $executedCount = $Result.TotalCount - $Result.NotRunCount
+    [string[]] $problems = @(
+        if ($Result.Result -ne 'Passed') { "result is $($Result.Result) ($($Result.FailedCount) failed tests)" }
+        if ($Result.FailedContainersCount -gt 0) { "$($Result.FailedContainersCount) test files or blocks failed to run" }
+        if ($executedCount -lt $ExpectedCount) { "$executedCount tests ran, tests/expected-test-count.txt expects at least $ExpectedCount" }
+    )
+    [pscustomobject]@{ Problems = $problems; ExecutedCount = $executedCount }
+}
+
 function Invoke-MiraBuildUnitTest {
     [CmdletBinding()]
     param()
 
     Import-MiraBuildDevModule -Name Pester
+    [int] $expectedCount = Get-MiraBuildExpectedCount -TaskName UnitTest -Kind unit
     $paths = [string[]]@(foreach ($folder in @('tests/Unit', 'tests/Contract', 'tests/Build', 'tests/Lab')) {
             [string] $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder
             if (Test-Path -LiteralPath $path -PathType Container) { $path }
         })
-    [string] $resultsFolder = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results')
-    $null = New-Item -ItemType Directory -Path $resultsFolder -Force
+    [PesterConfiguration] $configuration = Get-MiraBuildTestConfiguration -Folder $paths -ResultFile 'unit-tests.xml'
+
     # A report left by an earlier run must never pass the gate.
-    [string] $coverageFile = [System.IO.Path]::Combine($resultsFolder, 'coverage.xml')
+    [string] $coverageFile = [System.IO.Path]::Combine($script:RepositoryRoot, 'out', 'test-results', 'coverage.xml')
     if (Test-Path -LiteralPath $coverageFile) {
         Remove-Item -LiteralPath $coverageFile -Force
     }
     [string] $moduleName = Get-MiraBuildModuleName
-
-    [string] $countFile = Join-Path -Path $script:RepositoryRoot -ChildPath 'tests/expected-test-count.txt'
-    [string] $countText = if (Test-Path -LiteralPath $countFile -PathType Leaf) { [System.IO.File]::ReadAllText($countFile) } else { '' }
-    if ($countText -notmatch '^\s*(\d+)\s*$') {
-        throw 'UnitTest: tests/expected-test-count.txt must exist and hold one number (plan section 7.3).'
-    }
-    $expectedCount = [int]$Matches[1]
-
-    [PesterConfiguration] $configuration = New-PesterConfiguration
-    $configuration.Run.Path = $paths
-    $configuration.Run.PassThru = $true
-    $configuration.TestResult.Enabled = $true
-    $configuration.TestResult.OutputFormat = 'NUnitXml'
-    $configuration.TestResult.OutputPath = Join-Path -Path $resultsFolder -ChildPath 'unit-tests.xml'
     # Plan section 7.5: line coverage of the whole source module with the Profiler tracer, so the
     # report maps to the files under src/. Unit and contract tests import the source module.
     $configuration.CodeCoverage.Enabled = $true
@@ -652,27 +712,36 @@ function Invoke-MiraBuildUnitTest {
     $configuration.CodeCoverage.OutputFormat = 'Cobertura'
     $configuration.CodeCoverage.OutputPath = $coverageFile
     $configuration.CodeCoverage.ReportRoot = $script:RepositoryRoot
-    $configuration.Output.Verbosity = 'Normal'
-    # [object], not [Pester.Run]: the build tests replace Invoke-Pester and return an object of their own.
-    [object] $result = Invoke-Pester -Configuration $configuration
 
-    # Skipped tests were discovered and reached, so they count. Tests in a failed container do not.
-    [int] $executedCount = $result.TotalCount - $result.NotRunCount
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($result.Result -ne 'Passed') { $problems.Add("result is $($result.Result) ($($result.FailedCount) failed tests)") }
-    if ($result.FailedContainersCount -gt 0) { $problems.Add("$($result.FailedContainersCount) test files or blocks failed to run") }
-    if ($executedCount -lt $expectedCount) { $problems.Add("$executedCount tests ran, tests/expected-test-count.txt expects at least $expectedCount") }
+    [pscustomobject] $tests = Measure-MiraBuildTestResult -Result (Invoke-Pester -Configuration $configuration) -ExpectedCount $expectedCount
     [pscustomobject] $coverage = Measure-MiraBuildCoverage -CoverageFile $coverageFile -ModuleName $moduleName
-    foreach ($problem in $coverage.Problems) {
-        $problems.Add($problem)
-    }
     if ($null -ne $coverage.Message) {
         Write-Information -MessageData $coverage.Message
     }
+    [string[]] $problems = @($tests.Problems) + @($coverage.Problems)
     if ($problems.Count -gt 0) {
         throw "UnitTest: $($problems -join '; ')."
     }
-    Write-Information -MessageData "UnitTest: $executedCount tests ran (expected at least $expectedCount)."
+    Write-Information -MessageData "UnitTest: $($tests.ExecutedCount) tests ran (expected at least $expectedCount)."
+}
+
+function Invoke-MiraBuildIntegrationTest {
+    [CmdletBinding()]
+    param()
+
+    if (-not (Test-Path -LiteralPath (Join-Path -Path $script:RepositoryRoot -ChildPath 'lab/out/lab.manifest.json') -PathType Leaf)) {
+        throw 'IntegrationTest: lab/out/lab.manifest.json is missing, so the lab was never started. Run ./lab/Start-MiraLab.ps1 -Topology small first (Linux only).'
+    }
+    Import-MiraBuildDevModule -Name Pester
+    [int] $expectedCount = Get-MiraBuildExpectedCount -TaskName IntegrationTest -Kind integration
+    [string] $folder = [System.IO.Path]::Combine($script:RepositoryRoot, 'tests', 'Integration')
+    [PesterConfiguration] $configuration = Get-MiraBuildTestConfiguration -Folder $folder -ResultFile 'integration-tests.xml'
+
+    [pscustomobject] $tests = Measure-MiraBuildTestResult -Result (Invoke-Pester -Configuration $configuration) -ExpectedCount $expectedCount
+    if ($tests.Problems.Count -gt 0) {
+        throw "IntegrationTest: $($tests.Problems -join '; ')."
+    }
+    Write-Information -MessageData "IntegrationTest: $($tests.ExecutedCount) tests ran (expected at least $expectedCount)."
 }
 
 foreach ($name in $Task) {
@@ -683,5 +752,6 @@ foreach ($name in $Task) {
         'Build' { Invoke-MiraBuildBuild }
         'Analyze' { Invoke-MiraBuildAnalyze }
         'UnitTest' { Invoke-MiraBuildUnitTest }
+        'IntegrationTest' { Invoke-MiraBuildIntegrationTest }
     }
 }

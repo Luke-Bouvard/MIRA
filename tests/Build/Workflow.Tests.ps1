@@ -8,6 +8,11 @@ BeforeAll {
     $script:text = $lines -join "`n"
     # One block per step: each block starts at a line whose first non-blank character is '-'.
     $script:steps = @($text -split '(?m)^(?=\s*- )' | Where-Object { $_ -match '^\s*- ' })
+    # The text of each job, by name: a job starts at a key with two spaces before it, below "jobs:".
+    $script:jobs = [ordered]@{}
+    foreach ($block in @(($text -split '(?m)^jobs:\n')[-1] -split '(?m)^(?=  [\w-]+:$)')) {
+        if ($block -match '\A  ([\w-]+):\n') { $jobs[$Matches[1]] = $block }
+    }
 }
 
 AfterAll {
@@ -69,7 +74,47 @@ Describe 'CI workflow (.github/workflows/ci.yml)' {
         Should-BeEquivalent -Expected @() -Actual $wrong
     }
 
-    It 'limits how long a job may run, because the analyzer can hang (plan section 12)' {
-        $text | Should-MatchString '(?m)^    timeout-minutes: \d+$'
+    It 'limits how long every job may run, because the analyzer can hang (plan section 12)' {
+        Assert-MiraTestSequence -Actual @($jobs.Keys) -Expected @('unit', 'integration')
+        foreach ($job in $jobs.Values) {
+            $job | Should-MatchString '(?m)^    timeout-minutes: \d+$'
+        }
+    }
+
+    It 'runs the integration tests on Linux after the unit job, in the running small lab (plan section 8.3)' {
+        $job = $jobs['integration']
+        $job | Should-MatchString '(?m)^    needs: unit$'
+        $job | Should-MatchString '(?m)^    runs-on: ubuntu-latest$'
+        # The lab scripts look for snmpsim only in .venv, and pip checks every hash (plan section 7.2).
+        [string[]] $commands = @(
+            'python -m venv .venv'
+            '.venv/bin/pip install --require-hashes -r lab/requirements.txt'
+            './build/build.ps1 -Task Bootstrap, Fetch, Build'
+            './lab/Start-MiraLab.ps1 -Topology small'
+            './build/build.ps1 -Task IntegrationTest'
+            './lab/Stop-MiraLab.ps1'
+        )
+        # [object[]]: Should-BeCollection fails on an [int[]].
+        [object[]] $positions = @(foreach ($command in $commands) { [regex]::Match($job, "(?m)^\s+(run: )?$([regex]::Escape($command))$").Index })
+        $positions -contains 0 | Should-BeFalse
+        Assert-MiraTestSequence -Actual $positions -Expected @($positions | Sort-Object)
+        $job | Should-NotMatchString 'continue-on-error'
+    }
+
+    It 'sets up the Python version that lab/requirements.txt is made for' {
+        $setup = @($steps | Where-Object { $_ -match 'uses:\s+actions/setup-python@' })
+        $setup.Count | Should-Be 1
+        $setup[0] | Should-MatchString "(?m)^\s+python-version: '3\.12'$"
+    }
+
+    It 'stops the lab even when a test fails' {
+        $stop = @($steps | Where-Object { $_ -match 'Stop-MiraLab\.ps1' })
+        $stop.Count | Should-Be 1
+        $stop[0] | Should-MatchString '(?m)^\s+if: always\(\)$'
+    }
+
+    It 'gives each uploaded artifact its own name' {
+        $names = @($lines | Where-Object { $_ -match '^\s+name: [\w-]+-results' } | ForEach-Object { $_.Trim() })
+        Assert-MiraTestSequence -Actual $names -Expected @('name: unit-results-${{ matrix.os }}', 'name: integration-results')
     }
 }

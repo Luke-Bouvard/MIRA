@@ -74,7 +74,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | P4.1 | Lab topology schema and topologies | S | Done | `task/p4-1-lab-topologies` | `lab/schema/topology.v1.schema.json` and four files in `lab/topologies/`. The three `small` files list every device, and tests check that they differ only where §7.2 says. `large` gives only counts. For P4.2: `accepts` says `scan` or `other` per SNMP version, so the topology names no credential. `level` holds the level that MIRA must find, for `expected.json`. A device without a link has no LLDP data. The MAC address of a device must be the same in the ARP table of the router, in its LLDP chassis id and on one interface of its own, or the merge finds two devices (§5.4): test that. Port n is another interface, with n as the last byte. The generator must refuse a host subnet or address outside the lab range or outside the listed subnets, because the schema cannot check those. The dropped record of `acc-4` can cost its model and serial number. The router lists every other device in its ARP table, so MIRA can match `srv-3`, which gives no SNMP data, to its LLDP neighbor entry. The servers link to the core switch, so that it has the most LLDP neighbors (§5.5) |
-| P4.2 | `New-MiraLabData.ps1` | L | Todo | | |
+| P4.2 | `New-MiraLabData.ps1` | L | In progress | `task/p4-2-lab-data` | |
 | P4.3 | `Start-MiraLab.ps1` and `Stop-MiraLab.ps1` | M | Todo | | |
 | P4.4 | Integration job in CI and first integration test | S | Todo | | Approval prompt for the workflow |
 | P4.5 | `Export-MiraSnmpFixture.ps1` | S | Todo | | |

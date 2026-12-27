@@ -16,10 +16,11 @@
     Analyze    Runs PSScriptAnalyzer with build/PSScriptAnalyzerSettings.psd1 on src, build, lab, poc
                and tests. Fails on any Error or Warning. PSUseCorrectCasing runs in its own pass first,
                to avoid a race in PSScriptAnalyzer.
-    UnitTest   Runs Pester on tests/Unit, tests/Contract and tests/Build and writes NUnit XML and
-               Cobertura line coverage of src/<module> to out/test-results. Fails on a failed test,
-               a failed container, fewer tests than tests/expected-test-count.txt, or line coverage
-               below 80 % on the core folders of plan section 7.5. Prints the whole-module coverage.
+    UnitTest   Runs Pester on tests/Unit, tests/Contract, tests/Build and tests/Lab, and writes NUnit
+               XML and Cobertura line coverage of src/<module> to out/test-results. Fails on a failed
+               test, a failed container, fewer tests than tests/expected-test-count.txt, or line
+               coverage below 80 % on the core folders of plan section 7.5. Prints the whole-module
+               coverage.
 
     Fetch and Bootstrap are the only tasks that use the network.
 .PARAMETER Task
@@ -617,7 +618,7 @@ function Invoke-MiraBuildUnitTest {
     param()
 
     Import-MiraBuildDevModule -Name Pester
-    $paths = [string[]]@(foreach ($folder in @('tests/Unit', 'tests/Contract', 'tests/Build')) {
+    $paths = [string[]]@(foreach ($folder in @('tests/Unit', 'tests/Contract', 'tests/Build', 'tests/Lab')) {
             [string] $path = Join-Path -Path $script:RepositoryRoot -ChildPath $folder
             if (Test-Path -LiteralPath $path -PathType Container) { $path }
         })

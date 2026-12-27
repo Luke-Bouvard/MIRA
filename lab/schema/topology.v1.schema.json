@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MIRA lab topology, version 1",
+  "description": "One simulated network in lab/topologies. New-MiraLabData.ps1 turns it into data for snmpsim and into expected.json. A file either lists every device, or gives only counts for a large network that is never simulated. The file holds no credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "name", "description"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "name": {
+      "description": "The name of the topology, the same as the file name without .json.",
+      "$ref": "#/$defs/name"
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "subnets": {
+      "description": "The subnets that a scan of this lab covers. Every address of a device lies in one of them.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cidr", "use"],
+        "properties": {
+          "cidr": { "$ref": "#/$defs/cidr" },
+          "use": { "enum": ["Management", "Users", "Servers"] }
+        }
+      }
+    },
+    "devices": {
+      "description": "Every device that a scan must find, once.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/device" }
+    },
+    "unmanagedNeighbors": {
+      "description": "Devices that only their LLDP neighbor knows. They have no address, no scan reaches them, and they do not count as devices.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "level", "mac"],
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "kind": { "const": "AccessPoint" },
+          "level": { "$ref": "#/$defs/level" },
+          "mac": { "$ref": "#/$defs/mac" }
+        }
+      }
+    },
+    "links": {
+      "description": "The cables between devices that speak LLDP. Each end sees the other end as its neighbor. A device without a link has no LLDP data at all.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "fromPort", "to", "toPort"],
+        "properties": {
+          "from": { "$ref": "#/$defs/name" },
+          "fromPort": { "$ref": "#/$defs/port" },
+          "to": { "$ref": "#/$defs/name" },
+          "toPort": { "$ref": "#/$defs/port" }
+        }
+      }
+    },
+    "generated": {
+      "description": "Counts for a network that is only written as a snapshot, for performance tests. The core switch links to every distribution switch and routes every subnet. The access switches are spread evenly over the distribution switches, and the hosts over the host subnets.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["switches", "hosts"],
+      "properties": {
+        "switches": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["core", "distribution", "access", "subnet"],
+          "properties": {
+            "core": { "const": 1 },
+            "distribution": { "$ref": "#/$defs/count" },
+            "access": { "$ref": "#/$defs/count" },
+            "subnet": {
+              "description": "The management subnet, with the address of every switch.",
+              "$ref": "#/$defs/cidr"
+            }
+          }
+        },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "firstSubnet", "subnetCount"],
+          "properties": {
+            "count": { "$ref": "#/$defs/count" },
+            "firstSubnet": {
+              "description": "The first host subnet. The others follow it and have the same size.",
+              "$ref": "#/$defs/cidr"
+            },
+            "subnetCount": { "$ref": "#/$defs/count" }
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["subnets", "devices", "unmanagedNeighbors", "links"],
+      "properties": { "generated": false }
+    },
+    {
+      "required": ["generated"],
+      "properties": { "subnets": false, "devices": false, "unmanagedNeighbors": false, "links": false }
+    }
+  ],
+  "$defs": {
+    "name": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$(?!\\n)" },
+    "text": {
+      "description": "A text that the device sends. A .snmprec file holds one record per line, so a line break could add a record.",
+      "type": ["string", "null"],
+      "maxLength": 255,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$(?!\\n)"
+    },
+    "count": { "type": "integer", "minimum": 1, "maximum": 100000 },
+    "port": { "type": "integer", "minimum": 1, "maximum": 255 },
+    "address": {
+      "description": "An address in the lab range 198.18.0.0/15, the only range that may get scan traffic.",
+      "type": "string",
+      "pattern": "^198\\.1[89](\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){2}$(?!\\n)"
+    },
+    "cidr": {
+      "description": "A subnet of the lab range 198.18.0.0/15.",
+      "type": "string",
+      "pattern": "^198\\.1[89](\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){2}/(1[6-9]|2[0-9]|30)$(?!\\n)"
+    },
+    "mac": {
+      "description": "The MAC address of the device. It is the same in the ARP table of the router, in the LLDP chassis id and on one interface of the device itself, the one that holds its first address. Without that interface, MIRA would see two devices. The last byte is 00: numbered port n is another interface, which has the same address with n as its last byte.",
+      "type": "string",
+      "pattern": "^00a0c9[0-9a-f]{4}00$(?!\\n)"
+    },
+    "level": {
+      "description": "The level that MIRA must find, for expected.json. It is written here and not computed, so that the lab does not repeat the code it tests. null in a topology without links.",
+      "enum": ["Core", "Distribution", "Access", "Endpoint", null]
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "level", "mac", "addresses", "ping"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "kind": { "enum": ["CoreSwitch", "DistributionSwitch", "AccessSwitch", "Router", "LinuxServer", "Printer", "Host"] },
+        "level": { "$ref": "#/$defs/level" },
+        "mac": { "$ref": "#/$defs/mac" },
+        "addresses": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/address" }
+        },
+        "ping": {
+          "description": "Whether the addresses answer ping. When false, only the ARP table of the router shows the device.",
+          "type": "boolean"
+        },
+        "virtualGateways": {
+          "description": "Entries with a virtual VRRP MAC address in the ARP table of the router, each for an address of the router itself. The table also lists every other device of the topology, with its own MAC address.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["address", "mac"],
+            "properties": {
+              "address": { "$ref": "#/$defs/address" },
+              "mac": { "type": "string", "pattern": "^00005e0001[0-9a-f]{2}$(?!\\n)" }
+            }
+          }
+        },
+        "snmp": { "$ref": "#/$defs/snmp" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "Host" } } },
+          "then": { "properties": { "snmp": false } },
+          "else": { "required": ["snmp"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "Router" } } },
+          "then": { "required": ["virtualGateways"] },
+          "else": { "properties": { "virtualGateways": false } }
+        }
+      ]
+    },
+    "snmp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["addresses", "accepts", "ports", "slow", "uptimeSeconds", "sysName", "sysObjectId", "sysDescr", "model", "serialNumber"],
+      "properties": {
+        "addresses": {
+          "description": "The addresses of the device that answer SNMP.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/address" }
+        },
+        "accepts": {
+          "description": "The SNMP versions that the device speaks. scan: it accepts the credential that the scan uses for that version. other: it accepts only another one, so the scan gets no data over that version. For v3 that is the same user name with another password, and for v2c another community.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "v3": { "enum": ["scan", "other"] },
+            "v2c": { "enum": ["scan", "other"] }
+          }
+        },
+        "ports": {
+          "description": "The number of numbered network ports, without the interface that has the MAC address of the device.",
+          "$ref": "#/$defs/port"
+        },
+        "slow": {
+          "description": "Whether the device never answers one record, so that the walk over it never completes.",
+          "type": "boolean"
+        },
+        "uptimeSeconds": { "type": "integer", "minimum": 0, "maximum": 42949672 },
+        "sysName": { "$ref": "#/$defs/text", "type": "string" },
+        "sysObjectId": { "type": "string", "pattern": "^1\\.3\\.6\\.1\\.4\\.1(\\.(0|[1-9][0-9]*))+$(?!\\n)" },
+        "sysDescr": { "$ref": "#/$defs/text", "type": "string" },
+        "model": {
+          "description": "The model of the chassis in ENTITY-MIB. null: the device has no ENTITY-MIB.",
+          "$ref": "#/$defs/text"
+        },
+        "serialNumber": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

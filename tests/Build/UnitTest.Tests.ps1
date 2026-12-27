@@ -58,6 +58,22 @@ Describe 'build.ps1 -Task UnitTest' {
         Should -Invoke Invoke-Pester -Times 1 -Exactly
     }
 
+    It 'runs the unit, contract, build and lab tests, and no integration or browser test' {
+        foreach ($folder in @('Unit', 'Contract', 'Build', 'Lab', 'Integration', 'Browser')) {
+            $null = New-Item -ItemType Directory -Path "$root/tests/$folder" -Force
+        }
+
+        & $buildScript -Task UnitTest -InformationAction Ignore
+
+        $fullRoot = [System.IO.Path]::GetFullPath($root)
+        $expected = @(foreach ($folder in @('Unit', 'Contract', 'Build', 'Lab')) {
+                [System.IO.Path]::Combine($fullRoot, 'tests', $folder)
+            }) -join ','
+        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter {
+            (@($Configuration.Run.Path.Value | ForEach-Object -Process { [System.IO.Path]::GetFullPath($_) }) -join ',') -eq $expected
+        }
+    }
+
     It 'measures line coverage of src/Mira with the Profiler tracer and writes Cobertura to out/test-results' {
         & $buildScript -Task UnitTest -InformationAction Ignore
 

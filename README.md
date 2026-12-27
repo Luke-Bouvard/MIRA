@@ -36,8 +36,8 @@ Work runs in phases, and each phase ends with a gate. [PROGRESS.md](PROGRESS.md)
 | Phase | What it builds | State |
 |---|---|---|
 | 0 | Repository, build script, CI and six proofs of concept | Done |
-| 1 | Core infrastructure: data folder, configuration, texts and errors, logging, locking, retries, scope, credentials | In progress |
-| 2 to 4 | ICMP and local ARP providers, SNMP provider, simulated lab and integration tests | Not started |
+| 1 | Core infrastructure: data folder, configuration, texts and errors, logging, locking, retries, scope, credentials | Done |
+| 2 to 4 | ICMP and local ARP providers, SNMP provider, simulated lab and integration tests | In progress |
 | 5 to 8 | Identity and merge, snapshots and diff, topology, HTML and CSV report | Not started |
 | 9 to 10 | `Start-MiraScan` and the other commands, documentation, first release | Not started |
 
@@ -84,9 +84,9 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch
 | Path | Contents |
 |---|---|
 | `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, `Public/` (one file per command), and later `Providers/` and `Storage/` |
-| `tests/` | `Unit/`, `Build/` (build script and CI), and later `Contract/`, `Integration/` and `Browser/`. `Helpers/` holds the shared test setup |
+| `tests/` | `Unit/`, `Contract/`, `Build/` (build script and CI), `Lab/` (lab files and scripts), `Integration/`, and later `Browser/`. `Helpers/` holds the shared test setup |
 | `build/` | Build script, pinned dependencies, analyzer settings |
-| `lab/` | Hashed Python requirements for the snmpsim lab, and later its topologies and scripts |
+| `lab/` | The simulated networks for the snmpsim lab in `topologies/`, their JSON schema in `schema/`, hashed Python requirements, and later the lab scripts |
 | `poc/`, `docs/poc/` | Proof of concept scripts and their records |
 | `docs/plan/` | The implementation plan |
 

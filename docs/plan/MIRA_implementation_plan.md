@@ -162,6 +162,7 @@ MIRA/
 │   ├── topologies/                    # small.json, small-v2.json, small-nolldp.json, large.json
 │   ├── credentials.psd1               # lab credentials: §7.6 canary values only (§7.2)
 │   ├── New-MiraLabData.ps1            # topology JSON → .snmprec + expected.json
+│   ├── snmp_client.py                 # the SNMP client of the lab (§7.2)
 │   ├── Start-MiraLab.ps1              # Linux only, uses sudo for the dummy interface
 │   ├── Stop-MiraLab.ps1
 │   └── requirements.txt               # snmpsim and Playwright pinned with hashes
@@ -1000,12 +1001,12 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
   * In each process, endpoints are numbered in command line order, from 0 and across engines, so the generator and `Start-MiraLab.ps1` use the same order. A router that answers on two addresses gets two endpoints with the same data.
   * v3 keys reach snmpsim as command line arguments and communities as data file and folder names, and other local users can see both. Lab credentials are therefore only §7.6 canary values, never real ones. `Start-MiraLab.ps1` passes them as an argument array and never writes its command line to output.
   * Both processes run with `--log-level=error`, because at info level snmpsim logs SNMPv3 keys in clear text. Each has its own log (`--logging-method=file:`) and index cache (`--cache-dir`) under `lab/out/`, as in PoC 2: cache file names and error messages contain communities. `Stop-MiraLab.ps1` stops both processes and removes these files.
-  * The lab is ready when every endpoint answers a GET of `sysName` with each credential that it accepts, polled with a timeout, as in PoC 2. The lab's SNMP client is pysnmp, already pinned in `lab/requirements.txt`, through a small Python helper in `lab/`; the lab never uses MIRA's SharpSnmpLib. The P4.2 checks below use the same helper. Bound ports are not enough: the first answer can take more than 1 s.
+  * The lab is ready when every endpoint answers a GET of `sysName` with each credential that it accepts, polled with a timeout, as in PoC 2. The lab's SNMP client is pysnmp, already pinned in `lab/requirements.txt`, through a small Python helper, `lab/snmp_client.py`; the lab never uses MIRA's SharpSnmpLib. The P4.2 checks below use the same helper. Bound ports are not enough: the first answer can take more than 1 s.
   * Each process answers one request at a time, and a delayed answer blocks every device in it. The slow device therefore never answers one record inside a walk (`wait` above 99999 ms), which blocks nothing. Its probe and `sysName` answer at once, so the readiness poll passes. The walk over that record times out after its retries and logs `SNMP_WALK_PARTIAL` (§5.6), and the device keeps the data of its other walks. That is a different path from the other-community device, which never answers and ends as `SNMP_TIMEOUT`. A trial with hand-written data (2026-12-26) showed that a bulk walk over the dropped record gets no answer in the SNMPv2c-only process either, and that another device keeps answering meanwhile. P4.2 confirms both with the generated data. If they do not hold, stop and ask. snmpsim drops the whole bulk response that would hold that record, and a bulk request reads up to `Snmp.MaxRepetitions` records past the end of its subtree. In the P3.1 smoke test a healthy walk next to the record timed out that way. The generator therefore keeps the record out of reach of every other walk, for example in the last subtree of the device file, with more than `Snmp.MaxRepetitions` records between it and the previous walk. A separate integration case runs the SNMP provider on only the slow device, with `Snmp.DeviceTimeBudgetSeconds` set to 3: below the start of the failed walk's last retry (about 4.75 s with the §5.11 defaults), so the budget runs out before the walk ends. It expects `SNMP_DEVICE_BUDGET_EXCEEDED` only (§5.6), and the provider must return within the budget plus one `Snmp.TimeoutMs` and a small margin, so the budget really stops the requests. Unit tests only cover a budget that is spent before the first request. This case tests a running walk through the provider, and `tests/Integration/SnmpWalk.Tests.ps1` tests one in the worker alone. No record answers late, and `deviation` is not used: it fails on Python 3.12. A device that must answer slowly but still answer needs its own process, and that needs the human's approval.
 * **Generator** `lab/New-MiraLabData.ps1 -Topology lab/topologies/small.json -OutputPath lab/out` produces:
   * the snmpsim data in the layout above, with one `.snmprec` file per endpoint (system group, ifTable, ifXTable, ipAddrTable, ipForwarding, LLDP local and remote tables, bridge base address, ENTITY-MIB chassis entries, router ARP tables);
   * `lab.manifest.json` (addresses to assign, endpoints, credentials **names** only);
-  * `expected.json`: the oracle for integration tests (expected devices, merged identities, links, levels, counts).
+  * `expected.json`: the oracle for integration tests (expected devices, merged identities, LLDP links, levels, subnets, counts). It has no subnet links until P7.1 defines which devices get one, and P8.6 adds the numbers of rendered nodes and edges (§7.4).
 * **`small` topology** (MVP gate: at least 50 simulated devices over several subnets):
 
   | Kind | Count | Notes |
@@ -1025,7 +1026,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
   Edge cases built in: one device with a malicious `sysName` (`</script><img src=x onerror=alert(1)>` and `=HYPERLINK("http://x","y")`), one slow device that never completes one walk (see above) and must end with `SNMP_WALK_PARTIAL` only, or with `SNMP_DEVICE_BUDGET_EXCEEDED` only in the run with a low budget, one device that only accepts another community (must end as `SNMP_TIMEOUT`, see §5.6), one SNMPv3-only device with a wrong password configured in the test credential (also from `lab/credentials.psd1`, `SNMP_AUTH_FAILED` and no SNMP data), one LLDP neighbor that is not scanned (placeholder path, reported as an unmanaged neighbor and not counted in the 55).
 * **`small-v2` topology** for history tests: one host removed, one host added, one host with a new IP but the same MAC, a printer with a new `sysDescr` (firmware), a server with a lower uptime (reboot), one access switch moved to the other distribution switch.
 * **`small-nolldp` topology**: `small` with all LLDP data removed, to prove the free-layout fallback.
-* **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report. The generator writes it as plain JSON without MIRA code. The performance test loads it through MIRA's storage, which checks it against the snapshot schema.
+* **`large` topology** (500 switches, 5 000 hosts) is only generated as a snapshot (no live simulation) for performance tests of merge, diff, topology and report. The generator writes it as plain JSON without MIRA code. P9.5 adds this, because it is the first task that uses the snapshot, and the schema that checks it comes in P6.1. Until then the generator refuses `large.json`. The performance test loads it through MIRA's storage, which checks it against the snapshot schema.
 
 ### 7.3 Unit test conventions (Pester 6)
 
@@ -1424,7 +1425,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P7.1 | `New-MiraTopology`: LLDP links with the local port of the neighbor entry (§5.3), placeholders, deduplication, subnet nodes | M | Unit tests with fixture topologies |
+| P7.1 | `New-MiraTopology`: LLDP links with the local port of the neighbor entry (§5.3), placeholders, deduplication, subnet nodes. Defines which devices link to a subnet node, also without LLDP data: ask the human first, because §5.5 does not say it for that case. `New-MiraLabData.ps1` then adds the subnet links to `expected.json` | M | Unit tests with fixture topologies, one of them without LLDP data |
 | P7.2 | `Resolve-MiraTopologyLevel` (§5.5) including config override and flat fallback | M | Tests: three-tier, collapsed core (two-tier), two disconnected components, no LLDP at all, phone/AP neighbors as endpoints |
 | P7.3 | Integration: levels in the `small` lab equal `expected.json` | S | Green |
 
@@ -1437,7 +1438,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P8.3 | `Export-MiraHtmlReport`: placeholder replacement, `EscapeHtml`, CSP with computed hashes | M | Injection tests (§7.6) green; static `report.js` checks green |
 | P8.4 | `Export-MiraCsvReport` with `Protect-MiraCsvValue`, BOM, `-UseCulture` | S | Formula test green; opens correctly in Excel with semicolon delimiter (manual check, noted in PR) |
 | P8.5 | Public `Export-MiraReport` with `-Open` (`Invoke-Item` on Windows, `xdg-open` on Linux, `open` on macOS, through `Start-Process`) | S | `-WhatIf` writes nothing |
-| P8.6 | Browser tests (§7.4) in `tests/Browser` and the CI integration job | M | All checks of §7.4 green in CI; screenshots uploaded on failure |
+| P8.6 | Browser tests (§7.4) in `tests/Browser` and the CI integration job. `New-MiraLabData.ps1` adds the numbers of rendered nodes and edges to `expected.json`, computed without MIRA code | M | All checks of §7.4 green in CI; screenshots uploaded on failure |
 
 ### Phase 9: Orchestration and user experience
 
@@ -1447,7 +1448,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 | P9.2 | Credential prompt behaviour (interactive vs non-interactive): asks for SNMPv3 by default (§5.2) | S | Tests with mocked `Read-Host` and a mocked interactivity check; no prompt for a community without the SNMPv2c switch |
 | P9.3 | Progress per phase, verbose messages, remediation texts on every user-facing error | M | Manual review: every `SNMP_*`, `SCOPE_*`, `CONFIG_*`, `SNAPSHOT_*` message tells the user what to do; an empty or missing list for `-Subnet` or `-Exclude` gets a MIRA message with an example |
 | P9.4 | `Get-MiraLog` | S | Filters on scan, level and code |
-| P9.5 | Performance check: `large` snapshot through merge, diff, topology and report model; `small` live scan duration recorded | S | Numbers recorded in `docs/poc/05-json-scale.md` follow-up section; no gating |
+| P9.5 | `New-MiraLabData.ps1` writes the `large` snapshot (§7.2). Performance check: that snapshot through merge, diff, topology and report model; `small` live scan duration recorded | S | The `large` snapshot is valid against the snapshot schema. Numbers recorded in `docs/poc/05-json-scale.md` follow-up section; no gating |
 
 ### Phase 10: Documentation and MVP release
 

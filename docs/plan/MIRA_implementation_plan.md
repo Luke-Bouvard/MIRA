@@ -158,6 +158,7 @@ MIRA/
 │   ├── Fixtures/                      # recorded SNMP walks, ARP outputs, snapshots
 │   └── Helpers/                       # TestHelpers.psm1 (module import, builders, canary search, lab guard)
 ├── lab/
+│   ├── schema/topology.v1.schema.json # checks the files in topologies/
 │   ├── topologies/                    # small.json, small-v2.json, small-nolldp.json, large.json
 │   ├── credentials.psd1               # lab credentials: §7.6 canary values only (§7.2)
 │   ├── New-MiraLabData.ps1            # topology JSON → .snmprec + expected.json
@@ -1012,7 +1013,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
   | Core switch | 1 | LLDP to both distribution switches |
   | Distribution switch | 2 | |
   | Access switch | 6 | |
-  | Router / firewall | 1 | `ipForwarding = 1`, ARP table with all user hosts, answers SNMP on two IPs, VRRP virtual MAC entry for the gateway |
+  | Router / firewall | 1 | `ipForwarding = 1`, ARP table with every other device of the lab, as on a real router, answers SNMP on two IPs, VRRP virtual MAC entry for the gateway. Without its ARP entry, the server that gives no SNMP data would also show as an unmanaged neighbor |
   | Linux server (net-snmp profile, LLDP) | 3 | |
   | Printer (SNMP, no LLDP) | 2 | |
   | Hosts answering ping | 20 | |

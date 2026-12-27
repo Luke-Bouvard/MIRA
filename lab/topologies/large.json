@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "large",
+  "description": "500 switches and 5 000 hosts for the performance tests. It is only written as a snapshot and never simulated, so the file gives counts instead of devices. The core switch has 25 neighbors and a distribution switch at most 20, so MIRA picks the core switch as the core.",
+  "generated": {
+    "switches": { "core": 1, "distribution": 25, "access": 474, "subnet": "198.19.0.0/22" },
+    "hosts": { "count": 5000, "firstSubnet": "198.18.0.0/24", "subnetCount": 100 }
+  }
+}

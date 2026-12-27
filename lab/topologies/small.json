@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "name": "small",
+  "description": "55 devices in 5 subnets with every edge case of plan section 7.2: a malicious name (acc-3), a slow device (acc-4), a device that refuses SNMPv3 (acc-5), one that accepts both versions (acc-6), a wrong SNMPv3 password (srv-3), another community (prn-2) and a neighbor that no scan reaches (ap-1).",
+  "subnets": [
+    { "cidr": "198.18.1.0/24", "use": "Management" },
+    { "cidr": "198.18.10.0/24", "use": "Users" },
+    { "cidr": "198.18.11.0/24", "use": "Users" },
+    { "cidr": "198.18.12.0/24", "use": "Users" },
+    { "cidr": "198.18.20.0/24", "use": "Servers" }
+  ],
+  "devices": [
+    {
+      "name": "rtr-1", "kind": "Router", "level": "Access", "mac": "00a0c9000100", "ping": true,
+      "addresses": ["198.18.1.1", "198.18.10.1", "198.18.11.1", "198.18.12.1", "198.18.20.1"],
+      "virtualGateways": [{ "address": "198.18.10.1", "mac": "00005e00010a" }],
+      "snmp": {
+        "addresses": ["198.18.1.1", "198.18.10.1"], "accepts": { "v2c": "scan" }, "ports": 5, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "rtr-1", "sysObjectId": "1.3.6.1.4.1.32473.1.1", "sysDescr": "Lab Router LR-100, Version 7.1.2",
+        "model": "LR-100", "serialNumber": "LAB000001"
+      }
+    },
+    {
+      "name": "core-1", "kind": "CoreSwitch", "level": "Core", "mac": "00a0c9000200", "ping": true,
+      "addresses": ["198.18.1.2"],
+      "snmp": {
+        "addresses": ["198.18.1.2"], "accepts": { "v2c": "scan" }, "ports": 8, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "core-1", "sysObjectId": "1.3.6.1.4.1.32473.1.2", "sysDescr": "Lab Switch LS-900, Version 4.2.1",
+        "model": "LS-900", "serialNumber": "LAB000002"
+      }
+    },
+    {
+      "name": "dist-1", "kind": "DistributionSwitch", "level": "Distribution", "mac": "00a0c9000300", "ping": true,
+      "addresses": ["198.18.1.11"],
+      "snmp": {
+        "addresses": ["198.18.1.11"], "accepts": { "v3": "scan" }, "ports": 8, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "dist-1", "sysObjectId": "1.3.6.1.4.1.32473.1.3", "sysDescr": "Lab Switch LS-500, Version 4.2.1",
+        "model": "LS-500", "serialNumber": "LAB000003"
+      }
+    },
+    {
+      "name": "dist-2", "kind": "DistributionSwitch", "level": "Distribution", "mac": "00a0c9000400", "ping": true,
+      "addresses": ["198.18.1.12"],
+      "snmp": {
+        "addresses": ["198.18.1.12"], "accepts": { "v2c": "scan" }, "ports": 8, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "dist-2", "sysObjectId": "1.3.6.1.4.1.32473.1.3", "sysDescr": "Lab Switch LS-500, Version 4.2.1",
+        "model": "LS-500", "serialNumber": "LAB000004"
+      }
+    },
+    {
+      "name": "acc-1", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9000500", "ping": true,
+      "addresses": ["198.18.1.21"],
+      "snmp": {
+        "addresses": ["198.18.1.21"], "accepts": { "v2c": "scan" }, "ports": 12, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "acc-1", "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000005"
+      }
+    },
+    {
+      "name": "acc-2", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9000600", "ping": true,
+      "addresses": ["198.18.1.22"],
+      "snmp": {
+        "addresses": ["198.18.1.22"], "accepts": { "v3": "scan" }, "ports": 12, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "acc-2", "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000006"
+      }
+    },
+    {
+      "name": "acc-3", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9000700", "ping": true,
+      "addresses": ["198.18.1.23"],
+      "snmp": {
+        "addresses": ["198.18.1.23"], "accepts": { "v2c": "scan" }, "ports": 12, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "=HYPERLINK(\"http://x\",\"y\")</script><img src=x onerror=alert(1)>",
+        "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000007"
+      }
+    },
+    {
+      "name": "acc-4", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9000800", "ping": true,
+      "addresses": ["198.18.1.24"],
+      "snmp": {
+        "addresses": ["198.18.1.24"], "accepts": { "v2c": "scan" }, "ports": 12, "slow": true, "uptimeSeconds": 8640000,
+        "sysName": "acc-4", "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000008"
+      }
+    },
+    {
+      "name": "acc-5", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9000900", "ping": true,
+      "addresses": ["198.18.1.25"],
+      "snmp": {
+        "addresses": ["198.18.1.25"], "accepts": { "v3": "other", "v2c": "scan" }, "ports": 12, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "acc-5", "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000009"
+      }
+    },
+    {
+      "name": "acc-6", "kind": "AccessSwitch", "level": "Access", "mac": "00a0c9001000", "ping": true,
+      "addresses": ["198.18.1.26"],
+      "snmp": {
+        "addresses": ["198.18.1.26"], "accepts": { "v3": "scan", "v2c": "scan" }, "ports": 12, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "acc-6", "sysObjectId": "1.3.6.1.4.1.32473.1.4", "sysDescr": "Lab Switch LS-200, Version 4.2.1",
+        "model": "LS-200", "serialNumber": "LAB000010"
+      }
+    },
+    {
+      "name": "srv-1", "kind": "LinuxServer", "level": "Endpoint", "mac": "00a0c9001100", "ping": true,
+      "addresses": ["198.18.20.11"],
+      "snmp": {
+        "addresses": ["198.18.20.11"], "accepts": { "v2c": "scan" }, "ports": 1, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "srv-1", "sysObjectId": "1.3.6.1.4.1.8072.3.2.10", "sysDescr": "Linux srv-1 6.8.0-49-generic #49-Ubuntu SMP x86_64",
+        "model": null, "serialNumber": null
+      }
+    },
+    {
+      "name": "srv-2", "kind": "LinuxServer", "level": "Endpoint", "mac": "00a0c9001200", "ping": true,
+      "addresses": ["198.18.20.12"],
+      "snmp": {
+        "addresses": ["198.18.20.12"], "accepts": { "v2c": "scan" }, "ports": 1, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "srv-2", "sysObjectId": "1.3.6.1.4.1.8072.3.2.10", "sysDescr": "Linux srv-2 6.8.0-49-generic #49-Ubuntu SMP x86_64",
+        "model": null, "serialNumber": null
+      }
+    },
+    {
+      "name": "srv-3", "kind": "LinuxServer", "level": "Endpoint", "mac": "00a0c9001300", "ping": true,
+      "addresses": ["198.18.20.13"],
+      "snmp": {
+        "addresses": ["198.18.20.13"], "accepts": { "v3": "other" }, "ports": 1, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "srv-3", "sysObjectId": "1.3.6.1.4.1.8072.3.2.10", "sysDescr": "Linux srv-3 6.8.0-49-generic #49-Ubuntu SMP x86_64",
+        "model": null, "serialNumber": null
+      }
+    },
+    {
+      "name": "prn-1", "kind": "Printer", "level": "Endpoint", "mac": "00a0c9001400", "ping": true,
+      "addresses": ["198.18.11.50"],
+      "snmp": {
+        "addresses": ["198.18.11.50"], "accepts": { "v2c": "scan" }, "ports": 1, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "prn-1", "sysObjectId": "1.3.6.1.4.1.32473.2.1", "sysDescr": "Lab Printer LP-30, Firmware 2.1.0",
+        "model": "LP-30", "serialNumber": "LAB000014"
+      }
+    },
+    {
+      "name": "prn-2", "kind": "Printer", "level": "Endpoint", "mac": "00a0c9001500", "ping": true,
+      "addresses": ["198.18.12.50"],
+      "snmp": {
+        "addresses": ["198.18.12.50"], "accepts": { "v2c": "other" }, "ports": 1, "slow": false, "uptimeSeconds": 8640000,
+        "sysName": "prn-2", "sysObjectId": "1.3.6.1.4.1.32473.2.1", "sysDescr": "Lab Printer LP-30, Firmware 2.1.0",
+        "model": "LP-30", "serialNumber": "LAB000015"
+      }
+    },
+    { "name": "host-01", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010100", "ping": true, "addresses": ["198.18.10.101"] },
+    { "name": "host-02", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010200", "ping": true, "addresses": ["198.18.10.102"] },
+    { "name": "host-03", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010300", "ping": true, "addresses": ["198.18.10.103"] },
+    { "name": "host-04", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010400", "ping": true, "addresses": ["198.18.10.104"] },
+    { "name": "host-05", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010500", "ping": true, "addresses": ["198.18.10.105"] },
+    { "name": "host-06", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010600", "ping": true, "addresses": ["198.18.10.106"] },
+    { "name": "host-07", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010700", "ping": true, "addresses": ["198.18.10.107"] },
+    { "name": "host-08", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010800", "ping": true, "addresses": ["198.18.11.108"] },
+    { "name": "host-09", "kind": "Host", "level": "Endpoint", "mac": "00a0c9010900", "ping": true, "addresses": ["198.18.11.109"] },
+    { "name": "host-10", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011000", "ping": true, "addresses": ["198.18.11.110"] },
+    { "name": "host-11", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011100", "ping": true, "addresses": ["198.18.11.111"] },
+    { "name": "host-12", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011200", "ping": true, "addresses": ["198.18.11.112"] },
+    { "name": "host-13", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011300", "ping": true, "addresses": ["198.18.11.113"] },
+    { "name": "host-14", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011400", "ping": true, "addresses": ["198.18.11.114"] },
+    { "name": "host-15", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011500", "ping": true, "addresses": ["198.18.12.115"] },
+    { "name": "host-16", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011600", "ping": true, "addresses": ["198.18.12.116"] },
+    { "name": "host-17", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011700", "ping": true, "addresses": ["198.18.12.117"] },
+    { "name": "host-18", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011800", "ping": true, "addresses": ["198.18.12.118"] },
+    { "name": "host-19", "kind": "Host", "level": "Endpoint", "mac": "00a0c9011900", "ping": true, "addresses": ["198.18.12.119"] },
+    { "name": "host-20", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012000", "ping": true, "addresses": ["198.18.12.120"] },
+    { "name": "host-21", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012100", "ping": false, "addresses": ["198.18.10.121"] },
+    { "name": "host-22", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012200", "ping": false, "addresses": ["198.18.10.122"] },
+    { "name": "host-23", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012300", "ping": false, "addresses": ["198.18.10.123"] },
+    { "name": "host-24", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012400", "ping": false, "addresses": ["198.18.10.124"] },
+    { "name": "host-25", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012500", "ping": false, "addresses": ["198.18.10.125"] },
+    { "name": "host-26", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012600", "ping": false, "addresses": ["198.18.10.126"] },
+    { "name": "host-27", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012700", "ping": false, "addresses": ["198.18.10.127"] },
+    { "name": "host-28", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012800", "ping": false, "addresses": ["198.18.11.128"] },
+    { "name": "host-29", "kind": "Host", "level": "Endpoint", "mac": "00a0c9012900", "ping": false, "addresses": ["198.18.11.129"] },
+    { "name": "host-30", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013000", "ping": false, "addresses": ["198.18.11.130"] },
+    { "name": "host-31", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013100", "ping": false, "addresses": ["198.18.11.131"] },
+    { "name": "host-32", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013200", "ping": false, "addresses": ["198.18.11.132"] },
+    { "name": "host-33", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013300", "ping": false, "addresses": ["198.18.11.133"] },
+    { "name": "host-34", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013400", "ping": false, "addresses": ["198.18.11.134"] },
+    { "name": "host-35", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013500", "ping": false, "addresses": ["198.18.12.135"] },
+    { "name": "host-36", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013600", "ping": false, "addresses": ["198.18.12.136"] },
+    { "name": "host-37", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013700", "ping": false, "addresses": ["198.18.12.137"] },
+    { "name": "host-38", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013800", "ping": false, "addresses": ["198.18.12.138"] },
+    { "name": "host-39", "kind": "Host", "level": "Endpoint", "mac": "00a0c9013900", "ping": false, "addresses": ["198.18.12.139"] },
+    { "name": "host-40", "kind": "Host", "level": "Endpoint", "mac": "00a0c9014000", "ping": false, "addresses": ["198.18.12.140"] }
+  ],
+  "unmanagedNeighbors": [
+    { "name": "ap-1", "kind": "AccessPoint", "level": "Endpoint", "mac": "00a0c9001600" }
+  ],
+  "links": [
+    { "from": "core-1", "fromPort": 1, "to": "dist-1", "toPort": 1 },
+    { "from": "core-1", "fromPort": 2, "to": "dist-2", "toPort": 1 },
+    { "from": "core-1", "fromPort": 3, "to": "rtr-1", "toPort": 1 },
+    { "from": "core-1", "fromPort": 4, "to": "srv-1", "toPort": 1 },
+    { "from": "core-1", "fromPort": 5, "to": "srv-2", "toPort": 1 },
+    { "from": "core-1", "fromPort": 6, "to": "srv-3", "toPort": 1 },
+    { "from": "dist-1", "fromPort": 2, "to": "acc-1", "toPort": 1 },
+    { "from": "dist-1", "fromPort": 3, "to": "acc-2", "toPort": 1 },
+    { "from": "dist-1", "fromPort": 4, "to": "acc-3", "toPort": 1 },
+    { "from": "dist-2", "fromPort": 2, "to": "acc-4", "toPort": 1 },
+    { "from": "dist-2", "fromPort": 3, "to": "acc-5", "toPort": 1 },
+    { "from": "dist-2", "fromPort": 4, "to": "acc-6", "toPort": 1 },
+    { "from": "acc-2", "fromPort": 2, "to": "ap-1", "toPort": 1 }
+  ]
+}

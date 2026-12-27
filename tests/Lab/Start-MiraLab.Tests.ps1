@@ -75,6 +75,11 @@ Describe 'The lab scripts' -Skip:(-not $IsLinux) {
                     ConvertTo-Json -InputObject $links -Depth 5 -Compress
                 }
                 'route show 198.18.0.0/15' { if ($network.Route) { 'blackhole 198.18.0.0/15 ' } }
+                # Also shows the routes to a part of the range.
+                'route show root 198.18.0.0/15' {
+                    if ($network.Route) { 'blackhole 198.18.0.0/15 ' }
+                    if ($network.ForeignRoute) { $network.ForeignRoute }
+                }
                 default { throw "The test does not know: ip $_" }
             }
         }
@@ -115,9 +120,22 @@ Describe 'The lab scripts' -Skip:(-not $IsLinux) {
             @(Get-Process | Where-Object -FilterScript { $_.CommandLine -and $_.CommandLine.Contains("$binFolder/snmpsim-command-responder") })
         }
 
+        function Wait-TestResponder {
+            # Both stand-ins for snmpsim have written their files. Start-MiraLab.ps1 does not wait for that,
+            # because the stand-in for Python answers at once.
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            foreach ($program in @('snmpsim-command-responder', 'snmpsim-command-responder-lite')) {
+                while (-not (Test-Path -LiteralPath "$binFolder/$program.ready")) {
+                    if ($clock.Elapsed.TotalSeconds -gt 30) { throw "The stand-in $program did not start." }
+                    Start-Sleep -Milliseconds 20
+                }
+            }
+        }
+
         function Get-TestArgument {
             # The arguments that a stand-in for snmpsim received.
             param([string] $Program)
+            Wait-TestResponder
             [System.IO.File]::ReadAllLines("$binFolder/$Program.arguments")
         }
 
@@ -149,7 +167,7 @@ param([string] `$Topology)
         $script:start = Join-Path -Path $labFolder -ChildPath 'Start-MiraLab.ps1'
         $script:stop = Join-Path -Path $labFolder -ChildPath 'Stop-MiraLab.ps1'
         $script:network = [pscustomobject]@{
-            Link = $false; Route = $false; Refuse = ''
+            Link = $false; Route = $false; ForeignRoute = ''; Refuse = ''
             Addresses = [System.Collections.Generic.List[string]]::new(); Calls = [System.Collections.Generic.List[string]]::new()
         }
 
@@ -163,6 +181,7 @@ for option in "$@"; do
         --logging-method=file:*) : > "${option#--logging-method=file:}" ;;
     esac
 done
+: > "$0.ready"
 i=0
 while [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done
 '@
@@ -301,6 +320,35 @@ cat "$(dirname "$0")/answers.json"
             @(Get-TestResponder).Count | Should-Be 0
         }
 
+        It 'accepts an address in the upper half of the lab range' {
+            Use-TestManifestAddress -Old '"198.18.10.101"' -New '"198.19.255.254"'
+
+            $null = & $start -Topology small
+
+            $network.Addresses.Contains('198.19.255.254') | Should-BeTrue
+        }
+
+        It 'changes nothing when another route covers a part of the lab range' {
+            # It would win over the blackhole route, so a probe could leave this machine.
+            $network.ForeignRoute = '198.18.0.0/16 dev tun0 scope link '
+
+            { & $start -Topology small } | Should-Throw -ExceptionMessage '*198.18.0.0/16 dev tun0*'
+
+            $network.Calls.Count | Should-Be 0
+            @(Get-TestResponder).Count | Should-Be 0
+        }
+
+        It 'uses only the credentials that the generator has checked' {
+            $path = "$labFolder/credentials.psd1"
+            $extra = "extra = @{ v3 = @{ Name = 'lab-v3'; UserName = 'mira-lab'; AuthProtocol = 'SHA256'; AuthPassword = 'MIRA-CANARY-unchecked'; PrivacyProtocol = 'AES128'; PrivacyPassword = 'MIRA-CANARY-unchecked' } }"
+            [System.IO.File]::WriteAllText($path, [System.IO.File]::ReadAllText($path).Replace('    other = @{', "    $extra`n    other = @{"))
+            (Import-PowerShellDataFile -LiteralPath $path).ContainsKey('extra') | Should-BeTrue
+
+            $null = & $start -Topology small
+
+            (Get-TestArgument -Program 'snmpsim-command-responder') -join ' ' | Should-NotMatchString 'unchecked'
+        }
+
         It 'refuses the topology <Name>' -ForEach @(
             @{ Name = 'large'; Message = '*never simulated*' }
             @{ Name = '../topologies/small'; Message = '*name of a file in lab/topologies*' }
@@ -373,6 +421,8 @@ cat "$(dirname "$0")/answers.json"
     Context 'Stop-MiraLab.ps1' {
         It 'ends snmpsim and removes its logs and caches and the network, but keeps the generated data' {
             $null = & $start -Topology small
+            Wait-TestResponder
+            foreach ($name in @('v2c.log', 'v3.log', 'v2c.output.txt', 'v3.output.txt', 'cache-v2c', 'cache-v3')) { Test-Path -LiteralPath "$outFolder/$name" | Should-BeTrue }
             $network.Calls.Clear()
 
             & $stop
@@ -397,6 +447,16 @@ cat "$(dirname "$0")/answers.json"
 
             $network.Calls.Count | Should-Be 0
             @(Get-TestResponder).Count | Should-Be 0
+        }
+
+        It 'leaves a process alone that only mentions the snmpsim of this lab' {
+            $other = [System.Diagnostics.Process]::Start('sh', [string[]]@('-c', "sleep 20; : $binFolder/snmpsim-command-responder --cache-dir=$outFolder/cache-v3"))
+            try {
+                & $stop
+                $other.HasExited | Should-BeFalse
+            } finally {
+                $other.Kill($true)
+            }
         }
 
         It 'leaves an snmpsim that belongs to something else alone' {

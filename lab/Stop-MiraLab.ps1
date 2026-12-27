@@ -42,8 +42,21 @@ function Get-MiraLabResponder {
     # from any other snmpsim, and also finds those of a start that was interrupted.
     [OutputType([System.Diagnostics.Process])]
     param()
-    Get-Process | Where-Object -FilterScript {
-        $_.CommandLine -and $_.CommandLine.Contains('snmpsim-command-responder') -and $_.CommandLine.Contains("--cache-dir=$outputFolder/cache-")
+    [string[]] $programs = @('snmpsim-command-responder', 'snmpsim-command-responder-lite')
+    [string[]] $caches = @("--cache-dir=$outputFolder/cache-v2c", "--cache-dir=$outputFolder/cache-v3")
+    foreach ($process in (Get-Process | Where-Object -FilterScript { $_.CommandLine -and $_.CommandLine.Contains("$outputFolder/cache-") })) {
+        # The arguments one by one: a shell or an editor can hold the same text in a single argument.
+        try {
+            [string[]] $arguments = [System.IO.File]::ReadAllText("/proc/$($process.Id)/cmdline").Split([char]0)
+        } catch [System.IO.IOException] {
+            # The process ended in the meantime, so there is nothing left to stop.
+            continue
+        }
+        # The program comes first, or second after the Python that runs it.
+        [string[]] $names = @($arguments | Select-Object -First 2 | ForEach-Object -Process { [System.IO.Path]::GetFileName($_) })
+        if (@($names | Where-Object -FilterScript { $_ -cin $programs }).Count -gt 0 -and @($arguments | Where-Object -FilterScript { $_ -cin $caches }).Count -gt 0) {
+            $process
+        }
     }
 }
 

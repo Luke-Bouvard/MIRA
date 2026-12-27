@@ -14,8 +14,9 @@
     are changed. So a second start gives the same lab, and another topology replaces the first one.
 
     The script runs only on Linux. It needs the packages of lab/requirements.txt, in .venv or on the PATH,
-    and uses sudo only for ip commands on mira-lab0 and for the route. Before the first of these it checks
-    that every address is in 198.18.0.0/15.
+    and uses sudo only for ip commands on mira-lab0 and for the route. sudo must not ask for a password: run
+    "sudo -v" first when it does. Before the first of these commands the script checks that every address is
+    in 198.18.0.0/15, and that no other route covers a part of that range.
 
     snmpsim gets the lab credentials as command line arguments and file names, which other users of this
     machine can see. They must be canary values, and the generator checks that.
@@ -133,6 +134,7 @@ function Get-MiraLabArgument {
             if ($Process -ceq 'v3') { '--v3-engine-id=auto' }
             "--data-dir=$OutputFolder/$dataPath"
             if ($Process -ceq 'v3') {
+                # The manifest names the SNMPv3 credential first.
                 [hashtable] $user = $Account[$item['credentials'][0]]
                 "--v3-user=$($user['UserName'])"
                 "--v3-auth-proto=$($user['AuthProtocol'])"
@@ -192,7 +194,7 @@ function Wait-MiraLabEndpoint {
     }
 }
 
-# Everything is checked before the running lab or the network changes.
+# Everything is checked before a process or the network changes. Only the files in lab/out are new by then.
 [string] $programFolder = Find-MiraLabProgramFolder
 [string] $topologyPath = Join-Path -Path $PSScriptRoot -ChildPath "topologies/$Topology.json"
 [pscustomobject] $generated = & (Join-Path -Path $PSScriptRoot -ChildPath 'New-MiraLabData.ps1') -Topology $topologyPath
@@ -201,10 +203,20 @@ function Wait-MiraLabEndpoint {
 foreach ($address in @($manifest['addresses']) + @($manifest['endpoints'] | ForEach-Object -Process { $_['address'] })) {
     if (-not (Test-MiraLabAddress -Address $address)) { throw "$address is outside the lab range 198.18.0.0/15." }
 }
+# A route to a part of the range, for example of a VPN, wins over the blackhole route. Probes to unassigned
+# lab addresses would then leave this machine.
+[string[]] $showRange = @('route', 'show', 'root', '198.18.0.0/15')
+[string[]] $foreignRoutes = @(& ip @showRange | Where-Object -FilterScript { $_ -cnotmatch '\Ablackhole 198\.18\.0\.0/15( |\z)' })
+if ($foreignRoutes.Count -gt 0) {
+    throw "Another route already uses the lab range 198.18.0.0/15: $(@($foreignRoutes | ForEach-Object -Process { $_.Trim() }) -join ', '). Remove it before you start the lab."
+}
 
 [hashtable] $sets = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'credentials.psd1')
 [hashtable] $account = @{}
-foreach ($set in $sets.Values) { foreach ($credential in $set.Values) { $account[$credential['Name']] = $credential } }
+# Only these four: the generator has checked that they are canary values.
+foreach ($set in @('scan', 'other')) {
+    foreach ($version in @('v3', 'v2c')) { $account[$sets[$set][$version]['Name']] = $sets[$set][$version] }
+}
 [hashtable] $sysName = @{}
 foreach ($device in ([System.IO.File]::ReadAllText($topologyPath) | ConvertFrom-Json -AsHashtable)['devices']) {
     if ($device['snmp']) { foreach ($address in $device['snmp']['addresses']) { $sysName[$address] = $device['snmp']['sysName'] } }

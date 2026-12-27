@@ -86,7 +86,7 @@ python3 -m venv .venv
 ./lab/Stop-MiraLab.ps1
 ```
 
-The lab exists only on this machine: a dummy interface `mira-lab0`, a route that blocks every other address in the lab range, and two snmpsim processes. `sudo` is used only for the interface and the route.
+The lab exists only on this machine: a dummy interface `mira-lab0`, a route that blocks every other address in the lab range, and two snmpsim processes. `sudo` is used only for the interface and the route. The scripts cannot ask for a password: run `sudo -v` first when your `sudo` needs one.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch, Build, Analyze, UnitTest` on Ubuntu and Windows for every pull request and every push to `main`.
 

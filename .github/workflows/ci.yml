@@ -29,3 +29,38 @@ jobs:
         with:
           name: unit-results-${{ matrix.os }}
           path: out/test-results
+  integration:
+    needs: unit
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # The lab scripts and tests look for snmpsim only in .venv, see plan section 7.2.
+      - name: Install the lab packages in .venv
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --require-hashes -r lab/requirements.txt
+      - name: Build module
+        shell: pwsh
+        run: ./build/build.ps1 -Task Bootstrap, Fetch, Build
+      - name: Start lab
+        shell: pwsh
+        run: ./lab/Start-MiraLab.ps1 -Topology small
+      - name: Integration tests
+        shell: pwsh
+        run: ./build/build.ps1 -Task IntegrationTest
+      # The browser tests of plan section 7.4 come here with P8.6.
+      - name: Stop lab
+        if: always()
+        shell: pwsh
+        run: ./lab/Stop-MiraLab.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: integration-results
+          path: out/test-results

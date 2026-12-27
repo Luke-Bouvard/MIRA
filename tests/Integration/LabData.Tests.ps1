@@ -26,6 +26,12 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
     @{ Name = 'small-nolldp' }
 ) {
     BeforeAll {
+        # What AfterAll cleans up. Set first, so that it never sees the values of the topology before.
+        $script:responders = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:addedAddresses = [System.Collections.Generic.List[string]]::new()
+        $script:createdNetwork = $false
+        $script:createdRoute = $false
+
         $script:repositoryRoot = Get-MiraTestRepositoryRoot
         $script:binFolder = Join-Path -Path $repositoryRoot -ChildPath '.venv/bin'
         if (-not (Test-Path -LiteralPath "$binFolder/snmpsim-command-responder-lite" -PathType Leaf)) {
@@ -97,7 +103,6 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
             Invoke-TestSudoIp -ArgumentList @('route', 'add', 'blackhole', '198.18.0.0/15')
         }
         # Only what this test adds is removed afterwards.
-        $script:addedAddresses = [System.Collections.Generic.List[string]]::new()
         $present = (& ip -o -4 addr show dev mira-lab0) -join "`n"
         foreach ($address in $manifest['addresses']) {
             if ($address -notmatch '\A198\.1[89]\.') {
@@ -110,7 +115,6 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
         }
 
         # The two processes of plan section 7.2.
-        $script:responders = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
         $endpoints = @($manifest['endpoints'] | Where-Object -FilterScript { $_['process'] -ceq 'v2c' })
         [string[]] $liteArguments = @(
             '--v2c-arch'
@@ -126,7 +130,7 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
                 "--v3-priv-proto=$($user['PrivacyProtocol'])", "--v3-priv-key=$($user['PrivacyPassword'])"
                 "--agent-udpv4-endpoint=$($endpoint['address']):$($manifest['port'])"
             })
-        $responders.Add((Invoke-TestResponder -Program 'snmpsim-command-responder'-Log 'v3' -ArgumentList $fullArguments))
+        $responders.Add((Invoke-TestResponder -Program 'snmpsim-command-responder' -Log 'v3' -ArgumentList $fullArguments))
 
         # Ready when every endpoint answers with each credential that it accepts.
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -150,11 +154,15 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
             if (-not $process.HasExited) { $process.Kill($true) }
             $process.WaitForExit()
         }
-        foreach ($address in $addedAddresses) {
-            Invoke-TestSudoIp -ArgumentList @('addr', 'del', "$address/32", 'dev', 'mira-lab0')
-        }
-        if ($createdRoute) { Invoke-TestSudoIp -ArgumentList @('route', 'del', 'blackhole', '198.18.0.0/15') }
-        if ($createdNetwork) { Invoke-TestSudoIp -ArgumentList @('link', 'del', 'mira-lab0') }
+        # Every step is tried, so one failure does not leave the rest of the network behind.
+        $commands = [System.Collections.Generic.List[string[]]]::new()
+        foreach ($address in $addedAddresses) { $commands.Add([string[]]@('addr', 'del', "$address/32", 'dev', 'mira-lab0')) }
+        if ($createdRoute) { $commands.Add([string[]]@('route', 'del', 'blackhole', '198.18.0.0/15')) }
+        if ($createdNetwork) { $commands.Add([string[]]@('link', 'del', 'mira-lab0')) }
+        [string[]] $failures = @(foreach ($command in $commands) {
+                try { Invoke-TestSudoIp -ArgumentList $command } catch [System.Management.Automation.RuntimeException] { $_.Exception.Message }
+            })
+        if ($failures.Count -gt 0) { throw "The lab network was not removed completely. $($failures -join ' ')" }
     }
 
     It 'answers on every endpoint with exactly the credentials that the device accepts' {
@@ -200,24 +208,28 @@ Describe 'The generated data of <Name> in snmpsim' -Skip:(-not $IsLinux) -ForEac
         foreach ($name in @('prn-2', 'dist-1', 'core-1')) { $answers[$name]['status'] | Should-Be 'timeout' }
     }
 
-    It 'gives every record of every file in a walk, but for the dropped one' {
-        # The two trees of a file, without the last table of the slow device.
+    It 'gives every record of every file in a walk' {
+        # The two trees of a file. The next test reads the second one of the slow device, in parts.
         [hashtable[]] $requests = @(foreach ($endpoint in $manifest['endpoints']) {
-                foreach ($root in @('1.0.8802', '1.3.6')) {
-                    if ($endpoint['device'] -ceq 'acc-4' -and $root -ceq '1.3.6') { continue }
+                foreach ($root in (($endpoint['device'] -ceq 'acc-4') ? @('1.0.8802') : @('1.0.8802', '1.3.6'))) {
                     @{ id = "$($endpoint['address']) $root"; address = $endpoint['address']; credential = $credentials[$endpoint['credentials'][0]]; walk = $root }
                 }
             })
         $answers = Invoke-TestSnmpClient -Request $requests -TimeoutSeconds 30
 
         foreach ($endpoint in $manifest['endpoints']) {
-            if ($endpoint['device'] -ceq 'acc-4') { continue }
             $folder = Join-Path -Path $labPath -ChildPath $endpoint['dataPath']
             $file = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter "$($endpoint['transportId']).snmprec")[0]
             [string[]] $oids = @([System.IO.File]::ReadAllLines($file.FullName) | ForEach-Object -Process { ($_ -split '\|')[0] })
-            [string[]] $found = @(foreach ($root in @('1.0.8802', '1.3.6')) { $answers["$($endpoint['address']) $root"]['varbinds'] | ForEach-Object -Process { $_[0] } })
-            $found -join ' ' | Should-BeString ($oids -join ' ') -CaseSensitive
+            foreach ($root in @('1.0.8802', '1.3.6')) {
+                $answer = $answers["$($endpoint['address']) $root"]
+                if ($null -eq $answer) { continue }
+                $answer['status'] | Should-Be 'answer'
+                [string[]] $found = @($answer['varbinds'] | ForEach-Object -Process { $_[0] })
+                $found -join ' ' | Should-BeString (@($oids | Where-Object -FilterScript { $_.StartsWith("$root.") }) -join ' ') -CaseSensitive
+            }
         }
+        $answers.Count | Should-Be 31
     }
 
     It 'drops only the walk over one record of the slow device, while every other device keeps answering' {

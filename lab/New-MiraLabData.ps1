@@ -13,7 +13,8 @@
                         MIRA code, so the integration tests can check MIRA against it.
 
     The script refuses a topology that the lab cannot simulate, or in which MIRA could not find a
-    device, and then writes nothing. Files of an earlier run are replaced.
+    device or its MAC address, and then writes nothing. Files of an earlier run are replaced. A folder
+    snmpsim that this script did not write is never deleted.
 
     The names of some files and folders hold a community, because snmpsim finds its data that way. The
     credentials must therefore be canary values.
@@ -34,8 +35,10 @@
     expected.json: "name" is the name in the topology file, and "snmp.data.sysName" the one that the
     device sends. "mac" identifies the device. "snmp" is null for a device without SNMP, and
     "snmp.data" for one that gives the scan no data. "errors" are the codes in Errors of the device,
-    "eventCodes" those that the log must show for its address: a device that never answers has no
-    Errors, but is logged as SNMP_TIMEOUT. "links" are the LLDP links that a readable device reports.
+    "eventCodes" the failures that the log must show for its address: a device that never answers has
+    no Errors, but is logged as SNMP_TIMEOUT. The log can hold more codes, such as SNMP_SAME_DEVICE for
+    the second address of a router, and SNMP_TIMEOUT for a version that a device does not speak.
+    "links" are the LLDP links that a readable device reports.
 .EXAMPLE
     ./lab/New-MiraLabData.ps1 -Topology ./lab/topologies/small.json
 
@@ -161,8 +164,9 @@ function Get-MiraLabTopologyProblem {
         $values | Group-Object | Where-Object -Property Count -GT -Value 1 | ForEach-Object -Process { "$($_.Name) is used more than once." }
     }
 
+    # The subnets of which the scan reads the ARP table.
     [object[]] $routed = @(
-        $devices | Where-Object -FilterScript { $_['kind'] -ceq 'Router' } |
+        $devices | Where-Object -FilterScript { $_['kind'] -ceq 'Router' -and $_['snmp']['accepts'].Values -ccontains 'scan' } |
             ForEach-Object -Process { $_['addresses'] } |
             ForEach-Object -Process { Find-MiraLabSubnet -Address $_ -Subnet $Subnet }
     )
@@ -171,13 +175,14 @@ function Get-MiraLabTopologyProblem {
     foreach ($device in $devices) {
         [string] $name = $device['name']
         [System.Collections.IDictionary] $snmp = $device['snmp']
+        [bool] $isRead = $null -ne $snmp -and $snmp['accepts'].Values -ccontains 'scan'
         foreach ($address in $device['addresses']) {
             # Untyped: $null means that no subnet has the address.
             $found = Find-MiraLabSubnet -Address $address -Subnet $Subnet
             if ($null -eq $found) {
                 "${name}: $address is not a host address of a listed subnet."
-            } elseif (-not $device['ping'] -and $found -notin $routed) {
-                "${name}: no router has an address in its subnet, and it does not answer ping, so nothing would find it."
+            } elseif (-not $isRead -and $found -notin $routed) {
+                "${name}: no router that the scan can read has an address in the subnet of $address, so nothing would tell its MAC address."
             }
         }
         [object[]] $claimed = @(
@@ -244,7 +249,14 @@ function Read-MiraLabCredential {
     [hashtable] $data = Import-PowerShellDataFile -LiteralPath $Path
     foreach ($version in @('v3', 'v2c')) {
         [string[]] $keys = ($version -ceq 'v3') ? @('AuthPassword', 'PrivacyPassword') : @('Community')
+        [string[]] $plainKeys = ($version -ceq 'v3') ? @('Name', 'UserName', 'AuthProtocol', 'PrivacyProtocol') : @('Name')
         foreach ($set in @('scan', 'other')) {
+            # These become arguments of snmpsim, so a space could add an option.
+            foreach ($key in $plainKeys) {
+                if ($data[$set][$version][$key] -cnotmatch '\A[A-Za-z0-9-]+\z') {
+                    throw "$set.$version.$key in the lab credentials must hold only letters, digits and hyphens."
+                }
+            }
             foreach ($key in $keys) {
                 if ($data[$set][$version][$key] -cnotmatch '\AMIRA-CANARY-[A-Za-z0-9-]+\z') {
                     throw "$set.$version.$key in the lab credentials must start with MIRA-CANARY- and hold only letters, digits and hyphens."
@@ -579,7 +591,7 @@ function Get-MiraLabExpectedSnmp {
                         description = $interface.Description
                         # The device sends an empty text, which counts as no value.
                         alias       = $interface.Alias ? $interface.Alias : $null
-                        type       = $interface.Type
+                        type        = $interface.Type
                         mac         = $interface.Mac
                         speedMbps   = $interface.SpeedMbps
                         adminStatus = 'Up'
@@ -712,14 +724,23 @@ function Write-MiraLabFile {
 
 [string] $manifestPath = Join-Path -Path $outputFolder -ChildPath 'lab.manifest.json'
 [string] $expectedPath = Join-Path -Path $outputFolder -ChildPath 'expected.json'
-# A file that is left of another topology would answer on the wrong endpoint.
-foreach ($name in @('snmpsim', 'lab.manifest.json', 'expected.json')) {
+# The old data is deleted as a whole, so it must be data of this script and not, for example, a copy of
+# the snmpsim project.
+[string] $dataFolder = Join-Path -Path $outputFolder -ChildPath 'snmpsim'
+if (Test-Path -LiteralPath $dataFolder) {
+    [string[]] $foreign = @(Get-ChildItem -LiteralPath $dataFolder -Force | Where-Object -Property Name -CNotIn -Value 'v2c', 'v3' | ForEach-Object -Process { $_.Name })
+    if ($foreign.Count -gt 0) {
+        throw "$dataFolder holds $($foreign -join ', '), which was not written by this script. Choose another -OutputPath."
+    }
+}
+# A file that is left of another topology would answer on the wrong endpoint. The manifest goes first and
+# comes back last, so a manifest means that all other files are there.
+foreach ($name in @('lab.manifest.json', 'expected.json', 'snmpsim')) {
     [string] $oldPath = Join-Path -Path $outputFolder -ChildPath $name
     if (Test-Path -LiteralPath $oldPath) { Remove-Item -LiteralPath $oldPath -Recurse -Force }
 }
 foreach ($file in $dataFiles) { Write-MiraLabFile -Path (Join-Path -Path $outputFolder -ChildPath $file.Path) -Text $file.Text }
 Write-MiraLabFile -Path $expectedPath -Text "$(ConvertTo-Json -InputObject $expected -Depth 10)`n"
-# Last: a manifest means that all other files are there.
 Write-MiraLabFile -Path $manifestPath -Text "$(ConvertTo-Json -InputObject $manifest -Depth 10)`n"
 
 [pscustomobject]@{

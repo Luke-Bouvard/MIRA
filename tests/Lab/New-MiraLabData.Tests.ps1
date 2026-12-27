@@ -407,6 +407,37 @@ Describe 'expected.json' {
         $slow['serialNumber'] | Should-Be 'LAB000008'
     }
 
+    It 'expects role <Role>, capabilities "<Capabilities>" and <Neighbors> neighbors for <Name> in <Lab>' -ForEach @(
+        @{ Lab = 'small'; Name = 'acc-2'; Role = 'Switch'; Capabilities = 'Bridge'; Neighbors = 2; HasChassis = $true }
+        @{ Lab = 'small'; Name = 'rtr-1'; Role = 'Router'; Capabilities = 'Router'; Neighbors = 1; HasChassis = $true }
+        @{ Lab = 'small'; Name = 'srv-1'; Role = 'Host'; Capabilities = 'StationOnly'; Neighbors = 1; HasChassis = $true }
+        @{ Lab = 'small'; Name = 'prn-1'; Role = 'Host'; Capabilities = ''; Neighbors = 0; HasChassis = $false }
+        @{ Lab = 'small-nolldp'; Name = 'acc-2'; Role = 'Switch'; Capabilities = 'Bridge'; Neighbors = 0; HasChassis = $false }
+        @{ Lab = 'small-nolldp'; Name = 'rtr-1'; Role = 'Router'; Capabilities = 'Router'; Neighbors = 0; HasChassis = $false }
+        # Only LLDP tells the capabilities of a server.
+        @{ Lab = 'small-nolldp'; Name = 'srv-1'; Role = 'Host'; Capabilities = ''; Neighbors = 0; HasChassis = $false }
+    ) {
+        $data = Get-TestJson -Path (Join-Path -Path $output[$Lab] -ChildPath 'expected.json')
+        $device = Get-TestExpectedDevice -Expected $data -Name $Name
+        $snmp = $device['snmp']['data']
+
+        $snmp['role'] | Should-Be $Role
+        $snmp['capabilities'] -join ' ' | Should-Be $Capabilities
+        $snmp['neighbors'].Count | Should-Be $Neighbors
+        $snmp['chassisId'] | Should-Be ($HasChassis ? $device['mac'] : $null)
+        ($null -eq $device['level']) | Should-Be ($Lab -ceq 'small-nolldp')
+    }
+
+    It 'describes each LLDP neighbor of a device' {
+        $neighbors = (Get-TestExpectedDevice -Expected $expected -Name 'acc-2')['snmp']['data']['neighbors']
+        $texts = @($neighbors | ForEach-Object -Process { "$($_['localPort']) $($_['chassisId']) $($_['port']) $($_['sysName']) $($_['capabilities'] -join '+')" })
+
+        Assert-MiraTestSequence -Actual $texts -Expected @(
+            'Gi0/1 00a0c9000300 Gi0/3 dist-1 Bridge'
+            'Gi0/2 00a0c9001600 eth1 ap-1 WlanAccessPoint'
+        )
+    }
+
     It 'names the ports of each link and the neighbor that no scan reaches' {
         $links = @($expected['links'] | ForEach-Object -Process { "$($_['from']) $($_['fromPort']) - $($_['to']) $($_['toPort'])" })
 
@@ -500,7 +531,9 @@ Describe 'New-MiraLabData.ps1' {
         @{ Case = 'more addresses than ports'; Message = '*rtr-1: 5 addresses need at least 5 ports*'; Change = { param($t) $t['devices'][0]['snmp']['ports'] = 4 } }
         @{ Case = 'an SNMP device that does not answer ping'; Message = '*core-1: a device with SNMP must answer ping*'; Change = { param($t) $t['devices'][1]['ping'] = $false } }
         @{ Case = 'a slow device without a model'; Message = '*acc-4: a slow device needs a model*'; Change = { param($t) $t['devices'][7]['snmp']['model'] = $null } }
-        @{ Case = 'a hidden host that no router knows'; Message = '*host-40: no router has an address in its subnet*'; Change = { param($t) $t['subnets'] += @{ cidr = '198.18.13.0/24'; use = 'Users' }; $t['devices'][54]['addresses'] = @('198.18.13.1') } }
+        @{ Case = 'a hidden host that no router knows'; Message = '*host-40: no router that the scan can read has an address in the subnet of 198.18.13.1*'; Change = { param($t) $t['subnets'] += @{ cidr = '198.18.13.0/24'; use = 'Users' }; $t['devices'][54]['addresses'] = @('198.18.13.1') } }
+        @{ Case = 'a host that answers ping, but whose MAC address no router knows'; Message = '*host-01: no router that the scan can read*'; Change = { param($t) $t['subnets'] += @{ cidr = '198.18.13.0/24'; use = 'Users' }; $t['devices'][15]['addresses'] = @('198.18.13.1') } }
+        @{ Case = 'a router that the scan cannot read'; Message = '*srv-3: no router that the scan can read*'; Change = { param($t) $t['devices'][0]['snmp']['accepts'] = @{ v2c = 'other' } } }
         @{ Case = 'a link to an unknown device'; Message = '*core-1:1-nobody:1: nobody cannot have a link*'; Change = { param($t) $t['links'][0]['to'] = 'nobody' } }
         @{ Case = 'a link to a printer'; Message = '*core-1:1-prn-1:1: prn-1 cannot have a link*'; Change = { param($t) $t['links'][0]['to'] = 'prn-1' } }
         @{ Case = 'a link to a port that the device does not have'; Message = '*core-1 has no port 9*'; Change = { param($t) $t['links'][0]['fromPort'] = 9 } }
@@ -527,7 +560,19 @@ Describe 'New-MiraLabData.ps1' {
         Test-Path -LiteralPath $folder | Should-BeFalse
     }
 
+    It 'refuses to delete a folder snmpsim that it did not write' {
+        $folder = Join-Path -Path $TestDrive -ChildPath 'out-foreign'
+        $foreign = Join-Path -Path $folder -ChildPath 'snmpsim/setup.py'
+        $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($foreign))
+        [System.IO.File]::WriteAllText($foreign, 'foreign')
+
+        { & $generator -Topology (Get-TestTopologyPath -Name 'small') -OutputPath $folder } | Should-Throw -ExceptionMessage '*snmpsim*setup.py*not written by this script*'
+
+        Assert-MiraTestSequence -Actual @(Get-TestRelativeFile -Path $folder) -Expected @('snmpsim/setup.py')
+    }
+
     It 'refuses <Case> in the credentials, without showing it' -ForEach @(
+        @{ Case = 'a user name that adds an option to snmpsim'; Message = '*scan.v3.UserName*letters, digits and hyphens*'; Old = 'mira-lab'; New = 'x --plain-secret=1' }
         @{ Case = 'a real community'; Message = '*scan.v2c.Community*MIRA-CANARY-*'; Old = 'MIRA-CANARY-lab-community'; New = 'plain-secret' }
         @{ Case = 'a real password'; Message = '*other.v3.AuthPassword*MIRA-CANARY-*'; Old = 'MIRA-CANARY-lab-v3-other-auth'; New = 'plain-secret' }
         @{ Case = 'a community that is no file name'; Message = '*scan.v2c.Community*MIRA-CANARY-*'; Old = 'MIRA-CANARY-lab-community'; New = 'MIRA-CANARY-plain-secret/../x' }

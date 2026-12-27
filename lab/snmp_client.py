@@ -85,7 +85,10 @@ async def run_get(call, oid):
     failure = find_failure(indication, error_status)
     if failure:
         return (*failure, [])
-    return "answer", "", [[str(name), value.prettyPrint()] for name, value in varbinds]
+    name, value = varbinds[0]
+    if isinstance(value, (rfc1905.NoSuchObject, rfc1905.NoSuchInstance)):
+        return "error", f"the device has no {name}", []
+    return "answer", "", [[str(name), value.prettyPrint()]]
 
 
 async def run_walk(call, root):
@@ -109,6 +112,9 @@ async def run_walk(call, root):
             oid = str(name)
             if isinstance(value, rfc1905.EndOfMibView) or not oid.startswith(root + "."):
                 return "answer", "", found
+            # Otherwise a device that repeats an OID would keep the walk going forever.
+            if [int(part) for part in oid.split(".")] <= [int(part) for part in last.split(".")]:
+                return "error", f"{oid} does not come after {last}", found
             found.append([oid, value.prettyPrint()])
             last = oid
 

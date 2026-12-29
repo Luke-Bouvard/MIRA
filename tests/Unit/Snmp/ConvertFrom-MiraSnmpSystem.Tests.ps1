@@ -126,7 +126,24 @@ Describe 'ConvertFrom-MiraSnmpSystem' {
 }
 
 Describe 'The SNMP fixtures and OIDs' {
-    It 'holds the UTF-8 text of the hex bytes in every OctetString of <_>.json' -ForEach @('switch', 'legacy', 'odd-values', 'lldp', 'lldp-odd-values', 'router-arp', 'router-arp-legacy') {
+    It 'has the shape of the worker output in <_>.json' -ForEach @(
+        'switch', 'legacy', 'odd-values', 'lldp', 'lldp-odd-values', 'router-arp', 'router-arp-legacy', 'lab-rtr-1', 'lab-core-1', 'lab-srv-1', 'lab-prn-1'
+    ) {
+        $varbinds = Get-MiraTestSnmpFixture -Name $_
+
+        $varbinds.Count | Should-BeGreaterThan 0
+        foreach ($varbind in $varbinds) {
+            Assert-MiraTestSequence -Actual @($varbind.PSObject.Properties.Name) -Expected @('Oid', 'Type', 'Text', 'Hex')
+            $varbind.Oid | Should-MatchString '\A1(?:\.[0-9]+)+\z'
+            $varbind.Text | Should-HaveType ([string])
+            # Only an OctetString has its bytes, also when it is empty.
+            ($null -ne $varbind.Hex) | Should-Be ($varbind.Type -ceq 'OctetString') -Because $varbind.Oid
+        }
+    }
+
+    It 'holds the UTF-8 text of the hex bytes in every OctetString of <_>.json' -ForEach @(
+        'switch', 'legacy', 'odd-values', 'lldp', 'lldp-odd-values', 'router-arp', 'router-arp-legacy', 'lab-rtr-1', 'lab-core-1', 'lab-srv-1', 'lab-prn-1'
+    ) {
         $strings = @(Get-MiraTestSnmpFixture -Name $_ | ForEach-Object { $_ } | Where-Object -Property Type -EQ -Value 'OctetString')
 
         $strings.Count | Should-BeGreaterThan 0

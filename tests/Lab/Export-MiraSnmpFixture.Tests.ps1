@@ -28,14 +28,14 @@ Describe 'Export-MiraSnmpFixture.ps1' -Skip:(-not $IsLinux) {
             $global:LASTEXITCODE = 0
             $links = @(
                 @{ ifname = 'eth0'; addr_info = @(@{ local = '198.18.1.99' }) }
-                if ($present.Count -gt 0) { @{ ifname = 'mira-lab0'; addr_info = @(foreach ($address in $present) { @{ local = $address } }) } }
+                if ($null -ne $present) { @{ ifname = 'mira-lab0'; addr_info = @(foreach ($address in $present) { @{ local = $address } }) } }
             )
             ConvertTo-Json -InputObject $links -Depth 5 -Compress
         }
 
         function Write-TestLab {
             # A lab with an SNMPv2c device on two addresses, an SNMPv3 device, and what a test changes.
-            param([string] $Community = 'MIRA-CANARY-test-community', [string] $SwitchAddress = '198.18.1.2')
+            param([string] $Community = 'MIRA-CANARY-test-community', [string] $CommunityKey = 'Community', [string] $SwitchAddress = '198.18.1.2')
             $null = New-Item -ItemType Directory -Path "$labPath/out" -Force
             $endpoints = @(
                 @{ device = 'rtr-1'; address = '198.18.1.1'; credentials = @('test-v2c') }
@@ -51,7 +51,7 @@ Describe 'Export-MiraSnmpFixture.ps1' -Skip:(-not $IsLinux) {
             Name = 'test-v3'; UserName = 'test'; AuthProtocol = 'SHA256'; AuthPassword = 'MIRA-CANARY-test-auth'
             PrivacyProtocol = 'AES128'; PrivacyPassword = 'MIRA-CANARY-test-privacy'
         }
-        v2c = @{ Name = 'test-v2c'; Community = '$Community' }
+        v2c = @{ Name = 'test-v2c'; $CommunityKey = '$Community' }
     }
 }
 "@
@@ -158,10 +158,13 @@ Describe 'Export-MiraSnmpFixture.ps1' -Skip:(-not $IsLinux) {
     }
 
     It 'contacts no device when <Name>' -ForEach @(
-        @{ Name = 'the lab does not run'; Device = 'sw-1'; Present = @(); Lab = @{}; Message = '*lab does not run*Start-MiraLab*' }
+        @{ Name = 'the lab does not run'; Device = 'sw-1'; Present = $null; Lab = @{}; Message = '*lab does not run*Start-MiraLab*' }
+        @{ Name = 'mira-lab0 has no address'; Device = 'sw-1'; Present = @(); Lab = @{}; Message = '*lab does not run*Start-MiraLab*' }
         @{ Name = 'the address is on another interface'; Device = 'sw-1'; Present = @('198.18.1.1'); Lab = @{ SwitchAddress = '198.18.1.99' }; Message = '*lab does not run*' }
         @{ Name = 'an address is outside the lab range'; Device = 'sw-1'; Present = @('192.0.2.1'); Lab = @{ SwitchAddress = '192.0.2.1' }; Message = '*192.0.2.1*198.18.0.0/15*' }
         @{ Name = 'a credential is not a canary value'; Device = 'rtr-1'; Present = @('198.18.1.1'); Lab = @{ Community = 'a-real-one' }; Message = '*test-v2c*MIRA-CANARY-*' }
+        @{ Name = 'the key of such a credential is in lower case'; Device = 'rtr-1'; Present = @('198.18.1.1'); Lab = @{ Community = 'a-real-one'; CommunityKey = 'community' }; Message = '*test-v2c*MIRA-CANARY-*' }
+        @{ Name = 'the key of such a credential is cut off'; Device = 'rtr-1'; Present = @('198.18.1.1'); Lab = @{ Community = 'a-real-one'; CommunityKey = 'Commun' }; Message = '*test-v2c*MIRA-CANARY-*' }
         @{ Name = 'the lab has no such device'; Device = 'nope'; Present = @('198.18.1.1'); Lab = @{}; Message = '*nope*' }
     ) {
         $script:present = $Present
@@ -171,6 +174,7 @@ Describe 'Export-MiraSnmpFixture.ps1' -Skip:(-not $IsLinux) {
 
         $text | Should-BeLikeString $Message
         $text.Contains('a-real-one') | Should-BeFalse
+        ($global:Error | Out-String -Width 100000).Contains('a-real-one') | Should-BeFalse
         $items.Count | Should-Be 0
         Assert-MiraTestSequence -Actual (Get-TestFile) -Expected @()
     }

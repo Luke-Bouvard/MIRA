@@ -24,10 +24,14 @@ AfterAll {
 
 Describe 'Export-MiraSnmpFixture.ps1 against the running lab' -Skip:(-not $IsLinux) {
     BeforeAll {
-        $script:topology = ([System.IO.File]::ReadAllText("$repositoryRoot/lab/out/lab.manifest.json") | ConvertFrom-Json).topology
+        [string] $manifestPath = "$repositoryRoot/lab/out/lab.manifest.json"
+        if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw 'The lab was never started. Run: ./lab/Start-MiraLab.ps1 -Topology small'
+        }
+        $script:topology = ([System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json).topology
     }
 
-    It 'records the default devices exactly as the fixtures in the repository' {
+    It 'records the default devices, with small exactly as the fixtures in the repository' {
         $files = @(& $exporter -OutputPath $TestDrive)
 
         Assert-MiraTestSequence -Actual @($files.Name | Sort-Object) -Expected @('lab-core-1.json', 'lab-prn-1.json', 'lab-rtr-1.json', 'lab-srv-1.json')

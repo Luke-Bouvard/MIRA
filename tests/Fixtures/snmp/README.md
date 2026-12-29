@@ -2,7 +2,7 @@
 
 Each file is a list of varbinds in the shape that the `SnmpWalk` worker returns (plan §5.6): `Oid`, `Type`, `Text` and `Hex`. For an `OctetString`, `Text` is the UTF-8 text of the bytes in `Hex`. A test checks that.
 
-There are two kinds of files. None holds data of a real device, and all use lab addresses (`198.18.0.0/15`).
+There are two kinds of files. None holds data of a real device, and the addresses of the devices are lab addresses (`198.18.0.0/15`).
 
 ## Recorded from the lab
 

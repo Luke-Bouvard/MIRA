@@ -17,6 +17,8 @@
     It contacts only addresses in 198.18.0.0/15 that are on mira-lab0, so nothing leaves this machine. It
     uses the default settings of MIRA, not those of the user, and only credentials that are canary values.
 
+    With -WhatIf it still reads the devices and makes every check, and only writes no file.
+
     Run it in a new process, so that it uses the module as it is in src/. The lab must run:
     ./lab/Start-MiraLab.ps1 -Topology small
 .PARAMETER Device
@@ -99,11 +101,13 @@ function Get-MiraFixtureCredential {
     }
     [hashtable] $parameters = @{}
     foreach ($key in $found[0].Keys) {
-        if ($key -cnotin 'Community', 'AuthPassword', 'PrivacyPassword') {
+        if ($key -in 'Name', 'UserName', 'AuthProtocol', 'PrivacyProtocol') {
             $parameters[$key] = $found[0][$key]
             continue
         }
-        # With another secret, the canary check of the fixtures would find nothing.
+        # Every other key counts as a secret, however it is written: PowerShell ignores the case of a
+        # parameter name and accepts a part of it. With a secret that is no canary value, the check of the
+        # fixtures would find nothing.
         if (-not "$($found[0][$key])".StartsWith('MIRA-CANARY-', [System.StringComparison]::Ordinal)) {
             throw "$key of $Name in lab/credentials.psd1 does not start with MIRA-CANARY-."
         }
@@ -177,7 +181,7 @@ if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
 [pscustomobject] $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
 [hashtable] $account = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $LabPath -ChildPath 'credentials.psd1')
 [string[]] $showAddress = @('-j', 'addr', 'show')
-[string[]] $present = @(& ip @showAddress | ConvertFrom-Json | Where-Object -Property ifname -CEQ -Value 'mira-lab0' | ForEach-Object -Process { $_.addr_info.local })
+[string[]] $present = @(& ip @showAddress | ConvertFrom-Json | Where-Object -Property ifname -CEQ -Value 'mira-lab0' | ForEach-Object -Process { $_.addr_info } | ForEach-Object -Process { $_.local })
 
 # Every check runs before the first request, and every device is read before the first file is written.
 [object[]] $plans = @(

@@ -132,6 +132,7 @@ Describe 'The SNMP fixtures and OIDs' {
         $varbinds = Get-MiraTestSnmpFixture -Name $_
 
         $varbinds.Count | Should-BeGreaterThan 0
+        (ConvertTo-Json -InputObject $varbinds).Contains('MIRA-CANARY', [System.StringComparison]::OrdinalIgnoreCase) | Should-BeFalse
         foreach ($varbind in $varbinds) {
             Assert-MiraTestSequence -Actual @($varbind.PSObject.Properties.Name) -Expected @('Oid', 'Type', 'Text', 'Hex')
             $varbind.Oid | Should-MatchString '\A1(?:\.[0-9]+)+\z'

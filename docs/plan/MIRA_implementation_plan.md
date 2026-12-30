@@ -947,7 +947,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * `-Exclude` removes addresses and subnets, in the same notation as `-Subnet`.
 * More addresses than `Scope.MaxAddresses`, counted after the exclusions, fails with `SCOPE_TOO_LARGE` and tells the user how to raise the limit. There is no `-Force` that bypasses it silently.
 * When the exclusions leave no address, the scan runs and contacts nothing.
-* `Test-MiraTargetInScope` is the **single** check used by every provider and by the merge step. Router ARP entries outside scope are ignored.
+* `Test-MiraTargetInScope` is the **single** check used by every provider. The merge does not check again, because it contacts nothing and gets only results of the providers. Router ARP entries outside scope are ignored.
 
 ---
 

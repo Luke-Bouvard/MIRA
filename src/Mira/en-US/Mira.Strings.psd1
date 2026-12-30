@@ -154,8 +154,12 @@
             }
         }
     }
+    DIFF_AMBIGUOUS_MATCH  = @{
+        Message     = 'The device {0} can be more than one device of the reference scan. Number of devices: {1}. Devices, best match first: {2}.'
+        Remediation = 'MIRA compares it with the first of these devices that no other device matches better. The message names the first devices. This happens when a network card moved to another device, or when two devices became one.'
+    }
     ICMP_COMPLETED        = @{
-        Message     = 'ICMP sweep finished: {0} of {1} addresses answered a ping.'
+        Message    = 'ICMP sweep finished: {0} of {1} addresses answered a ping.'
         Remediation = 'A host that blocks ping is not found by the sweep. Hosts that answer SNMP or are in the ARP table are still found. Run the scan with -Debug to see each ping that failed with an error.'
     }
     ICMP_ERROR            = @{

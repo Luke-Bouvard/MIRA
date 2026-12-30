@@ -9,6 +9,8 @@
     ARP_UNSUPPORTED_PLATFORM    = 'Warning'
     CONFIG_INVALID              = 'Error'
     CONFIG_UNKNOWN_KEY          = 'Warning'
+    # One per device, so the user can check whether the comparison is right.
+    DIFF_AMBIGUOUS_MATCH        = 'Warning'
     ICMP_COMPLETED              = 'Information'
     ICMP_ERROR                  = 'Debug'
     ICMP_STARTED                = 'Information'

@@ -145,6 +145,7 @@ Describe 'Built module in out/' {
         @{ RelativePath = 'lib/SharpSnmpLib.dll' }
         @{ RelativePath = 'Data/defaults.psd1' }
         @{ RelativePath = 'Data/events.psd1' }
+        @{ RelativePath = 'Data/schema/snapshot.v1.schema.json' }
         @{ RelativePath = 'Data/schema/vendor-profile.v1.schema.json' }
         @{ RelativePath = 'Data/vendors/generic.json' }
         @{ RelativePath = 'Data/vendors/netsnmp.json' }

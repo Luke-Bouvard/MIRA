@@ -693,3 +693,343 @@ function New-MiraTarget {
         }
     }
 }
+
+function New-MiraSnapshot {
+    <#
+    .SYNOPSIS
+        Builds a Mira.Snapshot object: everything that MIRA stores of one scan.
+
+    .DESCRIPTION
+        The object has the shape of Data/schema/snapshot.v1.schema.json (plan section 5.7), with the
+        properties in the order of the JSON file. A storage backend saves it as it is.
+
+        The function counts the devices for the Summary itself: DevicesFound without the unmanaged
+        neighbors, UnmanagedNeighbors, and SnmpDevices, the devices that answered SNMP. It does not
+        sort: the caller passes sorted devices and links, so the same scan gives the same snapshot.
+
+        A snapshot never holds a credential, only the names of those that were used.
+
+    .PARAMETER ScanId
+        The id of the scan, such as 20261124T101500Z-1a2b3c4d.
+
+    .PARAMETER MiraVersion
+        The version of MIRA. The default is the version of this module.
+
+    .PARAMETER StartedAt
+        The start of the scan, in ISO 8601 UTC.
+
+    .PARAMETER FinishedAt
+        The time of the save, in ISO 8601 UTC.
+
+    .PARAMETER Scope
+        The Mira.Scope of the scan. It gives the subnets, the exclusions and the number of addresses.
+
+    .PARAMETER SnmpEnabled
+        The scan used SNMP.
+
+    .PARAMETER SnmpCredential
+        The Mira.SnmpCredential objects of the scan. Only their names go into the snapshot.
+
+    .PARAMETER WarningCount
+        The number of warnings up to the save. Later ones are only in the log.
+
+    .PARAMETER ErrorCount
+        The number of errors up to the save.
+
+    .PARAMETER TopologyMode
+        Hierarchical when the devices have levels, Free when they have none.
+
+    .PARAMETER Device
+        The merged devices, sorted by id.
+
+    .PARAMETER Link
+        The links, sorted by id.
+
+    .EXAMPLE
+        New-MiraSnapshot @scan -Scope $context.Scope -SnmpEnabled -SnmpCredential $context.Credentials -Device $devices -Link $links
+
+        Builds the snapshot of a scan with SNMP. The table $scan holds the id, the times, the counts
+        and the topology mode.
+
+    .EXAMPLE
+        New-MiraSnapshot @scan -Scope $context.Scope
+
+        Builds the snapshot of a scan without SNMP that found nothing.
+
+    .OUTPUTS
+        Mira.Snapshot
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Snapshot')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
+        [string] $ScanId,
+
+        [Parameter()]
+        [ValidatePattern('\A[0-9]+(?:\.[0-9]+){1,3}\z', Options = 'None', ErrorMessage = 'MiraVersion "{0}" is not a version such as 1.0.0.')]
+        [string] $MiraVersion = $ExecutionContext.SessionState.Module.Version.ToString(),
+
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z\z', Options = 'None', ErrorMessage = 'StartedAt "{0}" is not an ISO 8601 UTC time such as 2026-11-24T10:15:00.0000000Z.')]
+        [string] $StartedAt,
+
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z\z', Options = 'None', ErrorMessage = 'FinishedAt "{0}" is not an ISO 8601 UTC time such as 2026-11-24T10:15:00.0000000Z.')]
+        [string] $FinishedAt,
+
+        [Parameter(Mandatory)]
+        [PSTypeName('Mira.Scope')]
+        [pscustomobject] $Scope,
+
+        [Parameter()]
+        [switch] $SnmpEnabled,
+
+        [Parameter()]
+        [PSTypeName('Mira.SnmpCredential')]
+        [pscustomobject[]] $SnmpCredential,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $WarningCount,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $ErrorCount,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Hierarchical', 'Free', IgnoreCase = $false)]
+        [string] $TopologyMode,
+
+        [Parameter()]
+        [PSTypeName('Mira.Device')]
+        [object[]] $Device,
+
+        [Parameter()]
+        [PSTypeName('Mira.Link')]
+        [object[]] $Link
+    )
+
+    [int] $deviceCount = 0
+    [int] $unmanagedCount = 0
+    [int] $snmpCount = 0
+    [object[]] $devices = @(
+        foreach ($item in $Device) {
+            if ($null -eq $item) { continue }
+            if ($item.Role -ceq 'Unmanaged') { $unmanagedCount++ } else { $deviceCount++ }
+            if ($item.Reachability.Snmp) { $snmpCount++ }
+            $item
+        }
+    )
+
+    [pscustomobject]@{
+        PSTypeName    = 'Mira.Snapshot'
+        SchemaVersion = 1
+        ScanId        = $ScanId
+        MiraVersion   = $MiraVersion
+        StartedAt     = $StartedAt
+        FinishedAt    = $FinishedAt
+        Parameters    = [pscustomobject]@{
+            Subnets         = [string[]]@($Scope.Subnets)
+            Exclude         = [string[]]@($Scope.Exclude)
+            SnmpEnabled     = [bool]$SnmpEnabled
+            CredentialNames = [string[]]@(foreach ($item in $SnmpCredential) { if ($null -ne $item) { $item.Name } })
+        }
+        Summary       = [pscustomobject]@{
+            AddressesInScope   = $Scope.AddressCount
+            DevicesFound       = $deviceCount
+            UnmanagedNeighbors = $unmanagedCount
+            SnmpDevices        = $snmpCount
+            WarningCount       = $WarningCount
+            ErrorCount         = $ErrorCount
+            TopologyMode       = $TopologyMode
+        }
+        Devices       = $devices
+        Links         = [object[]]@(foreach ($item in $Link) { if ($null -ne $item) { $item } })
+    }
+}
+
+function New-MiraScanSummary {
+    <#
+    .SYNOPSIS
+        Builds a Mira.ScanSummary object with every property of plan section 5.3.
+
+    .DESCRIPTION
+        A storage backend builds one per stored scan, from the header, the Parameters and the Summary
+        of its snapshot. A scan builds one for its result.
+
+        Added, Removed and Changed are $null when they are not given: a snapshot does not hold them,
+        because the comparison runs after the save (decision 2026-12-30). The same goes for the paths.
+
+        DurationSeconds is computed from the two times, in thousandths of a second.
+
+    .PARAMETER ScanId
+        The id of the scan, such as 20261124T101500Z-1a2b3c4d.
+
+    .PARAMETER StartedAt
+        The start of the scan, in ISO 8601 UTC.
+
+    .PARAMETER FinishedAt
+        The end of the scan, in ISO 8601 UTC.
+
+    .PARAMETER Subnet
+        The subnets as the user gave them.
+
+    .PARAMETER Exclude
+        The exclusions as the user gave them.
+
+    .PARAMETER AddressesInScope
+        The number of addresses in the scope.
+
+    .PARAMETER DevicesFound
+        The number of devices, without the unmanaged neighbors.
+
+    .PARAMETER UnmanagedNeighbors
+        The number of LLDP neighbors that MIRA did not scan.
+
+    .PARAMETER SnmpDevices
+        The number of devices that answered SNMP.
+
+    .PARAMETER Added
+        The number of devices that the reference scan does not have.
+
+    .PARAMETER Removed
+        The number of devices that only the reference scan has.
+
+    .PARAMETER Changed
+        The number of devices that differ from the reference scan.
+
+    .PARAMETER WarningCount
+        The number of warnings.
+
+    .PARAMETER ErrorCount
+        The number of errors.
+
+    .PARAMETER TopologyMode
+        Hierarchical or Free.
+
+    .PARAMETER SnapshotPath
+        The path of the snapshot.
+
+    .PARAMETER ReportPath
+        The path of the HTML report.
+
+    .PARAMETER CsvPath
+        The path of the CSV file.
+
+    .PARAMETER LogPath
+        The path of the log file.
+
+    .EXAMPLE
+        New-MiraScanSummary @header @counts -SnapshotPath $path
+
+        Builds the summary of a stored scan, without the numbers of a comparison.
+
+    .EXAMPLE
+        New-MiraScanSummary @header @counts -Added 2 -Removed 0 -Changed 5 -SnapshotPath $path -ReportPath $reportPath
+
+        Builds the result of a scan that was compared with an earlier one.
+
+    .OUTPUTS
+        Mira.ScanSummary
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.ScanSummary')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
+        [string] $ScanId,
+
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z\z', Options = 'None', ErrorMessage = 'StartedAt "{0}" is not an ISO 8601 UTC time such as 2026-11-24T10:15:00.0000000Z.')]
+        [string] $StartedAt,
+
+        [Parameter(Mandatory)]
+        [ValidatePattern('\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z\z', Options = 'None', ErrorMessage = 'FinishedAt "{0}" is not an ISO 8601 UTC time such as 2026-11-24T10:15:00.0000000Z.')]
+        [string] $FinishedAt,
+
+        [Parameter(Mandatory)]
+        [string[]] $Subnet,
+
+        [Parameter()]
+        [string[]] $Exclude,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [long]::MaxValue)]
+        [long] $AddressesInScope,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $DevicesFound,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $UnmanagedNeighbors,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $SnmpDevices,
+
+        [Parameter()]
+        [System.Nullable[int]] $Added,
+
+        [Parameter()]
+        [System.Nullable[int]] $Removed,
+
+        [Parameter()]
+        [System.Nullable[int]] $Changed,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $WarningCount,
+
+        [Parameter(Mandatory)]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int] $ErrorCount,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Hierarchical', 'Free', IgnoreCase = $false)]
+        [string] $TopologyMode,
+
+        [Parameter()]
+        [string] $SnapshotPath,
+
+        [Parameter()]
+        [string] $ReportPath,
+
+        [Parameter()]
+        [string] $CsvPath,
+
+        [Parameter()]
+        [string] $LogPath
+    )
+
+    [System.Globalization.CultureInfo] $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    [timespan] $duration = [datetimeoffset]::Parse($FinishedAt, $culture) - [datetimeoffset]::Parse($StartedAt, $culture)
+
+    [pscustomobject]@{
+        PSTypeName         = 'Mira.ScanSummary'
+        ScanId             = $ScanId
+        StartedAt          = $StartedAt
+        FinishedAt         = $FinishedAt
+        DurationSeconds    = [math]::Round($duration.TotalSeconds, 3)
+        Subnets            = [string[]]@($Subnet)
+        Exclude            = [string[]]@(foreach ($item in $Exclude) { if ($item) { $item } })
+        AddressesInScope   = $AddressesInScope
+        DevicesFound       = $DevicesFound
+        UnmanagedNeighbors = $UnmanagedNeighbors
+        SnmpDevices        = $SnmpDevices
+        Added              = $Added
+        Removed            = $Removed
+        Changed            = $Changed
+        WarningCount       = $WarningCount
+        ErrorCount         = $ErrorCount
+        TopologyMode       = $TopologyMode
+        SnapshotPath       = $SnapshotPath ? $SnapshotPath : $null
+        ReportPath         = $ReportPath ? $ReportPath : $null
+        CsvPath            = $CsvPath ? $CsvPath : $null
+        LogPath            = $LogPath ? $LogPath : $null
+    }
+}

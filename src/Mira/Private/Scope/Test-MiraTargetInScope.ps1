@@ -4,7 +4,7 @@ function Test-MiraTargetInScope {
         Returns $true when MIRA may contact an address, and $false in every other case.
 
     .DESCRIPTION
-        The single scope check, used by every provider and by the merge step (plan section 5.12).
+        The single scope check, used by every provider (plan section 5.12).
 
         Any doubt is a no. Text that is not an IPv4 address, such as a value from the ARP table of a
         router, is out of scope. So are a list of addresses, and every address when there is no

@@ -243,7 +243,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Use `[string]::Replace()` or `.Replace()` for literal replacement. Use `-replace` only for real regex work (its replacement string treats `$1` specially).
 * Use `-LiteralPath` for paths that come from data.
 * Use `Join-Path` and `[System.IO.Path]` APIs, never hard-coded separators.
-* Dictionaries keyed by identifiers use `[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::OrdinalIgnoreCase)`.
+* Dictionaries keyed by identifiers use `[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::OrdinalIgnoreCase)`. Exception: aliases (§5.4) are compared with `Ordinal`, also in sets, because the chassis ids `ETH0` and `eth0` can belong to different devices.
 
 ### 4.3 Objects under strict mode 3.0
 
@@ -482,10 +482,10 @@ A chassis id becomes an alias only when its subtype and its value are both known
 
 **Merge algorithm** (`Merge-MiraDevice`, union-find over partial devices):
 
-1. Union two partials when they share a **strong** alias. A chassis id that is not a MAC address must pass the check above.
+1. Union two partials when they share a **strong** alias. `mac:` and `basemac:` with the same address match each other. A chassis id that is not a MAC address must pass the check above.
 2. IP rule, applied after step 1 and per IP in sorted order so the result never depends on input order:
    * components **with** strong aliases that share an IP are never merged on that IP; if there are several, log `IDENTITY_IP_CONFLICT`;
-   * a component **without** strong aliases (for example an ICMP-only partial) joins the single strong component that has the IP; if several strong components have it, it joins the one that lists the IP in its own `ipAddrTable` (the device owns it), otherwise it stays separate and the conflict is logged;
+   * a component **without** strong aliases (for example an ICMP-only partial) joins the single strong component that has the IP; if several strong components have it, it joins the one that owns the IP, otherwise it stays separate. The conflict is logged in both cases. A component owns an IP when one of its partials with the source `Snmp` has that `ip:` alias: the device answered on the IP or lists it in its own `ipAddrTable`. A host that is only in the ARP table of a router (`RouterArp`) does not own its IP;
    * components without strong aliases that share an IP are merged with each other.
 3. Property precedence when merging: SNMP over ARP over ICMP. Collections (IPs, MACs, subnets, sources, errors) are unioned and sorted. A router on several addresses gives one full SNMP result, and results without `Interfaces`, `Model` and other details for its other addresses (§5.6), so each value comes from a result that has it.
 4. Primary id: a chassis id that is a MAC address over `basemac` over the lowest interface `mac` over ARP `mac` over any other `chassis` over `ip`. Any other chassis id counts only for a device without a MAC address: otherwise two devices could get the same `Id`, or an `Id` could change between scans.
@@ -529,6 +529,7 @@ Register-MiraProvider @provider
 
 * Input: `-Target <Mira.Target[]>` (address plus how it was found) and `-Context <Mira.ScanContext>` (scan id, effective config, credentials, log queue, resolved scope; §5.3). The scope is data: a provider passes it to `Test-MiraTargetInScope`, the single check (§5.12).
 * Output: zero or more `Mira.Device` partials, created with `New-MiraDevice`, with every property present, `Sources` containing the provider name, and at least one alias. The one exception for `Sources`: a host that the SNMP provider only read from a router ARP table has just `RouterArp`, because it never answered SNMP. `LastSeen` stays `$null`: the merge sets it (§5.4).
+* Must never return an alias or a MAC address that §5.4 excludes from identity, because one such alias would join different devices. The merge does not check it again. The one exception is the address where MIRA found the device: it always gives an `ip:` alias, also a loopback address in scope.
 * Must never contact an address for which `Test-MiraTargetInScope` returns `$false`.
 * Must never throw for a single failing target. Each per-target failure is logged with the address as `target`. A provider returns a device only for a target that gave evidence of a host: an echo reply, an ARP entry, an SNMP response or report. When it does, the event code of the failure goes into that device's `Errors`. A target that never answered gives no device, also when its probe failed: a failure never creates a device, because a device made for an error would count as found, and would show as added and removed in the diff whenever the dead host changes state. A provider that reads a table instead of probing, such as the local ARP provider, has the same kind of failure: an entry it cannot fully read still shows a host, so it gives a device with the event code in `Errors`.
 * Logs its own settings and results (for example `ICMP_STARTED` and `ICMP_COMPLETED`). The step around it, with its progress Id 1 and its `STEP_*` entries, belongs to `Start-MiraScan` (§5.1).
@@ -662,7 +663,7 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 
 **Local ARP provider details** (P2.3).
 
-* `Invoke-MiraArpProvider` reads the IPv4 neighbor table of this machine once and contacts no address. It returns a device for each target in scope that has a usable entry: aliases `ip:` and `mac:`, source `Arp`. An address with two MAC addresses gives two devices, and the merge decides (§5.4). When no target is in scope it reads nothing.
+* `Invoke-MiraArpProvider` reads the IPv4 neighbor table of this machine once and contacts no address. It returns a device for each target in scope that has a usable entry: aliases `ip:` and `mac:`, source `Arp`. A MAC address that §5.4 excludes, such as that of a VRRP gateway, is left out, so that device has only its `ip:` alias. An address with two MAC addresses gives two devices, and the merge decides (§5.4). When no target is in scope it reads nothing.
 * `Get-MiraLocalNeighborRaw` (`Private/Arp`) is the mock boundary (§7.3). It runs `Get-NetNeighbor -AddressFamily IPv4` on Windows, `ip -4 -j neigh show` on Linux and `arp -an` on macOS, and hands the output on unchanged, so the parsers do all the reading. It calls `NetTCPIP\Get-NetNeighbor` by its module name and takes `ip` and `arp` from the system folders before `PATH`, so an alias, a function or a program of the user with the same name never runs.
 * The parsers drop entries in a state without an answer (Windows `Unreachable` and `Incomplete`, by name or number; Linux `FAILED` and `INCOMPLETE`; macOS `(incomplete)`), addresses from `224.0.0.0` up, entries without a link-layer address or with all zeros, and broadcast and multicast MACs. An entry whose link-layer address is not a 48-bit MAC, such as a tunnel neighbor, still gives a device, with only its `ip:` alias and `ARP_READ_FAILED` (case `Entry`, Debug) in `Errors`.
 * A table that cannot be read (command missing, an exit code other than 0, output the parser cannot read) gives `ARP_READ_FAILED` at Warning, and a platform other than Windows, Linux and macOS gives `ARP_UNSUPPORTED_PLATFORM`. The provider then returns no device and the scan goes on. A MIRA bug (`UnreachableException`) is not turned into a warning.
@@ -1075,7 +1076,7 @@ Describe 'Merge-MiraDevice' {
             $icmp = New-MiraDevice -Alias 'ip:198.18.10.5' -Source 'Icmp'
             $arp = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9123456' -Source 'Arp'
 
-            $result = @(Merge-MiraDevice -Partial $icmp, $arp)
+            $result = @(Merge-MiraDevice -Partial $icmp, $arp -LastSeen '2026-11-24T10:15:00Z')
 
             $result.Count | Should-Be 1
             $result[0].Id | Should-Be 'mac:00a0c9123456'
@@ -1089,7 +1090,7 @@ Describe 'Merge-MiraDevice' {
             $a = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9000001' -Source 'Arp'
             $b = New-MiraDevice -Alias 'ip:198.18.10.5', 'mac:00a0c9000002' -Source 'Snmp'
 
-            @(Merge-MiraDevice -Partial $a, $b).Count | Should-Be 2
+            @(Merge-MiraDevice -Partial $a, $b -LastSeen '2026-11-24T10:15:00Z').Count | Should-Be 2
             Should -Invoke Write-MiraLog -ParameterFilter { $EventCode -eq 'IDENTITY_IP_CONFLICT' } -Times 1 -Exactly
         }
     }

@@ -124,7 +124,7 @@ function Invoke-MiraSnmpProvider {
                 }
                 [string[]] $macs = @(if (Test-MiraIdentityMacAddress -Value $neighbor.MacAddress) { $neighbor.MacAddress })
                 [hashtable] $deviceParameters = @{
-                    Alias      = @("ip:$address"; foreach ($mac in $macs) { "mac:$mac" })
+                    Alias      = ConvertTo-MiraIdentityAlias -Address $address -MacAddress $macs
                     Source     = 'RouterArp'
                     PrimaryIp  = $address
                     IpAddress  = $address

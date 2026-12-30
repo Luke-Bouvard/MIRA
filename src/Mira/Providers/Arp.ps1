@@ -17,12 +17,13 @@ function Invoke-MiraArpProvider {
         table is not read. With Arp.Enabled $false in the configuration the function reads nothing,
         returns nothing and logs nothing.
 
-        An entry gives a Mira.Device with the aliases ip:<address> and mac:<mac>, the source Arp,
+        An entry gives a Mira.Device with the aliases mac:<mac> and ip:<address>, the source Arp,
         and the address as PrimaryIp and in IpAddresses. An address with two MAC addresses gives two
-        devices, and the merge step decides (plan section 5.4). An entry whose link-layer address is
-        not a 48-bit MAC still shows a host, so it gives a device with only the ip: alias and
-        ARP_READ_FAILED in its Errors, logged at Debug with the case Entry and the address as
-        target (decision 2026-12-21).
+        devices, and the merge step decides (plan section 5.4). A MAC address that redundant routers
+        share (VRRP, HSRP, GLBP) is left out of the device, so it has only the ip: alias
+        (Test-MiraIdentityMacAddress). An entry whose link-layer address is not a 48-bit MAC still
+        shows a host, so it gives a device with only the ip: alias and ARP_READ_FAILED in its Errors,
+        logged at Debug with the case Entry and the address as target (decision 2026-12-21).
 
         When the table cannot be read, the function warns and returns no device, so the scan goes
         on: ARP_UNSUPPORTED_PLATFORM on a platform other than Windows, Linux and macOS, and
@@ -126,15 +127,16 @@ function Invoke-MiraArpProvider {
             continue
         }
         $null = $found.Add($address)
+        # The routers of a VRRP, HSRP or GLBP group share a MAC address, so it identifies no device.
+        [string[]] $macs = @(if (Test-MiraIdentityMacAddress -Value $neighbor.MacAddress) { $neighbor.MacAddress })
         [hashtable] $deviceParameters = @{
-            Source    = 'Arp'
-            PrimaryIp = $address
-            IpAddress = $address
+            Alias      = ConvertTo-MiraIdentityAlias -Address $address -MacAddress $macs
+            Source     = 'Arp'
+            PrimaryIp  = $address
+            IpAddress  = $address
+            MacAddress = $macs
         }
-        if ($neighbor.MacAddress) {
-            $deviceParameters['Alias'] = @("ip:$address", "mac:$($neighbor.MacAddress)")
-            $deviceParameters['MacAddress'] = $neighbor.MacAddress
-        } else {
+        if (-not $neighbor.MacAddress) {
             # The entry shows a host, but its link-layer address is not a MAC (decision 2026-12-21).
             [hashtable] $entryLogParameters = @{
                 Level        = 'Debug'
@@ -143,7 +145,6 @@ function Invoke-MiraArpProvider {
                 Provider     = 'Arp'
             }
             Write-MiraLog -EventCode 'ARP_READ_FAILED' -Case 'Entry' @entryLogParameters
-            $deviceParameters['Alias'] = @("ip:$address")
             $deviceParameters['EventCode'] = @('ARP_READ_FAILED')
         }
         New-MiraDevice @deviceParameters

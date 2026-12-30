@@ -93,11 +93,30 @@ Describe 'Invoke-MiraArpProvider' {
 
         [string[]] $summary = @(foreach ($device in $run.Devices) { '{0}|{1}' -f $device.PrimaryIp, ($device.Aliases -join ',') })
         Assert-MiraTestSequence -Actual $summary -Expected @(
-            '198.18.10.1|ip:198.18.10.1,mac:00005e005301'
-            '198.18.10.2|ip:198.18.10.2,mac:00005e005302'
-            '198.18.10.3|ip:198.18.10.3,mac:00005e005303'
-            '198.18.10.4|ip:198.18.10.4,mac:00005e005304'
+            '198.18.10.1|mac:00005e005301,ip:198.18.10.1'
+            '198.18.10.2|mac:00005e005302,ip:198.18.10.2'
+            '198.18.10.3|mac:00005e005303,ip:198.18.10.3'
+            '198.18.10.4|mac:00005e005304,ip:198.18.10.4'
         )
+    }
+
+    It 'gives the shared address of a <Name> group only its ip alias, and no error' -ForEach @(
+        @{ Name = 'VRRP for IPv4'; Mac = '00:00:5e:00:01:0a' }
+        @{ Name = 'VRRP for IPv6'; Mac = '00:00:5e:00:02:0a' }
+        @{ Name = 'HSRP'; Mac = '00:00:0c:07:ac:01' }
+        @{ Name = 'HSRP version 2'; Mac = '00:00:0c:9f:f1:23' }
+        @{ Name = 'GLBP'; Mac = '00:07:b4:00:01:02' }
+    ) {
+        [string] $json = '[{"dst":"198.18.10.1","dev":"eth0","lladdr":"' + $Mac + '","state":["REACHABLE"]}]'
+        $raw = [pscustomobject]@{ Platform = 'Linux'; Command = 'fake'; ExitCode = 0; Output = $json }
+
+        $run = Invoke-TestArpProvider -Raw $raw
+
+        @($run.Devices).Count | Should-Be 1
+        Assert-MiraTestSequence -Actual @($run.Devices[0].Aliases) -Expected @('ip:198.18.10.1')
+        Assert-MiraTestSequence -Actual @($run.Devices[0].MacAddresses) -Expected @()
+        Assert-MiraTestSequence -Actual @($run.Devices[0].Errors) -Expected @()
+        Assert-MiraTestSequence -Actual @($run.Log | ForEach-Object -Process { $_['EventCode'] }) -Expected @('ARP_STARTED', 'ARP_COMPLETED')
     }
 
     It 'fills the addresses and the source of each device, and no reachability' {
@@ -210,9 +229,9 @@ Describe 'Invoke-MiraArpProvider' {
 
         [string[]] $summary = @(foreach ($device in $run.Devices) { $device.Aliases -join ',' })
         Assert-MiraTestSequence -Actual $summary -Expected @(
-            'ip:198.18.10.1,mac:00005e005301'
-            'ip:198.18.10.2,mac:00005e005302'
-            'ip:198.18.10.2,mac:00005e005322'
+            'mac:00005e005301,ip:198.18.10.1'
+            'mac:00005e005302,ip:198.18.10.2'
+            'mac:00005e005322,ip:198.18.10.2'
         )
         $completed = Get-TestLogCall -Log $run.Log -EventCode 'ARP_COMPLETED'
         ($completed[0]['ArgumentList'] -join '|') | Should-Be '2|6'

@@ -1,0 +1,273 @@
+{
+  "SchemaVersion": 1,
+  "ScanId": "20261230T101500Z-1a2b3c4d",
+  "MiraVersion": "1.0.0",
+  "StartedAt": "2026-12-30T10:15:00.0000000Z",
+  "FinishedAt": "2026-12-30T10:16:42.5000000Z",
+  "Parameters": {
+    "Subnets": [
+      "198.18.1.0/24",
+      "198.18.2.7"
+    ],
+    "Exclude": [
+      "198.18.1.128/25"
+    ],
+    "SnmpEnabled": true,
+    "CredentialNames": [
+      "lab-v3"
+    ]
+  },
+  "Summary": {
+    "AddressesInScope": 128,
+    "DevicesFound": 3,
+    "UnmanagedNeighbors": 1,
+    "SnmpDevices": 2,
+    "WarningCount": 3,
+    "ErrorCount": 1,
+    "TopologyMode": "Hierarchical"
+  },
+  "Devices": [
+    {
+      "Id": "ip:198.18.1.50",
+      "Aliases": [
+        "ip:198.18.1.50"
+      ],
+      "DisplayName": "198.18.1.50",
+      "Name": null,
+      "PrimaryIp": "198.18.1.50",
+      "IpAddresses": [
+        "198.18.1.50"
+      ],
+      "Subnets": [],
+      "MacAddresses": [],
+      "ChassisId": null,
+      "ChassisIdSubtype": null,
+      "SysObjectId": null,
+      "Description": null,
+      "Model": null,
+      "SerialNumber": null,
+      "Location": null,
+      "Contact": null,
+      "UptimeSeconds": null,
+      "Role": "Unknown",
+      "Capabilities": [],
+      "Interfaces": [],
+      "LldpNeighbors": [],
+      "Level": null,
+      "LevelName": null,
+      "Reachability": {
+        "Icmp": true,
+        "Snmp": false,
+        "SnmpVersion": null,
+        "RoundTripMs": null
+      },
+      "VendorProfile": null,
+      "Sources": [
+        "Icmp"
+      ],
+      "Errors": [],
+      "LastSeen": "2026-12-30T10:15:00.0000000Z"
+    },
+    {
+      "Id": "mac:00a0c9000001",
+      "Aliases": [
+        "basemac:00a0c9000001",
+        "chassis:7:rack 4",
+        "ip:198.18.1.1",
+        "mac:00a0c9000001"
+      ],
+      "DisplayName": "rtr-1",
+      "Name": "rtr-1",
+      "PrimaryIp": "198.18.1.1",
+      "IpAddresses": [
+        "198.18.1.1",
+        "198.18.10.1"
+      ],
+      "Subnets": [
+        "198.18.1.0/24",
+        "198.18.10.0/24"
+      ],
+      "MacAddresses": [
+        "00a0c9000001"
+      ],
+      "ChassisId": "rack 4",
+      "ChassisIdSubtype": 7,
+      "SysObjectId": "1.3.6.1.4.1.32473.1",
+      "Description": "Example Router\r\nVersion 1.0",
+      "Model": "EX-1",
+      "SerialNumber": "SN-1",
+      "Location": "Room \"4\" \\ rack 2",
+      "Contact": "<b>noc</b> & café 😀 ‮",
+      "UptimeSeconds": 42949672,
+      "Role": "Router",
+      "Capabilities": [
+        "Bridge",
+        "Router"
+      ],
+      "Interfaces": [
+        {
+          "IfIndex": 1,
+          "Name": "Gi1/0/1",
+          "Description": "uplink",
+          "Alias": "to sw-1",
+          "Type": 6,
+          "MacAddress": "00a0c9000001",
+          "SpeedMbps": 1000,
+          "AdminStatus": "Up",
+          "OperStatus": "Up"
+        },
+        {
+          "IfIndex": 2,
+          "Name": null,
+          "Description": null,
+          "Alias": null,
+          "Type": null,
+          "MacAddress": null,
+          "SpeedMbps": null,
+          "AdminStatus": null,
+          "OperStatus": null
+        }
+      ],
+      "LldpNeighbors": [],
+      "Level": 0,
+      "LevelName": "Core",
+      "Reachability": {
+        "Icmp": true,
+        "Snmp": true,
+        "SnmpVersion": "V3",
+        "RoundTripMs": 2
+      },
+      "VendorProfile": "generic",
+      "Sources": [
+        "Arp",
+        "Icmp",
+        "Snmp"
+      ],
+      "Errors": [
+        "SNMP_DECODE_ERROR"
+      ],
+      "LastSeen": "2026-12-30T10:15:00.0000000Z"
+    },
+    {
+      "Id": "mac:00a0c9000002",
+      "Aliases": [
+        "ip:198.18.1.2",
+        "mac:00a0c9000002"
+      ],
+      "DisplayName": "sw-1",
+      "Name": "sw-1",
+      "PrimaryIp": "198.18.1.2",
+      "IpAddresses": [
+        "198.18.1.2"
+      ],
+      "Subnets": [],
+      "MacAddresses": [
+        "00a0c9000002"
+      ],
+      "ChassisId": null,
+      "ChassisIdSubtype": null,
+      "SysObjectId": null,
+      "Description": null,
+      "Model": null,
+      "SerialNumber": null,
+      "Location": null,
+      "Contact": null,
+      "UptimeSeconds": null,
+      "Role": "Switch",
+      "Capabilities": [
+        "Bridge"
+      ],
+      "Interfaces": [],
+      "LldpNeighbors": [
+        {
+          "LocalPortNum": 49,
+          "LocalPortIdSubtype": 5,
+          "LocalPortId": "Te1/1/1",
+          "LocalPortDescription": null,
+          "ChassisIdSubtype": 4,
+          "ChassisId": "00a0c9000001",
+          "PortIdSubtype": null,
+          "PortId": "Gi1/0/1",
+          "PortDescription": null,
+          "SysName": "rtr-1",
+          "SysCapEnabled": [
+            "Router"
+          ]
+        }
+      ],
+      "Level": 2,
+      "LevelName": "Access",
+      "Reachability": {
+        "Icmp": false,
+        "Snmp": true,
+        "SnmpVersion": "V2c",
+        "RoundTripMs": null
+      },
+      "VendorProfile": null,
+      "Sources": [
+        "Snmp"
+      ],
+      "Errors": [],
+      "LastSeen": "2026-12-30T10:15:00.0000000Z"
+    },
+    {
+      "Id": "mac:00a0c9000099",
+      "Aliases": [
+        "mac:00a0c9000099"
+      ],
+      "DisplayName": null,
+      "Name": null,
+      "PrimaryIp": null,
+      "IpAddresses": [],
+      "Subnets": [],
+      "MacAddresses": [],
+      "ChassisId": null,
+      "ChassisIdSubtype": null,
+      "SysObjectId": null,
+      "Description": null,
+      "Model": null,
+      "SerialNumber": null,
+      "Location": null,
+      "Contact": null,
+      "UptimeSeconds": null,
+      "Role": "Unmanaged",
+      "Capabilities": [],
+      "Interfaces": [],
+      "LldpNeighbors": [],
+      "Level": null,
+      "LevelName": null,
+      "Reachability": {
+        "Icmp": false,
+        "Snmp": false,
+        "SnmpVersion": null,
+        "RoundTripMs": null
+      },
+      "VendorProfile": null,
+      "Sources": [
+        "Lldp"
+      ],
+      "Errors": [],
+      "LastSeen": "2026-12-30T10:15:00.0000000Z"
+    }
+  ],
+  "Links": [
+    {
+      "Id": "link-1",
+      "SourceId": "mac:00a0c9000001",
+      "SourcePort": "Gi1/0/1",
+      "TargetId": "mac:00a0c9000002",
+      "TargetPort": "Te1/1/1",
+      "Kind": "Lldp",
+      "Discovered": "Lldp"
+    },
+    {
+      "Id": "link-2",
+      "SourceId": "mac:00a0c9000001",
+      "SourcePort": null,
+      "TargetId": "subnet:198.18.1.0/24",
+      "TargetPort": null,
+      "Kind": "Subnet",
+      "Discovered": null
+    }
+  ]
+}

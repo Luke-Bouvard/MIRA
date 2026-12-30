@@ -161,3 +161,17 @@ A SQLite backend would skip Test-Json, about half of a load. Its rows would stil
   * §12: the JSON row records the PoC 5 result.
 * P9.5 adds its numbers for the `large` snapshot as a follow-up section to this record.
 * Not measured: Windows and macOS, a network share as `MIRA_HOME`, module import time. The scripts need PowerShell 7.6 (`ConvertFrom-Json -DateKind` came in 7.5, §2.1 sets 7.6) and run on any OS. `Invoke-JsonScalePoc.ps1` measures Windows the same way.
+
+## Follow-up: the real backend (P6.2, 2026-12-30)
+
+The P6.2 row asks to measure the restore of the type names again. A one-off script, not kept, saved the first PoC snapshot of each size with `Save-MiraJsonSnapshot`, after adding what schema v1 has and the PoC snapshot lacks. It then listed and read it in a fresh process, three times per size. The table shows the median. Other work ran on the machine at the same time.
+
+| | 1 000 devices | 5 000 devices |
+|---|---|---|
+| Save, first in the process (one run) | 260 ms | 1 182 ms |
+| List, first in the process | 110 ms | 189 ms |
+| Read: first, second time | 688, 759 ms | 4 041, 3 181 ms |
+| Type names through `PSObject.TypeNames`, as in the PoC | 141 ms | 649 ms |
+| Type names through `PSTypeNames`, as in `ConvertFrom-MiraSnapshot` | 4 ms | 11 ms |
+
+`$object.PSTypeNames` is the same list as `$object.PSObject.TypeNames`, without building a `PSObject` member set for each object. So restoring the type names no longer costs a quarter of a load, and interfaces keep theirs. Test-Json is now most of a load.

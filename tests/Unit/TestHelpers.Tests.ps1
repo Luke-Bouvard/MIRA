@@ -32,3 +32,26 @@ Describe 'Assert-MiraTestSequence' {
         $message | Should-Be "Expected the items in the order 'a', 'b', but got 'b', 'a'."
     }
 }
+
+Describe 'Assert-MiraTestGoldenText' {
+    BeforeAll {
+        $script:goldenPath = Join-Path -Path $TestDrive -ChildPath 'golden.json'
+        [System.IO.File]::WriteAllText($script:goldenPath, "{`n  `"a`": 1`n}")
+    }
+
+    It 'accepts the same text with <Name> line endings' -ForEach @(
+        @{ Name = 'LF'; Actual = "{`n  `"a`": 1`n}" }
+        @{ Name = 'CRLF'; Actual = "{`r`n  `"a`": 1`r`n}" }
+    ) {
+        Get-MiraTestErrorMessage -ScriptBlock { Assert-MiraTestGoldenText -Actual $Actual -GoldenPath $script:goldenPath } | Should-BeNull
+    }
+
+    It 'names the first line that differs for <Name>' -ForEach @(
+        @{ Name = 'another value'; Actual = "{`n  `"a`": 2`n]"; Line = 2 }
+        @{ Name = 'upper case'; Actual = "{`n  `"A`": 1`n}"; Line = 2 }
+        @{ Name = 'an extra line'; Actual = "{`n  `"a`": 1`n}`n"; Line = 4 }
+        @{ Name = 'a missing line'; Actual = "{`n  `"a`": 1"; Line = 3 }
+    ) {
+        Get-MiraTestErrorMessage -ScriptBlock { Assert-MiraTestGoldenText -Actual $Actual -GoldenPath $script:goldenPath } | Should-BeLikeString "Line $Line differs from golden.json.*"
+    }
+}

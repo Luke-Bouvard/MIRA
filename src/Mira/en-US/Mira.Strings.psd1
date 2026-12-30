@@ -220,6 +220,48 @@
             }
         }
     }
+    SNAPSHOT_INVALID      = @{
+        Message     = 'The snapshot ''{0}'' is not valid: {1}'
+        Remediation = 'MIRA cannot use this scan. Restore the file from a backup, or remove it and scan again.'
+        Cases       = @{
+            Skipped       = @{
+                Message     = 'MIRA leaves the snapshot ''{0}'' out of the scan history: {1}'
+                Remediation = 'The other scans are not affected. Restore the file from a backup, or remove it.'
+            }
+            Unreadable    = @{
+                Message     = 'The snapshot ''{0}'' cannot be read: {1}'
+                Remediation = 'Check that you can read the file and that no other program holds it open.'
+            }
+            SchemaDamaged = @{
+                Message     = 'The snapshot ''{0}'' cannot be checked, because the schema ''{1}'' is missing or damaged.'
+                Remediation = 'The schema is a part of the module: install MIRA again.'
+            }
+            HeaderField   = @{
+                Message = 'the field ''{0}'' is missing or not valid'
+            }
+            IdMismatch    = @{
+                Message = 'it says that it holds the scan ''{0}'', which is not the id in its file name'
+            }
+        }
+    }
+    SNAPSHOT_NOT_FOUND    = @{
+        Message     = 'There is no snapshot of the scan ''{0}'' in ''{1}''.'
+        Remediation = 'Use an id that Get-MiraScan shows. If you keep scans in more than one place, check MIRA_HOME.'
+    }
+    SNAPSHOT_PRUNED       = @{
+        Message     = 'Old snapshots removed: {0}. MIRA keeps the newest {1}, and always the two latest of each scope.'
+        Remediation = 'To keep more scans, set a higher Storage.SnapshotRetention in mira.config.psd1. With 0, MIRA keeps all.'
+        Cases       = @{
+            Failed = @{
+                Message     = 'MIRA could not remove the old snapshot of the scan ''{0}'': {1}'
+                Remediation = 'Check that you can remove the file. MIRA tries again after the next scan.'
+            }
+        }
+    }
+    SNAPSHOT_SAVED        = @{
+        Message     = 'Scan saved to ''{0}''. Devices: {1}.'
+        Remediation = 'No action is needed. The file shows your network layout, so keep it private.'
+    }
     SNMP_AUTH_FAILED      = @{
         Message     = 'The SNMPv3 agent at {0} refused the credential ''{1}'' with the report {2}.'
         Remediation = 'Check the user name, protocols and passwords of the credential against the SNMPv3 settings of the device.'
@@ -485,6 +527,9 @@
     }
     TEXT_ACTION_REMOVE_LOG_FOLDER = @{
         Message = 'Remove old log folder'
+    }
+    TEXT_ACTION_REMOVE_SNAPSHOT = @{
+        Message = 'Remove snapshot'
     }
     TEXT_PROGRESS_ICMP    = @{
         Message = 'ICMP sweep'

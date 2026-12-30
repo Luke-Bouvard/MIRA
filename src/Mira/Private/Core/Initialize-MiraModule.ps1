@@ -17,8 +17,10 @@
 )
 
 # The storage backends of the module (plan section 5.7), registered by Initialize-MiraModule. One
-# entry per file in Storage/, added by the task that brings the backend: P6.2 adds Json.
-[hashtable[]] $script:MiraStorageList = @()
+# entry per file in Storage/, added by the task that brings the backend.
+[hashtable[]] $script:MiraStorageList = @(
+    @{ Name = 'Json' }
+)
 
 function Initialize-MiraModule {
     <#

@@ -22,6 +22,12 @@
     SCAN_LOCKED                 = 'Error'
     SCOPE_EXCLUDED              = 'Information'
     SCOPE_TOO_LARGE             = 'Error'
+    # The scan history skips the file. A command that needs this scan fails with the same code.
+    SNAPSHOT_INVALID            = 'Warning'
+    SNAPSHOT_NOT_FOUND          = 'Error'
+    # Once per scan that removes snapshots. A snapshot that cannot be removed is a warning.
+    SNAPSHOT_PRUNED             = 'Information'
+    SNAPSHOT_SAVED              = 'Information'
     # The agent answered, so the user can act: a credential that does not match, or missing data.
     SNMP_AUTH_FAILED            = 'Warning'
     SNMP_COMPLETED              = 'Information'

@@ -96,7 +96,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `Bootstrap, Fetch
 
 | Path | Contents |
 |---|---|
-| `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, `Public/` (one file per command), and later `Providers/` and `Storage/` |
+| `src/Mira/` | The module: manifest, loader, `Data/` (defaults, event catalog), `en-US/` (texts), `Private/<area>/`, `Public/` (one file per command), `Providers/` (one file per provider) and `Storage/` (one file per storage backend) |
 | `tests/` | `Unit/`, `Contract/`, `Build/` (build script and CI), `Lab/` (lab files and scripts), `Integration/`, and later `Browser/`. `Helpers/` holds the shared test setup |
 | `build/` | Build script, pinned dependencies, analyzer settings |
 | `lab/` | The simulated networks for the snmpsim lab in `topologies/`, their JSON schema in `schema/`, hashed Python requirements, and the scripts that generate the lab data and start and stop the lab |

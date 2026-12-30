@@ -311,6 +311,33 @@ function Assert-MiraTestSequence {
     }
 }
 
+function Assert-MiraTestGoldenText {
+    <#
+    .SYNOPSIS
+        Checks that a text is exactly the content of a golden file.
+    .DESCRIPTION
+        Plan section 7.3: exact and case-sensitive, after both sides got LF line endings, because
+        ConvertTo-Json and a checkout can give CRLF on Windows. A difference names the first line
+        that differs. The function never changes the golden file.
+    #>
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Actual,
+        [Parameter(Mandatory)] [string] $GoldenPath
+    )
+
+    [string[]] $actualLines = $Actual.Replace("`r`n", "`n").Split("`n")
+    [string[]] $goldenLines = [System.IO.File]::ReadAllText($GoldenPath).Replace("`r`n", "`n").Split("`n")
+    for ($index = 0; $index -lt [math]::Max($actualLines.Count, $goldenLines.Count); $index++) {
+        [string] $actualLine = $index -lt $actualLines.Count ? $actualLines[$index] : '<end of the text>'
+        [string] $goldenLine = $index -lt $goldenLines.Count ? $goldenLines[$index] : '<end of the file>'
+        if (-not [string]::Equals($actualLine, $goldenLine, [System.StringComparison]::Ordinal)) {
+            throw "Line $($index + 1) differs from $([System.IO.Path]::GetFileName($GoldenPath)). Expected '$goldenLine', but got '$actualLine'."
+        }
+    }
+}
+
 function ConvertTo-MiraTestSecureString {
     <#
     .SYNOPSIS

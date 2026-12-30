@@ -199,6 +199,90 @@ Describe 'Read-MiraJsonSnapshot' {
         $message.Contains([char]0x1B) | Should-BeFalse
     }
 
+    It 'upgrades a snapshot of version 0 to version 1, and does not change the file' {
+        $fixture = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath 'tests/Fixtures/snapshots/snapshot.v0.json'
+        Copy-Item -LiteralPath $fixture -Destination $script:path
+
+        $run = InModuleScope $MiraModuleName -Parameters @{ ScanId = $script:scanId } {
+            param($ScanId)
+            function Edit-TestSnapshotV0 {
+                param($Snapshot)
+                foreach ($device in $Snapshot['Devices']) {
+                    $device['PrimaryIp'] = $device['Ip']
+                    $device.Remove('Ip')
+                }
+                $Snapshot['Links'] = @()
+            }
+            $script:ReadLog = [System.Collections.Generic.List[hashtable]]::new()
+            Mock Write-MiraLog { $script:ReadLog.Add([hashtable]$PesterBoundParameters) }
+            $saved = $script:MiraSnapshotMigrations
+            $script:MiraSnapshotMigrations = @{ 0 = 'Edit-TestSnapshotV0' }
+            try {
+                @{ Snapshot = Read-MiraJsonSnapshot -ScanId $ScanId; Log = $script:ReadLog.ToArray() }
+            } finally {
+                $script:MiraSnapshotMigrations = $saved
+            }
+        }
+
+        $snapshot = $run.Snapshot
+        $snapshot.SchemaVersion | Should-Be 1
+        $snapshot.StartedAt | Should-Be '2026-12-30T10:15:00.0000000Z'
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.Subnets -Expected @('198.18.1.0/24')
+        $snapshot.PSTypeNames[0] | Should-Be 'Mira.Snapshot'
+        $snapshot.Devices.Count | Should-Be 1
+        $snapshot.Devices[0].PSTypeNames[0] | Should-Be 'Mira.Device'
+        $snapshot.Devices[0].PrimaryIp | Should-Be '198.18.1.1'
+        $snapshot.Links.Count | Should-Be 0
+        $run.Log.Count | Should-Be 1
+        $run.Log[0].EventCode | Should-Be 'SNAPSHOT_MIGRATED'
+        $run.Log[0].ArgumentList[0] | Should-Be $script:path
+        [System.IO.File]::ReadAllText($script:path) | Should-Be ([System.IO.File]::ReadAllText($fixture))
+    }
+
+    It 'checks an upgraded snapshot against the schema' {
+        Edit-TestText -Path $script:path -Find '"SchemaVersion": 1,' -Replace '"SchemaVersion": 0, "Old": 1,'
+
+        $failure = InModuleScope $MiraModuleName -Parameters @{ ScanId = $script:scanId } {
+            param($ScanId)
+            function Edit-TestSnapshotNothing { param($Snapshot) $null = $Snapshot }
+            $saved = $script:MiraSnapshotMigrations
+            $script:MiraSnapshotMigrations = @{ 0 = 'Edit-TestSnapshotNothing' }
+            try {
+                Read-MiraJsonSnapshot -ScanId $ScanId
+            } catch {
+                $_
+            } finally {
+                $script:MiraSnapshotMigrations = $saved
+            }
+        }
+
+        $failure.FullyQualifiedErrorId | Should-Be 'SNAPSHOT_INVALID,Read-MiraJsonSnapshot'
+        $failure.Exception.Message | Should-BeLikeString "*'/Old'*"
+    }
+
+    It 'fails with SNAPSHOT_VERSION_UNSUPPORTED for a snapshot of version 99, whatever else is in it' {
+        Edit-TestText -Path $script:path -Find '"SchemaVersion": 1,' -Replace '"SchemaVersion": 99, "New": 1, "new": 2,'
+
+        $failure = Get-TestReadError
+
+        $failure.FullyQualifiedErrorId | Should-Be 'SNAPSHOT_VERSION_UNSUPPORTED,Read-MiraJsonSnapshot'
+        $failure.Exception.Message.Contains($script:path) | Should-BeTrue
+        $failure.Exception.Message.Contains('99') | Should-BeTrue
+        $failure.ErrorDetails.RecommendedAction | Should-BeLikeString '*Update MIRA*'
+    }
+
+    It 'fails with SNAPSHOT_INVALID for <Value> as SchemaVersion' -ForEach @(
+        @{ Value = '0' }
+        @{ Value = '-1' }
+        @{ Value = '1.5' }
+        @{ Value = '"99"' }
+        @{ Value = 'null' }
+    ) {
+        Edit-TestText -Path $script:path -Find '"SchemaVersion": 1,' -Replace "`"SchemaVersion`": $Value,"
+
+        (Get-TestReadError).FullyQualifiedErrorId | Should-Be 'SNAPSHOT_INVALID,Read-MiraJsonSnapshot'
+    }
+
     It 'fails with SNAPSHOT_INVALID when another program holds the file' -Skip:(-not $IsWindows) {
         $stream = [System.IO.File]::Open($script:path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         try {

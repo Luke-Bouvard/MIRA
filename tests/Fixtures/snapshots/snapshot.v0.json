@@ -1,0 +1,71 @@
+{
+  "SchemaVersion": 0,
+  "ScanId": "20261230T101500Z-1a2b3c4d",
+  "MiraVersion": "0.0.1",
+  "StartedAt": "2026-12-30T10:15:00.0000000Z",
+  "FinishedAt": "2026-12-30T10:16:42.5000000Z",
+  "Parameters": {
+    "Subnets": [
+      "198.18.1.0/24"
+    ],
+    "Exclude": [],
+    "SnmpEnabled": false,
+    "CredentialNames": []
+  },
+  "Summary": {
+    "AddressesInScope": 254,
+    "DevicesFound": 1,
+    "UnmanagedNeighbors": 0,
+    "SnmpDevices": 0,
+    "WarningCount": 0,
+    "ErrorCount": 0,
+    "TopologyMode": "Free"
+  },
+  "Devices": [
+    {
+      "Id": "mac:00a0c9000001",
+      "Aliases": [
+        "ip:198.18.1.1",
+        "mac:00a0c9000001"
+      ],
+      "DisplayName": "198.18.1.1",
+      "Name": null,
+      "Ip": "198.18.1.1",
+      "IpAddresses": [
+        "198.18.1.1"
+      ],
+      "Subnets": [],
+      "MacAddresses": [
+        "00a0c9000001"
+      ],
+      "ChassisId": null,
+      "ChassisIdSubtype": null,
+      "SysObjectId": null,
+      "Description": null,
+      "Model": null,
+      "SerialNumber": null,
+      "Location": null,
+      "Contact": null,
+      "UptimeSeconds": null,
+      "Role": "Unknown",
+      "Capabilities": [],
+      "Interfaces": [],
+      "LldpNeighbors": [],
+      "Level": null,
+      "LevelName": null,
+      "Reachability": {
+        "Icmp": true,
+        "Snmp": false,
+        "SnmpVersion": null,
+        "RoundTripMs": 1
+      },
+      "VendorProfile": null,
+      "Sources": [
+        "Arp",
+        "Icmp"
+      ],
+      "Errors": [],
+      "LastSeen": "2026-12-30T10:15:00.0000000Z"
+    }
+  ]
+}

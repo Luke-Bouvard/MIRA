@@ -16,10 +16,15 @@
     @{ Name = 'Snmp'; Phase = 'Discovery'; Order = 30; Command = 'Invoke-MiraSnmpProvider' }
 )
 
+# The storage backends of the module (plan section 5.7), registered by Initialize-MiraModule. One
+# entry per file in Storage/, added by the task that brings the backend: P6.2 adds Json.
+[hashtable[]] $script:MiraStorageList = @()
+
 function Initialize-MiraModule {
     <#
     .SYNOPSIS
-        Loads the event catalog, the user-facing texts, the providers and the vendor profiles.
+        Loads the event catalog, the user-facing texts, the providers, the storage backends and the
+        vendor profiles.
 
     .DESCRIPTION
         The development loader Mira.psm1 and the merged root module of the build call this function
@@ -28,9 +33,9 @@ function Initialize-MiraModule {
         Mira.Strings.psd1 in the folder of the current UI culture, with Import-LocalizedData. When
         that culture and its parent cultures have no strings file, it loads the en-US file. Then it
         registers every provider of $script:MiraProviderList, in the order of the scan, with
-        Register-MiraProvider into a new registry, so a second run gives the same registry. Last, it
-        loads the vendor profiles of Data/vendors with Import-MiraVendorProfile. A later task adds
-        storage registration here.
+        Register-MiraProvider into a new registry, so a second run gives the same registry. It does
+        the same for the storage backends of $script:MiraStorageList with Register-MiraStorage.
+        Last, it loads the vendor profiles of Data/vendors with Import-MiraVendorProfile.
 
         The first two files are read as PowerShell data files: they hold only constant values and
         nothing in them runs. The function sends nothing over the network and writes no file. When
@@ -82,23 +87,29 @@ function Initialize-MiraModule {
         SchemaPath = Join-Path -Path $ModuleBase -ChildPath 'Data' -AdditionalChildPath 'schema', 'vendor-profile.v1.schema.json'
     }
 
-    # Providers (plan section 5.6, decision 2026-12-21): a new run fills a new registry. When a
-    # registration fails, or the vendor profiles cannot be loaded, everything of before is put back,
-    # so nothing changes. The catalog and the strings are in place before the profiles are loaded,
-    # because an invalid profile is logged.
+    # Providers and storage (plan sections 5.6 and 5.7, decision 2026-12-21): a new run fills new
+    # registries. When a registration fails, or the vendor profiles cannot be loaded, everything of
+    # before is put back, so nothing changes. The catalog and the strings are in place before the
+    # profiles are loaded, because an invalid profile is logged.
     [System.Collections.Generic.Dictionary[string, object]] $previousProviders = $script:MiraProviders
+    [System.Collections.Generic.Dictionary[string, object]] $previousStorages = $script:MiraStorages
     [hashtable] $previousCatalog = $script:MiraEventCatalog
     [hashtable] $previousStrings = $script:MiraStrings
     $script:MiraProviders = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $script:MiraStorages = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $script:MiraEventCatalog = $catalog
     $script:MiraStrings = $strings
     try {
         foreach ($provider in $script:MiraProviderList) {
             Register-MiraProvider @provider
         }
+        foreach ($storage in $script:MiraStorageList) {
+            Register-MiraStorage @storage
+        }
         $script:MiraVendorProfiles = @(Import-MiraVendorProfile @vendorParameters)
     } catch {
         $script:MiraProviders = $previousProviders
+        $script:MiraStorages = $previousStorages
         $script:MiraEventCatalog = $previousCatalog
         $script:MiraStrings = $previousStrings
         throw

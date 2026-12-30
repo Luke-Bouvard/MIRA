@@ -129,19 +129,19 @@ Describe 'Initialize-MiraModule and the vendor profiles' {
         # Not with Invoke-Initialize: that restores the tables itself.
         $result = InModuleScope $MiraModuleName -Parameters @{ Base = $base } {
             param($Base)
-            $before = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraVendorProfiles)
+            $before = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraStorages, $script:MiraVendorProfiles)
             $failure = try { Initialize-MiraModule -ModuleBase $Base } catch { $_ }
-            $after = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraVendorProfiles)
+            $after = @($script:MiraEventCatalog, $script:MiraStrings, $script:MiraProviders, $script:MiraStorages, $script:MiraVendorProfiles)
             @{
                 Code    = $failure.FullyQualifiedErrorId
                 Message = $failure.Exception.Message
-                Same    = @(foreach ($index in 0..3) { [object]::ReferenceEquals($before[$index], $after[$index]) })
+                Same    = @(foreach ($index in 0..4) { [object]::ReferenceEquals($before[$index], $after[$index]) })
             }
         }
 
         $result.Code | Should-BeLikeString 'VENDOR_PROFILE_INVALID,*'
         $result.Message | Should-BeLikeString '*generic.json*'
-        Assert-MiraTestSequence -Actual $result.Same -Expected @($true, $true, $true, $true)
+        Assert-MiraTestSequence -Actual $result.Same -Expected @($true, $true, $true, $true, $true)
     }
 
     It 'loads the module and skips a profile that is not valid, with a warning in the texts of that module folder' {
@@ -262,5 +262,66 @@ Describe 'Initialize-MiraModule and the providers' {
         }
 
         'Leftover' -in $names | Should-BeTrue
+    }
+}
+
+Describe 'Initialize-MiraModule and the storage backends' {
+    BeforeAll {
+        InModuleScope $MiraModuleName {
+            foreach ($name in @('Early', 'Late')) {
+                foreach ($command in @("Save-Mira${name}Snapshot", "Read-Mira${name}Snapshot", "Get-Mira${name}ScanSummary", "Remove-Mira${name}Snapshot")) {
+                    Set-Item -Path "function:script:$command" -Value { }
+                }
+            }
+        }
+
+        # Runs Initialize-MiraModule with the given list of backends. Returns the error, if any, and
+        # the names that are registered afterwards. The real list is put back.
+        function Invoke-InitializeWithStorage {
+            param([hashtable[]] $List)
+            InModuleScope $MiraModuleName -Parameters @{ List = $List } {
+                param($List)
+                $saved = $script:MiraStorageList
+                $script:MiraStorageList = $List
+                $failure = $null
+                try {
+                    Initialize-MiraModule
+                } catch {
+                    $failure = $_.Exception.Message
+                } finally {
+                    $script:MiraStorageList = $saved
+                }
+                @{ Failure = $failure; Names = [string[]]@(Get-MiraStorage | ForEach-Object -Process { $_.Name }) }
+            }
+        }
+    }
+
+    AfterEach {
+        InModuleScope $MiraModuleName { Initialize-MiraModule }
+    }
+
+    It 'has registered one backend per file in Storage/ when the module was imported' {
+        $folder = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Storage"
+        $files = [string[]]@(Get-ChildItem -LiteralPath $folder -Filter '*.ps1' -File | ForEach-Object -Process { $_.BaseName } | Sort-Object)
+        $names = [string[]]@(InModuleScope $MiraModuleName { Get-MiraStorage | ForEach-Object -Process { $_.Name } })
+
+        Assert-MiraTestSequence -Actual $names -Expected $files
+    }
+
+    It 'registers the backends of its list, and a second run registers each one once' {
+        $null = Invoke-InitializeWithStorage -List @(@{ Name = 'Late' }, @{ Name = 'Early' })
+        $result = Invoke-InitializeWithStorage -List @(@{ Name = 'Late' }, @{ Name = 'Early' })
+
+        $result.Failure | Should-BeNull
+        Assert-MiraTestSequence -Actual $result.Names -Expected @('Early', 'Late')
+    }
+
+    It 'keeps the backends registered before when a registration fails' {
+        $null = Invoke-InitializeWithStorage -List @(@{ Name = 'Late' })
+
+        $result = Invoke-InitializeWithStorage -List @(@{ Name = 'Early' }, @{ Name = 'Missing' })
+
+        $result.Failure | Should-BeLikeString "*'Save-MiraMissingSnapshot'*"
+        Assert-MiraTestSequence -Actual $result.Names -Expected @('Late')
     }
 }

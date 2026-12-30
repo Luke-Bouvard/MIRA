@@ -158,6 +158,20 @@
         Message     = 'The device {0} can be more than one device of the reference scan. Number of devices: {1}. Devices, best match first: {2}.'
         Remediation = 'MIRA compares it with the first of these devices that no other device matches better. The message names the first devices. This happens when a network card moved to another device, or when two devices became one.'
     }
+    DIFF_NO_REFERENCE     = @{
+        Message     = 'The scan {0} has no earlier scan of the same subnets and exclusions to compare with.'
+        Remediation = 'This is normal for the first scan of these subnets. Scan them again to see what changed, or choose the scan to compare with yourself: Compare-MiraScan -ReferenceScanId. Get-MiraScan shows the scans and their subnets.'
+        Cases       = @{
+            NoScans = @{
+                Message     = 'There is no stored scan to compare.'
+                Remediation = 'Scan your network twice with Start-MiraScan first. If you keep scans in more than one place, check MIRA_HOME.'
+            }
+        }
+    }
+    DIFF_SCOPE_MISMATCH   = @{
+        Message     = 'The scans {0} and {1} do not have the same subnets and exclusions. Devices can show as added or removed only because one of the scans did not look for them.'
+        Remediation = 'Get-MiraScan shows the subnets and exclusions of every scan. Without -ReferenceScanId, Compare-MiraScan chooses an earlier scan with the same ones.'
+    }
     ICMP_COMPLETED        = @{
         Message     = 'ICMP sweep finished: {0} of {1} addresses answered a ping.'
         Remediation = 'A host that blocks ping is not found by the sweep. Hosts that answer SNMP or are in the ARP table are still found. Run the scan with -Debug to see each ping that failed with an error.'
@@ -251,6 +265,12 @@
     SNAPSHOT_NOT_FOUND    = @{
         Message     = 'There is no snapshot of the scan ''{0}'' in ''{1}''.'
         Remediation = 'Use an id that Get-MiraScan shows. If you keep scans in more than one place, check MIRA_HOME.'
+        Cases       = @{
+            NoScans = @{
+                Message     = 'There is no stored scan.'
+                Remediation = 'Scan your network with Start-MiraScan first. If you keep scans in more than one place, check MIRA_HOME.'
+            }
+        }
     }
     SNAPSHOT_PRUNED       = @{
         Message     = 'Old snapshots removed: {0}. MIRA keeps the newest {1}, and always the two latest of each scope.'
@@ -491,6 +511,10 @@
     VENDOR_PROFILE_SELECTED = @{
         Message     = 'The device at {0} uses the vendor profile ''{1}''. Its sysObjectID is ''{2}''.'
         Remediation = 'No action is needed. A device without a profile of its own uses ''generic'', which works with standard SNMP data.'
+    }
+    ARGUMENT_IP_ADDRESS   = @{
+        Message     = '''{0}'' is not an IPv4 address.'
+        Remediation = 'Use an address such as 10.0.0.5.'
     }
     ARGUMENT_SCAN_ID      = @{
         Message     = '''{0}'' is not a scan id such as 20261124T101500Z-1a2b3c4d.'

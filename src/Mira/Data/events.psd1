@@ -11,6 +11,9 @@
     CONFIG_UNKNOWN_KEY          = 'Warning'
     # One per device, so the user can check whether the comparison is right.
     DIFF_AMBIGUOUS_MATCH        = 'Warning'
+    # The level of Compare-MiraScan. A scan logs it as Information: a first scan is normal (decision 2026-12-30).
+    DIFF_NO_REFERENCE           = 'Warning'
+    DIFF_SCOPE_MISMATCH         = 'Warning'
     ICMP_COMPLETED              = 'Information'
     ICMP_ERROR                  = 'Debug'
     ICMP_STARTED                = 'Information'

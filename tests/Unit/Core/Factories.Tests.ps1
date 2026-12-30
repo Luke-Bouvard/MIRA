@@ -662,3 +662,81 @@ Describe 'New-MiraScanSummary' {
         Get-MiraTestErrorMessage -ScriptBlock { Get-TestSummary -Change $Change } | Should-BeLikeString $Expected
     }
 }
+
+Describe 'New-MiraDeviceChange' {
+    It 'has every property of plan section 5.3, in that order' {
+        $change = InModuleScope $MiraModuleName {
+            $property = [pscustomobject]@{ Name = 'Model'; Old = 'EX-1'; New = 'EX-2' }
+            New-MiraDeviceChange -ChangeType 'Changed' -DeviceId 'mac:00a0c9000001' -DisplayName 'rtr-1' -Property $property
+        }
+
+        $change.PSObject.TypeNames[0] | Should-Be 'Mira.DeviceChange'
+        Assert-MiraTestSequence -Actual @($change.PSObject.Properties.Name) -Expected @('ChangeType', 'DeviceId', 'DisplayName', 'Properties')
+        $change.ChangeType | Should-Be 'Changed'
+        $change.DeviceId | Should-Be 'mac:00a0c9000001'
+        $change.DisplayName | Should-Be 'rtr-1'
+        Should-HaveType -Actual $change.Properties -Expected ([object[]])
+        $change.Properties.Length | Should-Be 1
+        $change.Properties[0].New | Should-Be 'EX-2'
+    }
+
+    It 'has no properties and no name for a device of which neither is given' {
+        $change = InModuleScope $MiraModuleName { New-MiraDeviceChange -ChangeType 'Added' -DeviceId 'mac:00a0c9000001' -DisplayName $null -Property $null }
+
+        $change.DisplayName | Should-BeNull
+        Should-HaveType -Actual $change.Properties -Expected ([object[]])
+        $change.Properties.Length | Should-Be 0
+    }
+
+    It 'rejects an unknown type of change' {
+        { InModuleScope $MiraModuleName { New-MiraDeviceChange -ChangeType 'Moved' -DeviceId 'mac:00a0c9000001' } } | Should-Throw -ExceptionMessage '*ChangeType*'
+    }
+}
+
+Describe 'New-MiraScanDiff' {
+    It 'has every property of plan section 5.3, in that order' {
+        $diff = InModuleScope $MiraModuleName {
+            $change = @{}
+            foreach ($type in @('Added', 'Removed', 'Changed')) {
+                $change[$type] = New-MiraDeviceChange -ChangeType $type -DeviceId "id-$type"
+            }
+            $links = @{
+                LinkAdded   = New-MiraLink -Id 'link-added' -SourceId 'a' -TargetId 'b' -Kind 'Lldp'
+                LinkRemoved = New-MiraLink -Id 'link-removed' -SourceId 'a' -TargetId 'c' -Kind 'Lldp'
+            }
+            New-MiraScanDiff -ReferenceScanId '20261229T101500Z-1a2b3c4d' -DifferenceScanId '20261230T101500Z-1a2b3c4d' @change @links
+        }
+
+        $diff.PSObject.TypeNames[0] | Should-Be 'Mira.ScanDiff'
+        Assert-MiraTestSequence -Actual @($diff.PSObject.Properties.Name) -Expected @('ReferenceScanId', 'DifferenceScanId', 'Added', 'Removed', 'Changed', 'LinksAdded', 'LinksRemoved')
+        $diff.ReferenceScanId | Should-Be '20261229T101500Z-1a2b3c4d'
+        $diff.DifferenceScanId | Should-Be '20261230T101500Z-1a2b3c4d'
+        $diff.Added[0].DeviceId | Should-Be 'id-Added'
+        $diff.Removed[0].DeviceId | Should-Be 'id-Removed'
+        $diff.Changed[0].DeviceId | Should-Be 'id-Changed'
+        $diff.LinksAdded[0].Id | Should-Be 'link-added'
+        $diff.LinksRemoved[0].Id | Should-Be 'link-removed'
+    }
+
+    It 'has five empty lists when nothing changed' {
+        $diff = InModuleScope $MiraModuleName {
+            New-MiraScanDiff -ReferenceScanId '20261229T101500Z-1a2b3c4d' -DifferenceScanId '20261230T101500Z-1a2b3c4d' -Added @() -Changed $null
+        }
+
+        foreach ($name in @('Added', 'Removed', 'Changed', 'LinksAdded', 'LinksRemoved')) {
+            Should-HaveType -Actual $diff.$name -Expected ([object[]])
+            $diff.$name.Length | Should-Be 0
+        }
+    }
+
+    It 'rejects <Reason>' -ForEach @(
+        @{ Reason = 'a scan id in upper case'; Parameters = @{ ReferenceScanId = '20261229T101500Z-1A2B3C4D'; DifferenceScanId = '20261230T101500Z-1a2b3c4d' }; Expected = '*is not a scan id*' }
+        @{ Reason = 'a change of another type'; Parameters = @{ ReferenceScanId = '20261229T101500Z-1a2b3c4d'; DifferenceScanId = '20261230T101500Z-1a2b3c4d'; Added = @([pscustomobject]@{ DeviceId = 'x' }) }; Expected = '*Added*' }
+    ) {
+        $message = Get-MiraTestErrorMessage -ScriptBlock {
+            InModuleScope $MiraModuleName -Parameters @{ Parameters = $Parameters } { param($Parameters) New-MiraScanDiff @Parameters }
+        }
+
+        $message | Should-BeLikeString $Expected
+    }
+}

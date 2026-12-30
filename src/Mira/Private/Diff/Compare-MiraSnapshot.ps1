@@ -8,6 +8,10 @@ function Compare-MiraSnapshot {
         or a new id (plan section 5.8). Compare-MiraDevice compares their properties. A device that is in
         only one of the scans is added or removed.
 
+        For a device that gave SNMP data in only one of the scans, values that are only missing from the
+        other scan are not reported, so a real change can be missed there. A device that answered with
+        incomplete data can show a change that is none. The help of Compare-MiraDevice explains both.
+
         Links are compared by their two ends, each a device and a port. A device with a new id keeps its
         links: the function first gives the links of the reference scan the ids of the newer scan. The Id
         of a link is not read. The links in the result are those of the snapshots, unchanged, so a removed

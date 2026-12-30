@@ -7,9 +7,15 @@ function Compare-MiraDevice {
         Returns an object with Name, Old and New for each property that differs (plan section 5.8). Text
         is compared exactly, and lists without their order.
 
-        A device that answers SNMP in only one of the scans has empty properties in the other one, only
-        because MIRA could not read them. Those are no changes: SnmpReachable shows what happened
-        (decision 2026-12-30).
+        When the device gave SNMP data in only one of the scans, SnmpReachable shows that (decisions
+        2026-12-30). A value or a list item that is only missing from the scan without that data is no
+        change, because MIRA could not read it: a switch then has one MAC address, from an ARP table,
+        and not those of all its ports. A value or an item that is new in that scan is reported. The
+        price: a real change can be missed in a comparison with that scan.
+
+        When the device answered SNMP in both scans, every difference is reported. So a device whose
+        data is incomplete, with a code such as SNMP_WALK_PARTIAL in its Errors, can show a change that
+        is none.
 
         An uptime that is lower than before gives the property Rebooted, with both uptimes in seconds.
         The counter of a device starts again after 497 days, and that looks the same.
@@ -68,24 +74,22 @@ function Compare-MiraDevice {
 
     [hashtable] $oldValues = ConvertTo-MiraDiffValue -Device $Reference -Neighbor $ReferenceNeighbor
     [hashtable] $newValues = ConvertTo-MiraDiffValue -Device $Difference -Neighbor $DifferenceNeighbor
-    # The values of the scan in which the device did not answer SNMP, when it did answer in the other one.
-    # Untyped: $null means that both scans are alike in this.
-    $silentValues = $null
-    if ($oldValues.SnmpReachable -ne $newValues.SnmpReachable) {
-        $silentValues = $oldValues.SnmpReachable ? $newValues : $oldValues
-    }
+    [bool] $isOneSilent = $oldValues.SnmpReachable -ne $newValues.SnmpReachable
+    # When the device gave SNMP data in only one of the scans: the values without and with that data.
+    [hashtable] $silentValues = $oldValues.SnmpReachable ? $newValues : $oldValues
+    [hashtable] $fullValues = $oldValues.SnmpReachable ? $oldValues : $newValues
 
     foreach ($name in $Property) {
-        if ($null -ne $silentValues -and ($null -eq $silentValues[$name] -or ($silentValues[$name] -is [array] -and $silentValues[$name].Count -eq 0))) {
-            continue
-        }
-        [bool] $isEqual = if ($oldValues[$name] -is [array]) {
-            [System.Collections.Generic.HashSet[string]]::new([string[]]$oldValues[$name], [System.StringComparer]::Ordinal).SetEquals([string[]]$newValues[$name])
+        [bool] $isAlike = if ($oldValues[$name] -is [array]) {
+            $silentItems = [System.Collections.Generic.HashSet[string]]::new([string[]]$silentValues[$name], [System.StringComparer]::Ordinal)
+            [string[]] $fullItems = $fullValues[$name]
+            # An empty list is a subset too.
+            $isOneSilent ? $silentItems.IsSubsetOf($fullItems) : $silentItems.SetEquals($fullItems)
         } else {
             # As text: a level read from a file is a long, and -eq ignores case and invisible characters.
-            [string]::Equals("$($oldValues[$name])", "$($newValues[$name])", [System.StringComparison]::Ordinal)
+            ($isOneSilent -and $null -eq $silentValues[$name]) -or [string]::Equals("$($oldValues[$name])", "$($newValues[$name])", [System.StringComparison]::Ordinal)
         }
-        if (-not $isEqual) {
+        if (-not $isAlike) {
             [pscustomobject]@{ Name = $name; Old = $oldValues[$name]; New = $newValues[$name] }
         }
     }

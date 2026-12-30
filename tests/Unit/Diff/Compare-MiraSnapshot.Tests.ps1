@@ -371,6 +371,57 @@ Describe 'Compare-MiraSnapshot' {
             Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff (Get-TestDiff -Reference $answered -Difference $moved)) -Expected @('Changed mac:00a0c9000001 (IpAddresses, SnmpReachable)')
         }
 
+        It 'reports only SnmpReachable when <List> <Reason>' -ForEach @(
+            foreach ($list in @('IpAddresses', 'MacAddresses', 'Neighbors')) {
+                @{ List = $list; Reason = 'got shorter without SNMP'; Stopped = $true }
+                @{ List = $list; Reason = 'got longer with SNMP'; Stopped = $false }
+            }
+        ) {
+            $full = @{ Id = 'mac:00a0c9000001'; IpAddress = '198.18.1.5'; MacAddress = '00a0c9000001' }
+            $links = @($link)
+            switch ($List) {
+                'IpAddresses' { $full.IpAddress = '198.18.1.5', '198.18.1.6', '198.18.1.7' }
+                'MacAddresses' { $full.MacAddress = '00a0c9000001', '00a0c9000002', '00a0c9000003' }
+                'Neighbors' { $links = @($link, @{ SourceId = 'mac:00a0c9000001'; SourcePort = 'Gi2'; TargetId = 'mac:00a0c9000003' }) }
+            }
+
+            $diff = if ($Stopped) {
+                Get-TestDiff -Reference $full -ReferenceLink $links -Difference $silent -DifferenceLink $link
+            } else {
+                Get-TestDiff -Reference $silent -ReferenceLink $link -Difference $full -DifferenceLink $links
+            }
+
+            Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff $diff) -Expected @('Changed mac:00a0c9000001 (SnmpReachable)')
+            # The links themselves are compared as they are.
+            $diff.LinksAdded.Length + $diff.LinksRemoved.Length | Should-Be ($List -eq 'Neighbors' ? 1 : 0)
+        }
+
+        It 'reports a list with a new item, also when other items are missing' {
+            $full = @{ Id = 'mac:00a0c9000001'; IpAddress = '198.18.1.5', '198.18.1.6'; MacAddress = '00a0c9000001' }
+            $moved = $silent.Clone()
+            $moved.IpAddress = '198.18.1.5', '198.18.1.9'
+
+            $diff = Get-TestDiff -Reference $full -Difference $moved
+
+            Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff $diff) -Expected @('Changed mac:00a0c9000001 (IpAddresses, SnmpReachable)')
+            Assert-MiraTestSequence -Actual $diff.Changed[0].Properties[0].Old -Expected @('198.18.1.5', '198.18.1.6')
+            Assert-MiraTestSequence -Actual $diff.Changed[0].Properties[0].New -Expected @('198.18.1.5', '198.18.1.9')
+        }
+
+        It 'reports a shorter list when the device answers in both scans, also when its data is incomplete' {
+            $full = @{ Id = 'mac:00a0c9000001'; IpAddress = '198.18.1.5', '198.18.1.6'; MacAddress = '00a0c9000001', '00a0c9000002' }
+            $partial = @{ Id = 'mac:00a0c9000001'; IpAddress = '198.18.1.5'; MacAddress = '00a0c9000001'; EventCode = 'SNMP_WALK_PARTIAL' }
+
+            Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff (Get-TestDiff -Reference $full -Difference $partial)) -Expected @('Changed mac:00a0c9000001 (IpAddresses, MacAddresses)')
+        }
+
+        It 'reports a shorter list when the device answers in neither scan' {
+            $full = $silent.Clone()
+            $full.IpAddress = '198.18.1.5', '198.18.1.6'
+
+            Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff (Get-TestDiff -Reference $full -Difference $silent)) -Expected @('Changed mac:00a0c9000001 (IpAddresses)')
+        }
+
         It 'reports a property that the device no longer gives when it answers in both scans' {
             $empty = @{ Id = 'mac:00a0c9000001'; IpAddress = '198.18.1.5'; MacAddress = '00a0c9000001' }
 

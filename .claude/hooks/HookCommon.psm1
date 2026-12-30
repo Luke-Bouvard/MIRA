@@ -43,6 +43,23 @@ function Get-ProjectDir {
     (Get-Location).Path
 }
 
+function Get-WorkDir {
+    # The checkout that a path belongs to: the task worktree .worktrees/<name> (worktree-create.ps1) when the
+    # path is in one, else the project. CLAUDE_PROJECT_DIR stays the main checkout for a worker in a worktree,
+    # so without this the guards would check the wrong branch and miss the protected files of the worktree.
+    # It goes by the path alone and does not ask git, so files in a worktree cannot change the answer.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $ProjectDir,
+        [AllowNull()] [AllowEmptyString()] [string] $Path
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $ProjectDir }
+    $rel = Get-RepoRelativePath -ProjectDir $ProjectDir -Path $Path
+    if ($rel -match '^(\.worktrees/[^/]+)(/|$)') { return [System.IO.Path]::GetFullPath($Matches[1], $ProjectDir) }
+    $ProjectDir
+}
+
 function Get-RepoRelativePath {
     # Returns a forward-slash path relative to the project. Paths outside start with '../'.
     [CmdletBinding()]

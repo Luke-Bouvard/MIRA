@@ -15,7 +15,7 @@ try {
     $hook = Read-HookInput
     $filePath = [string](Get-HookValue -InputObject $hook -Path 'tool_input.file_path')
     if (-not $filePath -or -not (Test-Path -LiteralPath $filePath -PathType Leaf)) { exit 0 }
-    $projectDir = Get-ProjectDir -HookInput $hook
+    $projectDir = Get-WorkDir -ProjectDir (Get-ProjectDir -HookInput $hook) -Path $filePath
     $rel = Get-RepoRelativePath -ProjectDir $projectDir -Path $filePath
     if ($rel.StartsWith('../')) { exit 0 }
 

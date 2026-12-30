@@ -78,6 +78,8 @@ try {
     $real = Resolve-RealPath -Path $full
     $realProject = Resolve-RealPath -Path $projectDir
     $reasons = [System.Collections.Generic.List[string]]::new()
+    $cwd = [string](Get-HookValue -InputObject $hook -Path 'cwd')
+    $cwdInProject = if ($cwd) { Resolve-RealPath -Path $cwd } else { $realProject }
 
     # Check the path as written and the path after following links.
     foreach ($candidate in @($full, $real) | Select-Object -Unique) {
@@ -104,12 +106,21 @@ try {
                 $reasons.Add("Writing outside the project is not allowed ($candidate). Use the repository or a temp folder.")
             }
         } else {
+            # The same files are protected in every task worktree, so look at the path inside its checkout.
+            $checkout = Get-WorkDir -ProjectDir $realProject -Path ([System.IO.Path]::GetFullPath($rel, $realProject))
+            $rel = Get-RepoRelativePath -ProjectDir $checkout -Path ([System.IO.Path]::GetFullPath($rel, $realProject))
             $why = Get-ProtectedReason -RelativePath $rel
             if ($why) { $reasons.Add($why) }
+            # A worker in a worktree changes only its own checkout.
+            $ownDir = Get-WorkDir -ProjectDir $realProject -Path $cwdInProject
+            if ($ownDir -ne $realProject -and $checkout -ne $ownDir) {
+                $reasons.Add("This agent works in $ownDir. The main checkout and the worktrees of other tasks are not yours to change.")
+            }
         }
     }
 
-    $rel = Get-RepoRelativePath -ProjectDir $projectDir -Path $full
+    $workDir = Get-WorkDir -ProjectDir $projectDir -Path $full
+    $rel = Get-RepoRelativePath -ProjectDir $workDir -Path $full
 
     # New text written by this call.
     $tool = [string](Get-HookValue -InputObject $hook -Path 'tool_name')
@@ -144,6 +155,10 @@ try {
 
     if ($reasons.Count -gt 0) {
         Write-PreToolDecision -Decision deny -Reason ("MIRA harness: " + (@($reasons | Select-Object -Unique) -join ' '))
+    } elseif ($workDir -ne $projectDir -and
+        $rel -match '^(docs/plan/MIRA_implementation_plan\.md|build/dependencies\.psd1|build/PSScriptAnalyzerSettings\.psd1|lab/requirements\.txt|\.github/workflows/.+)$') {
+        # The "ask" rules in settings.json start at the main checkout, so they do not match a file in a worktree.
+        Write-PreToolDecision -Decision ask -Reason "MIRA harness: $rel needs the approval of the human, also in a task worktree."
     }
     exit 0
 } catch {

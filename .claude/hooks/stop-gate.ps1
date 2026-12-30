@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 <#
-Stop hook. Keeps Claude working when the task branch is not in a finished state:
+Stop hook, and SubagentStop hook for task-worker. Keeps Claude working when the task branch is not in a finished state:
 * code changed since the last green verify run,
 * code changed on the branch but PROGRESS.md or CHANGELOG.md did not.
 Blocks at most once in a row (stop_hook_active), so a question to the human always gets through.
@@ -17,13 +17,16 @@ try {
     if ((Get-HookValue -InputObject $hook -Path 'stop_hook_active') -eq $true) { exit 0 }
 
     # While verify still runs in the background, the turn is paused, not finished. Claude Code wakes the
-    # session when the task ends, and this hook checks again at the next stop.
+    # session when the task ends, and this hook checks again at the next stop. For a worker this list holds
+    # the tasks of the manager's session, such as the verify run of another worker, so it says nothing.
+    $isWorker = (Get-HookValue -InputObject $hook -Path 'hook_event_name') -eq 'SubagentStop'
     foreach ($task in @(Get-HookValue -InputObject $hook -Path 'background_tasks')) {
-        if ((Get-HookValue -InputObject $task -Path 'status') -eq 'running' -and
+        if (-not $isWorker -and
+(Get-HookValue -InputObject $task -Path 'status') -eq 'running' -and
             [string](Get-HookValue -InputObject $task -Path 'command') -match 'verify\.ps1') { exit 0 }
     }
 
-    $projectDir = Get-ProjectDir -HookInput $hook
+    $projectDir = Get-WorkDir -ProjectDir (Get-ProjectDir -HookInput $hook) -Path (Get-HookValue -InputObject $hook -Path 'cwd')
     if ($null -eq (Invoke-Git -ProjectDir $projectDir -Arguments @('rev-parse', '--git-dir'))) { exit 0 }
 
     $changed = @(Get-ChangedFile -ProjectDir $projectDir | Where-Object { $_ })

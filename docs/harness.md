@@ -11,9 +11,11 @@ This repository is set up so Claude Code can help build MIRA one task at a time 
 | `docs/plan/` | The implementation plan, the single source of truth |
 | `.claude/hooks/` | PowerShell hooks: Bash guard, edit guard, post-edit lint, Stop gate, session context |
 | `.claude/hooks/tests/Test-HarnessHooks.ps1` | Self-test for the hooks, no Pester needed |
+| `.claude/hooks/tests/Test-WorktreeHooks.ps1` | The same for the hooks in task worktrees. Both can run at the same time |
 | `.claude/scripts/verify.ps1` | All local checks; adapts to the phase the repository is in |
-| `.claude/skills/` | `/next-task`, `/verify`, `/open-pr`, `/address-review`, `/poc-record`, `/phase-gate` |
-| `.claude/agents/` | `plan-reviewer` and `security-reviewer` subagents (read-only) |
+| `.claude/scripts/worktree-status.ps1` | State of every task worktree, for the manager in `/run-phase` |
+| `.claude/skills/` | `/next-task`, `/run-phase`, `/verify`, `/open-pr`, `/address-review`, `/poc-record`, `/phase-gate` |
+| `.claude/agents/` | `plan-reviewer` and `security-reviewer` subagents (read-only), and `task-worker` for `/run-phase` |
 | `.github/pull_request_template.md` | PR structure the agent fills in |
 | `.claude/settings.json` | Permissions and hook registration |
 | `.gitattributes` | LF line endings for container files, also on Windows |
@@ -39,6 +41,8 @@ The project settings register the hooks and set the permissions.
 | `PreToolUse` | `Edit\|Write\|NotebookEdit` | `guard-edit.ps1` | 15 |
 | `PostToolUse` | `Edit\|Write` | `post-edit-lint.ps1` | 120 |
 | `Stop` | (none) | `stop-gate.ps1` | 60 |
+| `SubagentStop` | `task-worker` | `stop-gate.ps1` | 60 |
+| `WorktreeCreate` | (none) | `worktree-create.ps1` | 120 |
 
 Hooks run in every permission mode, so the hard rules hold even when you change the mode. Personal overrides go in `.claude/settings.local.json`, which is git-ignored. Edit it on the host: `.claude/` is read-only inside the container.
 
@@ -59,7 +63,7 @@ Every hook command passes `-ExecutionPolicy Bypass`. Without it, Windows refuses
 4. **Token for the agent.** Create a fine-grained personal access token for this repository only. Permissions: Contents read and write, Pull requests read and write, Actions read. Add Workflows read and write only while P0.3 and P4.4 run (they change workflow files), and remove it afterwards. Add others only when a `gh` command reports a missing permission. Put it in `.env` in the repository root as `GH_TOKEN=<token>`. The file is git-ignored and optional. On every container start, `post-start.sh` reads the token from it and signs in the GitHub CLI. `gh` keeps that sign-in in memory only (`~/.config/gh` points to `/dev/shm/gh`), so the token is never written to the container's disk or to a Docker volume, and stopping the container signs it out. Restart the container after a change. Without the file the container still opens, on any machine, but `gh` and `git push` stay signed out: add the file and restart, or run `gh auth login --with-token` in the container terminal, which lasts until the container stops. On a machine that is not yours, delete `.env` when you leave and revoke the token on GitHub. Inside the container git always talks to GitHub over HTTPS with this token, even when `origin` is an SSH remote (`git@github.com:...`): `post-create.sh` sets a global `url.insteadOf` rewrite, because the firewall allows only port 443. On the host, the remote and your SSH key stay as they are.
 5. **Open in the container.** In VS Code: "Dev Containers: Reopen in Container". The first build downloads PowerShell 7.6.10 (pinned, SHA-256 checked). VS Code then installs the Claude Code extension in the container. It bundles its own copy of Claude Code, so the chat panel runs inside the container, behind the firewall and the hooks. The post-create step stops with a warning if `.claude/` or `.devcontainer/` is writable or sudo is unrestricted. The firewall starts on every container start and prints `init-firewall: done`. If it prints `FAILED`, egress stays blocked until you fix the cause and run `sudo /usr/local/bin/init-firewall.sh`.
 6. **Sign in to Claude Code:** open the Claude Code panel in the container window and follow the login. The login is kept in a Docker volume, so a rebuild does not ask again.
-7. **Check the hooks:** `pwsh -NoProfile -File ./.claude/hooks/tests/Test-HarnessHooks.ps1` must end with `0 failed`. On the Windows host, add `-ExecutionPolicy Bypass` after `-NoProfile`.
+7. **Check the hooks:** `pwsh -NoProfile -File ./.claude/hooks/tests/Test-HarnessHooks.ps1` must end with `0 failed`, and so must `Test-WorktreeHooks.ps1` in the same folder. On the Windows host, add `-ExecutionPolicy Bypass` after `-NoProfile`.
 
 ## Daily loop
 
@@ -70,6 +74,23 @@ Every hook command passes `-ExecutionPolicy Bypass`. Without it, Windows refuses
 5. When every task of a phase is merged, run `/phase-gate <N>`. Confirm the gate when the evidence holds.
 
 Start a new conversation (`/clear`, or a new conversation in the panel) for each task. That keeps the context small and makes the session context hook do its job.
+
+## A whole phase with parallel workers
+
+`/run-phase <N>` turns the session into a manager for one phase. Use it instead of steps 2 to 4 above.
+
+1. The manager puts the open tasks in waves: tasks that need each other's code wait, the others run together, with at most three at a time. It shows you the waves and the open questions of the plan. Nothing starts before you say yes.
+2. Each task gets a `task-worker` in its own worktree, `.worktrees/<name>/`. The worker does what a normal session does: tests first, `/verify`, both reviewers, its own PR. Its approval prompts and questions reach you in the manager session.
+3. When the PRs of the wave are open, the manager stops and gives the order to merge. Review and merge **one** PR, and say so. The manager then lets the other workers merge the new `main` into their branches, because every task changes `PROGRESS.md`, `CHANGELOG.md` and the test count. Type review changes in the same session, with the task id.
+4. After the last PR of a wave, the next wave starts. After the last wave, run `/phase-gate <N>`.
+
+Good to know:
+
+* The gain depends on the phase. A phase whose tasks build on each other is mostly a chain.
+* Every worker is a full session with its own two reviewers, so three workers use your plan limit about three times as fast.
+* The lab has one interface, so only one worker at a time runs integration tests. CI runs them for the others.
+* `.claude/` inside a worktree is a normal copy, not a read-only mount. The guards protect it there in the same way, and the hooks always run from the main checkout. A change to it would show in the PR.
+* To clean up by hand: `git worktree list`, then `git worktree remove .worktrees/<name>` in the container. Do not run `git worktree prune` on the host: the container paths do not exist there.
 
 ## Comments and other untrusted input
 
@@ -116,14 +137,14 @@ sudo inside the container is limited to the exact `ip` commands the lab needs on
 * To see whether the firewall costs the agent anything, check what it blocked. The firewall records every rejected IPv4 destination (address, protocol and port) until the container stops. `sudo /usr/local/bin/mira-fw-blocked.sh` lists them, with a reverse DNS name where there is one. The agent reports blocks in its reply and lists the ones that cost it something in the PR under "Harness suggestions". An empty list after a few tasks means the firewall did not get in the way. An entry with `udp:161` or `icmp` means something tried to scan outside the lab, which is a bug to fix. An entry in 198.18.0.0/15 means lab traffic tried to leave through another interface than `mira-lab0`. IPv6 is dropped without a record. The kernel log is not used, because containers usually cannot write to it.
 * Claude Code updates with the VS Code extension. There is no `claude` command in the container terminal. If you ever need it, for example for headless `claude -p` runs, add the standalone install to the Dockerfile. The agent can write to its own config volume (`~/.claude` in the container), so user-level settings there are not protected. The project settings, which hold the deny rules and hooks, are.
 * The base image is pinned by tag, not by digest. The Dockerfile says how to pin it.
-* Because `.claude/` is read-only in the container, Claude Code features that write there do not work in the container: saving an "always allow" answer to `.claude/settings.local.json`, and worktrees under `.claude/worktrees/`. Add permanent rules to `.claude/settings.local.json` on the host. The workflow does not use worktrees.
+* Because `.claude/` is read-only in the container, Claude Code features that write there do not work in the container: saving an "always allow" answer to `.claude/settings.local.json`, and worktrees under `.claude/worktrees/`. Add permanent rules to `.claude/settings.local.json` on the host. The `WorktreeCreate` hook puts worktrees in `.worktrees/` instead, for `/run-phase` and for every other use of worktrees.
 * Browser tests (P8.6) run in CI only, as the plan says. Playwright's browser download is allowed, but its system packages are not installed in the container.
 * The Stop hook blocks at most once in a row, so a question from the agent always reaches you.
 * `verify.ps1` before P0.2 runs a reduced set of checks, because `build.ps1` does not exist yet.
 
 ## Changing the harness
 
-The agent cannot change harness files. It suggests changes under "Harness suggestions" in its PRs. You change them yourself, then run the hook self-test. For changes to `.devcontainer/`, rebuild the container.
+The agent cannot change harness files. It suggests changes under "Harness suggestions" in its PRs. You change them yourself, then run both hook self-tests. For changes to `.devcontainer/`, rebuild the container.
 
 * `.claude/` and `.devcontainer/` are read-only inside the container. After you merge a change to them, run `git pull` on the host: a pull inside the container cannot update those folders.
 * Claude Code is the VS Code extension `anthropic.claude-code`, listed in `.devcontainer/devcontainer.json`. VS Code keeps it up to date. To hold a version, pin it there as `anthropic.claude-code@<version>`.

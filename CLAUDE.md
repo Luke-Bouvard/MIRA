@@ -17,6 +17,8 @@ MIRA is a PowerShell 7.6 module for network discovery, inventory, topology and c
 4. `/open-pr` runs the plan and security reviewers, fixes what they find, pushes and opens the PR.
 5. Stop. Report the PR link and your questions, then wait. Never merge. Never start a second task in the same session. After review, the human types the changes they want in the session and runs `/address-review`. You never read PR comments or reviews yourself.
 
+**Several tasks at once.** Only when the human runs `/run-phase <N>`: that session is then the manager. It writes no code, and starts one `task-worker` per task, each in its own worktree under `.worktrees/`. The rule of one task per session applies to each worker. Tasks that depend on each other still wait for the merge. Never start workers on your own.
+
 Branches: one branch and one PR per task, named `task/<id>-<slug>` (for example `task/p3-2-snmp-parsers`), created from an up-to-date `main`. Commits follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `build:`, `refactor:`, `chore:`).
 
 Phases run in order (§0.2, §9). A phase starts only after the gate of the previous phase is Passed in `PROGRESS.md` (use `/phase-gate`). Nothing from §11 before the MVP gate (§10).

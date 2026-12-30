@@ -23,6 +23,9 @@
       "Bash(git merge-base *)",
       "Bash(git ls-files *)",
       "Bash(git merge origin/main)",
+      "Bash(git merge --abort)",
+      "Bash(git worktree list *)",
+      "Bash(git worktree remove *)",
       "Bash(gh pr create *)",
       "Bash(gh pr view *)",
       "Bash(gh pr list *)",
@@ -115,6 +118,7 @@
       "Read(~/.claude/.credentials.json)",
       "Read(~/.ssh/**)",
       "Read(./.env)",
+      "Read(//**/.env)",
       "Read(./**/*.pfx)",
       "Read(./**/*.key)"
     ]
@@ -177,6 +181,29 @@
             "type": "command",
             "command": "pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.ps1\"",
             "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "task-worker",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.ps1\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$CLAUDE_PROJECT_DIR/.claude/hooks/worktree-create.ps1\"",
+            "timeout": 120
           }
         ]
       }

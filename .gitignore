@@ -8,5 +8,6 @@ src/Mira/Data/report/vendor/
 .venv/
 __pycache__/
 lab/out/
+.worktrees/
 .claude/settings.local.json
 .env

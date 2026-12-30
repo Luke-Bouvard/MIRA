@@ -7,23 +7,39 @@ BeforeAll {
     $script:previousHome = $env:MIRA_HOME
     $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath 'mira'
 
-    # Builds the device at 198.18.1.11 with a scope of 198.18.1.0/24, 198.18.10.0/27 and the given
-    # varbinds. Returns the result, with what the function logs in the property Log.
+    # Builds the device with the given varbinds, by default at 198.18.1.11 with a scope of 198.18.1.0/24
+    # and 198.18.10.0/27. Returns the result, with what the function logs in the property Log.
     function Get-TestSnmpDevice {
-        param([object[]] $Varbind = @(), [string] $SnmpVersion = 'V2c', [string[]] $EventCode = @(), [switch] $NoProfile, [switch] $IdentityOnly)
-        [hashtable] $arguments = @{ Varbind = $Varbind; SnmpVersion = $SnmpVersion; EventCode = $EventCode; NoProfile = [bool]$NoProfile; IdentityOnly = [bool]$IdentityOnly }
+        param(
+            [object[]] $Varbind = @(),
+            [string] $SnmpVersion = 'V2c',
+            [string[]] $EventCode = @(),
+            [switch] $NoProfile,
+            [switch] $IdentityOnly,
+            [string] $Address = '198.18.1.11',
+            [string[]] $Subnet = @('198.18.1.0/24', '198.18.10.0/27')
+        )
+        [hashtable] $arguments = @{
+            Varbind      = $Varbind
+            SnmpVersion  = $SnmpVersion
+            EventCode    = $EventCode
+            NoProfile    = [bool]$NoProfile
+            IdentityOnly = [bool]$IdentityOnly
+            Address      = $Address
+            Subnet       = $Subnet
+        }
         InModuleScope $MiraModuleName -Parameters $arguments {
-            param([object[]] $Varbind, [string] $SnmpVersion, [string[]] $EventCode, [bool] $NoProfile, [bool] $IdentityOnly)
+            param([object[]] $Varbind, [string] $SnmpVersion, [string[]] $EventCode, [bool] $NoProfile, [bool] $IdentityOnly, [string] $Address, [string[]] $Subnet)
 
             $script:TestLog = [System.Collections.Generic.List[hashtable]]::new()
             Mock Write-MiraLog { $script:TestLog.Add([hashtable]$PesterBoundParameters) }
             [hashtable] $parameters = @{
-                Address       = '198.18.1.11'
+                Address       = $Address
                 SnmpVersion   = $SnmpVersion
                 Varbind       = $Varbind
                 EventCode     = $EventCode
                 VendorProfile = $NoProfile ? $null : (Select-MiraVendorProfile -SysObjectId $null)
-                Scope         = Resolve-MiraScope -Subnet '198.18.1.0/24', '198.18.10.0/27' -MaxAddressCount 1024
+                Scope         = Resolve-MiraScope -Subnet $Subnet -MaxAddressCount 2048
             }
             $result = ConvertTo-MiraSnmpDevice @parameters -IdentityOnly:$IdentityOnly
             $result | Add-Member -NotePropertyName 'Log' -NotePropertyValue $script:TestLog.ToArray() -PassThru
@@ -102,6 +118,50 @@ Describe 'ConvertTo-MiraSnmpDevice with a switch' {
     It 'returns no neighbors and logs nothing' {
         Assert-MiraTestSequence -Actual $result.Neighbors -Expected @()
         $result.Log.Count | Should-Be 0
+    }
+}
+
+Describe 'ConvertTo-MiraSnmpDevice with a recording from the lab' {
+    # The values are those of lab/topologies/small.json. HostCount is what the ARP table lists.
+    It 'reads the <Kind> of lab-<Name>.json in full' -ForEach @(
+        @{
+            Name = 'rtr-1'; Kind = 'router'; Address = '198.18.1.1'; Model = 'LR-100'; SerialNumber = 'LAB000001'; Role = 'Router'
+            ChassisId = '00a0c9000100'; InterfaceCount = 6; Neighbor = @('core-1'); HostCount = 55
+            Subnet = @('198.18.1.0/24', '198.18.10.0/24', '198.18.11.0/24', '198.18.12.0/24', '198.18.20.0/24')
+        }
+        @{
+            Name = 'core-1'; Kind = 'switch'; Address = '198.18.1.2'; Model = 'LS-900'; SerialNumber = 'LAB000002'; Role = 'Switch'
+            ChassisId = '00a0c9000200'; InterfaceCount = 9; Neighbor = @('dist-1', 'dist-2', 'rtr-1', 'srv-1', 'srv-2', 'srv-3'); HostCount = 0
+            Subnet = @('198.18.1.0/24')
+        }
+        @{
+            Name = 'srv-1'; Kind = 'Linux server'; Address = '198.18.20.11'; Model = $null; SerialNumber = $null; Role = 'Host'
+            ChassisId = '00a0c9001100'; InterfaceCount = 3; Neighbor = @('core-1'); HostCount = 0
+            Subnet = @('198.18.20.0/24')
+        }
+        @{
+            Name = 'prn-1'; Kind = 'printer'; Address = '198.18.11.50'; Model = 'LP-30'; SerialNumber = 'LAB000014'; Role = 'Host'
+            ChassisId = $null; InterfaceCount = 2; Neighbor = @(); HostCount = 0
+            Subnet = @('198.18.11.0/24')
+        }
+    ) {
+        [string[]] $scope = @('198.18.1.0/24', '198.18.10.0/24', '198.18.11.0/24', '198.18.12.0/24', '198.18.20.0/24')
+
+        $recorded = Get-TestSnmpDevice -Varbind (Get-MiraTestSnmpFixture -Name "lab-$Name") -Address $Address -Subnet $scope
+
+        $recorded.Log.Count | Should-Be 0
+        @($recorded.Neighbors).Count | Should-Be $HostCount
+        $found = $recorded.Device
+        Assert-MiraTestSequence -Actual $found.Errors -Expected @()
+        $found.Name | Should-Be $Name
+        $found.Model | Should-Be $Model
+        $found.SerialNumber | Should-Be $SerialNumber
+        $found.Role | Should-Be $Role
+        $found.ChassisId | Should-Be $ChassisId
+        $found.UptimeSeconds | Should-Be 8640000
+        @($found.Interfaces).Count | Should-Be $InterfaceCount
+        Assert-MiraTestSequence -Actual $found.Subnets -Expected $Subnet
+        Assert-MiraTestSequence -Actual @($found.LldpNeighbors | ForEach-Object -Process { $_.SysName } | Sort-Object) -Expected $Neighbor
     }
 }
 

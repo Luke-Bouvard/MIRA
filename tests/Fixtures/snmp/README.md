@@ -2,7 +2,30 @@
 
 Each file is a list of varbinds in the shape that the `SnmpWalk` worker returns (plan §5.6): `Oid`, `Type`, `Text` and `Hex`. For an `OctetString`, `Text` is the UTF-8 text of the bytes in `Hex`. A test checks that.
 
-The files are written by hand, not captured. They use lab addresses (`198.18.0.0/15`), documentation MAC addresses (RFC 7042) and the example enterprise number 32473 (RFC 5612). The exporter of P4.5 can add recordings from the lab.
+There are two kinds of files. None holds data of a real device, and the addresses of the devices are lab addresses (`198.18.0.0/15`).
+
+## Recorded from the lab
+
+`tests/Helpers/Export-MiraSnmpFixture.ps1` writes the files named `lab-<device>.json`. Never edit them by hand. They hold everything that the simulated device gives, with the made-up MAC addresses of the lab (`00a0c9...`). When the lab data changes, record them again and check the diff:
+
+```bash
+pwsh -NoProfile -File ./lab/Start-MiraLab.ps1 -Topology small
+pwsh -NoProfile -File ./tests/Helpers/Export-MiraSnmpFixture.ps1
+pwsh -NoProfile -File ./lab/Stop-MiraLab.ps1
+```
+
+`tests/Integration/SnmpFixture.Tests.ps1` fails when a recording differs from what the lab gives. The exporter refuses a value with `MIRA-CANARY` in it, and a device that does not give all its data.
+
+| File | Device |
+|---|---|
+| `lab-rtr-1.json` | The router: five subnets, one LLDP neighbor, and an ARP table with every other device of the lab and a VRRP gateway. |
+| `lab-core-1.json` | The core switch, with six LLDP neighbors. |
+| `lab-srv-1.json` | A Linux server with LLDP, and no ENTITY-MIB. |
+| `lab-prn-1.json` | A printer without LLDP. |
+
+## Written by hand
+
+These hold the cases that the lab does not have. They use documentation MAC addresses (RFC 7042) and the example enterprise number 32473 (RFC 5612). The exporter never changes them.
 
 | File | Device |
 |---|---|

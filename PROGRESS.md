@@ -14,7 +14,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 | 2 ICMP and local ARP | Passed | 2026-12-21 | CI green on `main` (run 50848272396, Ubuntu and Windows), every acceptance criterion of P2.1 to P2.3 covered by passing tests (the P2.2 lab check is due in P4), `/verify` green on `main` (1192 tests, core coverage 96.1 %), missing Phase 2 plan changes applied in #46 |
 | 3 SNMP provider | Passed | 2026-12-26 | CI green on `main` (run 51971130427, Ubuntu and Windows), every acceptance criterion of P3.1 to P3.6 covered by passing tests, the smoke test against the PoC lab passed by hand (72 tests, CI runs it from P4.4), `/verify` green on `main` (1802 tests, core coverage 98.7 %), SNMPv3 answer check fixed in #63, its plan changes applied in #64 |
 | 4 Lab and first integration test | Passed | 2026-12-30 | CI green on `main` (run 52743961834, Ubuntu, Windows and integration), every acceptance criterion of P4.1 to P4.5 and the P2.2 lab check covered by passing tests, `/verify` with the integration tests green on `main` (2035 unit and 110 integration tests, core coverage 98.7 %), random failure of `Stop-MiraLab.ps1` fixed and missing Phase 4 plan changes applied in #77 |
-| 5 Identity and merge | Open | | |
+| 5 Identity and merge | Passed | 2026-12-30 | CI green on `main` (run 52765941443, Ubuntu, Windows and integration), every acceptance criterion of P5.1 to P5.3 covered by passing tests, `/verify` and the integration tests green on `main` (2190 unit and 118 integration tests, core coverage 98.8 %), missing Phase 5 plan changes in #83 |
 | 6 Storage, history and diff | Open | | |
 | 7 Topology | Open | | |
 | 8 Report and CSV | Open | | |
@@ -378,3 +378,4 @@ Answers from the human, newest last.
 | 2026-12-30 | P5.2 | A device that gives SNMP only a chassis name and no MAC address stays apart from its own ARP entry. Merge them on the address? | No, §5.4 stays as written. It is rare, and `IDENTITY_IP_CONFLICT` shows it |
 | 2026-12-30 | P5.2 | A switch without an LLDP chassis id gets the `Id` `basemac:<mac>`, which changes when LLDP is switched on. Always use `mac:`? | No, keep the literal alias. The comparison of scans also matches on shared aliases (§5.8) |
 | 2026-12-30 | P5.2 | Do the two identity conflict codes also go into `Errors` of the devices? | No, only into the log, as §5.4 says |
+| 2026-12-30 | Gate 5 | The Phase 5 gate report, on `main` after #82, shows every criterion met: CI green (run 52765941443), passing tests for every acceptance criterion of P5.1 to P5.3, `/verify` and the integration tests green. The plan changes requested in #80 and #81 are missing from the plan. Mark the gate Passed, and make those changes? | Yes, in two PRs: #83 for the plan and one for the gate |

@@ -157,6 +157,116 @@ function Invoke-MiraTestSnmpParser {
     } $Name (@{ Varbind = $Varbind; Oid = (Get-MiraTestSnmpOid) } + $Parameter)
 }
 
+function New-MiraTestSnapshot {
+    <#
+    .SYNOPSIS
+        Builds a Mira.Snapshot as a scan makes it, sorted, with one device of every kind.
+    .DESCRIPTION
+        A host with only an address, a router with every property, a switch with an LLDP neighbor whose
+        values are partly unknown, and an unmanaged neighbor, with an LLDP link and a subnet link. The
+        contact of the router holds characters that are easily damaged. The times come from the scan id.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.Snapshot')]
+    param([string] $ScanId = '20261230T101500Z-1a2b3c4d')
+
+    & (Get-Module -Name (Get-MiraTestModuleName)) {
+        param([string] $ScanId)
+
+        $culture = [System.Globalization.CultureInfo]::InvariantCulture
+        $started = [datetime]::ParseExact($ScanId.Substring(0, 15), "yyyyMMdd'T'HHmmss", $culture)
+        $startedAt = $started.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", $culture)
+        $neighbor = [pscustomobject]@{
+            LocalPortNum         = 49
+            LocalPortIdSubtype   = 5
+            LocalPortId          = 'Te1/1/1'
+            LocalPortDescription = $null
+            ChassisIdSubtype     = 4
+            ChassisId            = '00a0c9000001'
+            PortIdSubtype        = $null
+            PortId               = 'Gi1/0/1'
+            PortDescription      = $null
+            SysName              = 'rtr-1'
+            SysCapEnabled        = [string[]]@('Router')
+        }
+        $router = @{
+            Id               = 'mac:00a0c9000001'
+            Alias            = 'basemac:00a0c9000001', 'chassis:7:rack 4', 'ip:198.18.1.1', 'mac:00a0c9000001'
+            Source           = 'Arp', 'Icmp', 'Snmp'
+            Name             = 'rtr-1'
+            PrimaryIp        = '198.18.1.1'
+            IpAddress        = '198.18.1.1', '198.18.10.1'
+            Subnet           = '198.18.1.0/24', '198.18.10.0/24'
+            MacAddress       = '00a0c9000001'
+            ChassisId        = 'rack 4'
+            ChassisIdSubtype = 7
+            SysObjectId      = '1.3.6.1.4.1.32473.1'
+            Description      = "Example Router`r`nVersion 1.0"
+            Model            = 'EX-1'
+            SerialNumber     = 'SN-1'
+            Location         = 'Room "4" \ rack 2'
+            Contact          = "<b>noc</b> & caf$([char]0xE9) $([char]::ConvertFromUtf32(0x1F600)) $([char]0x202E)"
+            UptimeSeconds    = 42949672
+            Role             = 'Router'
+            Capability       = 'Bridge', 'Router'
+            Interface        = @(
+                New-MiraInterface -IfIndex 1 -Name 'Gi1/0/1' -Description 'uplink' -Alias 'to sw-1' -Type 6 -MacAddress '00a0c9000001' -SpeedMbps 1000 -AdminStatus 'Up' -OperStatus 'Up'
+                New-MiraInterface -IfIndex 2
+            )
+            Level            = 0
+            LevelName        = 'Core'
+            IcmpReachable    = $true
+            SnmpReachable    = $true
+            SnmpVersion      = 'V3'
+            RoundTripMs      = 2
+            VendorProfile    = 'generic'
+            EventCode        = 'SNMP_DECODE_ERROR'
+        }
+        $switch = @{
+            Id            = 'mac:00a0c9000002'
+            Alias         = 'ip:198.18.1.2', 'mac:00a0c9000002'
+            Source        = 'Snmp'
+            Name          = 'sw-1'
+            PrimaryIp     = '198.18.1.2'
+            IpAddress     = '198.18.1.2'
+            MacAddress    = '00a0c9000002'
+            Role          = 'Switch'
+            Capability    = 'Bridge'
+            LldpNeighbor  = $neighbor
+            Level         = 2
+            LevelName     = 'Access'
+            SnmpReachable = $true
+            SnmpVersion   = 'V2c'
+        }
+        $devices = @(
+            New-MiraDevice -Id 'ip:198.18.1.50' -Alias 'ip:198.18.1.50' -Source 'Icmp' -PrimaryIp '198.18.1.50' -IpAddress '198.18.1.50' -IcmpReachable -LastSeen $startedAt
+            New-MiraDevice @router -LastSeen $startedAt
+            New-MiraDevice @switch -LastSeen $startedAt
+            New-MiraDevice -Id 'mac:00a0c9000099' -Alias 'mac:00a0c9000099' -Source 'Lldp' -Role 'Unmanaged' -LastSeen $startedAt
+        )
+        $links = @(
+            New-MiraLink -Id 'link-1' -SourceId 'mac:00a0c9000001' -SourcePort 'Gi1/0/1' -TargetId 'mac:00a0c9000002' -TargetPort 'Te1/1/1' -Kind 'Lldp' -Discovered 'Lldp'
+            New-MiraLink -Id 'link-2' -SourceId 'mac:00a0c9000001' -TargetId 'subnet:198.18.1.0/24' -Kind 'Subnet'
+        )
+        $scan = @{
+            ScanId         = $ScanId
+            MiraVersion    = '1.0.0'
+            StartedAt      = $startedAt
+            FinishedAt     = $started.AddSeconds(102.5).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", $culture)
+            Scope          = Resolve-MiraScope -Subnet '198.18.1.0/24', '198.18.2.7' -Exclude '198.18.1.128/25' -MaxAddressCount 256
+            SnmpCredential = [pscustomobject]@{ PSTypeName = 'Mira.SnmpCredential'; Name = 'lab-v3' }
+            SnmpEnabled    = $true
+            WarningCount   = 3
+            ErrorCount     = 1
+            TopologyMode   = 'Hierarchical'
+            Device         = $devices
+            Link           = $links
+        }
+        New-MiraSnapshot @scan
+    } $ScanId
+}
+
 function Get-MiraTestErrorMessage {
     <#
     .SYNOPSIS

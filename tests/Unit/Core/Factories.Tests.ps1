@@ -500,3 +500,165 @@ Describe 'New-MiraScope' {
         $scope.Ranges.Count | Should-Be 1
     }
 }
+
+Describe 'New-MiraSnapshot' {
+    BeforeAll {
+        function Get-TestScanSnapshot {
+            # A snapshot with only the mandatory values, and the given ones added or replaced.
+            param([hashtable] $Change = @{})
+            InModuleScope $MiraModuleName -Parameters @{ Change = $Change } {
+                param($Change)
+                $scan = @{
+                    ScanId       = '20261230T101500Z-1a2b3c4d'
+                    StartedAt    = '2026-12-30T10:15:00.0000000Z'
+                    FinishedAt   = '2026-12-30T10:16:42.5000000Z'
+                    Scope        = Resolve-MiraScope -Subnet '198.18.1.5' -MaxAddressCount 256
+                    WarningCount = 3
+                    ErrorCount   = 1
+                    TopologyMode = 'Free'
+                }
+                foreach ($key in $Change.Keys) { $scan[$key] = $Change[$key] }
+                New-MiraSnapshot @scan
+            }
+        }
+    }
+
+    It 'has every property of plan section 5.7, in that order' {
+        $snapshot = Get-TestScanSnapshot
+
+        $snapshot.PSObject.TypeNames[0] | Should-Be 'Mira.Snapshot'
+        Assert-MiraTestSequence -Actual @($snapshot.PSObject.Properties.Name) -Expected @(
+            'SchemaVersion', 'ScanId', 'MiraVersion', 'StartedAt', 'FinishedAt', 'Parameters', 'Summary', 'Devices', 'Links'
+        )
+        Assert-MiraTestSequence -Actual @($snapshot.Parameters.PSObject.Properties.Name) -Expected @('Subnets', 'Exclude', 'SnmpEnabled', 'CredentialNames')
+        Assert-MiraTestSequence -Actual @($snapshot.Summary.PSObject.Properties.Name) -Expected @(
+            'AddressesInScope', 'DevicesFound', 'UnmanagedNeighbors', 'SnmpDevices', 'WarningCount', 'ErrorCount', 'TopologyMode'
+        )
+        $snapshot.SchemaVersion | Should-Be 1
+        $snapshot.MiraVersion | Should-Be (Get-Module -Name $MiraModuleName).Version.ToString()
+    }
+
+    It 'holds the name of a credential and never its secrets' {
+        $credential = New-MiraSnmpCredential -Name 'lab-v2c' -Community (ConvertTo-MiraTestSecureString -Text 'MIRA-CANARY-snapshot')
+
+        $snapshot = Get-TestScanSnapshot -Change @{ SnmpEnabled = $true; SnmpCredential = $credential }
+        $json = $snapshot | ConvertTo-Json -Depth 12
+
+        $snapshot.Parameters.SnmpEnabled | Should-BeTrue
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.CredentialNames -Expected @('lab-v2c')
+        $json.Contains('CANARY') | Should-BeFalse
+        $json.Contains('SecureString') | Should-BeFalse
+    }
+
+    It 'keeps lists of one item or none as arrays' {
+        $snapshot = Get-TestScanSnapshot -Change @{ SnmpCredential = [pscustomobject]@{ PSTypeName = 'Mira.SnmpCredential'; Name = 'lab-v3' } }
+
+        Should-HaveType -Actual $snapshot.Parameters.Subnets -Expected ([string[]])
+        Should-HaveType -Actual $snapshot.Parameters.Exclude -Expected ([string[]])
+        Should-HaveType -Actual $snapshot.Parameters.CredentialNames -Expected ([string[]])
+        Should-HaveType -Actual $snapshot.Devices -Expected ([object[]])
+        Should-HaveType -Actual $snapshot.Links -Expected ([object[]])
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.Subnets -Expected @('198.18.1.5')
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.CredentialNames -Expected @('lab-v3')
+        $snapshot.Devices.Count | Should-Be 0
+    }
+
+    It 'takes the subnets, the exclusions and the number of addresses from the scope, as the user gave them' {
+        $scope = InModuleScope $MiraModuleName {
+            Resolve-MiraScope -Subnet '198.18.2.0/24', '198.18.1.5', '198.18.2.0/24' -Exclude '198.18.2.128/25' -MaxAddressCount 256
+        }
+
+        $snapshot = Get-TestScanSnapshot -Change @{ Scope = $scope }
+
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.Subnets -Expected @('198.18.2.0/24', '198.18.1.5', '198.18.2.0/24')
+        Assert-MiraTestSequence -Actual $snapshot.Parameters.Exclude -Expected @('198.18.2.128/25')
+        $snapshot.Summary.AddressesInScope | Should-Be 128
+    }
+
+    It 'counts the devices, the unmanaged neighbors and the devices that answered SNMP' {
+        $snapshot = New-MiraTestSnapshot
+
+        $snapshot.Summary.DevicesFound | Should-Be 3
+        $snapshot.Summary.UnmanagedNeighbors | Should-Be 1
+        $snapshot.Summary.SnmpDevices | Should-Be 2
+        $snapshot.Summary.WarningCount | Should-Be 3
+        $snapshot.Summary.ErrorCount | Should-Be 1
+    }
+
+    It 'rejects <Reason>' -ForEach @(
+        @{ Reason = 'a scan id with a trailing newline'; Change = @{ ScanId = "20261230T101500Z-1a2b3c4d`n" }; Expected = '*is not a scan id*' }
+        @{ Reason = 'a date object, whose text depends on the culture'; Change = @{ StartedAt = [datetime]'2026-12-30' }; Expected = '*StartedAt*' }
+        @{ Reason = 'a time that is not UTC'; Change = @{ FinishedAt = '2026-12-30T10:15:00+01:00' }; Expected = '*FinishedAt*' }
+        @{ Reason = 'a scope of another type'; Change = @{ Scope = [pscustomobject]@{ Subnets = '198.18.1.5' } }; Expected = '*Mira.Scope*' }
+        @{ Reason = 'a device of another type'; Change = @{ Device = [pscustomobject]@{ Id = 'x' } }; Expected = '*Mira.Device*' }
+        @{ Reason = 'an unknown topology mode'; Change = @{ TopologyMode = 'Flat' }; Expected = '*TopologyMode*' }
+    ) {
+        Get-MiraTestErrorMessage -ScriptBlock { Get-TestScanSnapshot -Change $Change } | Should-BeLikeString $Expected
+    }
+}
+
+Describe 'New-MiraScanSummary' {
+    BeforeAll {
+        function Get-TestSummary {
+            # A summary with only the mandatory values, and the given ones added or replaced.
+            param([hashtable] $Change = @{})
+            InModuleScope $MiraModuleName -Parameters @{ Change = $Change } {
+                param($Change)
+                $scan = @{
+                    ScanId             = '20261230T101500Z-1a2b3c4d'
+                    StartedAt          = '2026-12-30T10:15:00.0000000Z'
+                    FinishedAt         = '2026-12-30T10:16:42.1234567Z'
+                    Subnet             = '198.18.1.0/24'
+                    AddressesInScope   = 254
+                    DevicesFound       = 55
+                    UnmanagedNeighbors = 1
+                    SnmpDevices        = 15
+                    WarningCount       = 3
+                    ErrorCount         = 0
+                    TopologyMode       = 'Hierarchical'
+                }
+                foreach ($key in $Change.Keys) { $scan[$key] = $Change[$key] }
+                New-MiraScanSummary @scan
+            }
+        }
+    }
+
+    It 'has every property of plan section 5.3, in that order' {
+        $summary = Get-TestSummary
+
+        $summary.PSObject.TypeNames[0] | Should-Be 'Mira.ScanSummary'
+        Assert-MiraTestSequence -Actual @($summary.PSObject.Properties.Name) -Expected @(
+            'ScanId', 'StartedAt', 'FinishedAt', 'DurationSeconds', 'Subnets', 'Exclude', 'AddressesInScope', 'DevicesFound', 'UnmanagedNeighbors',
+            'SnmpDevices', 'Added', 'Removed', 'Changed', 'WarningCount', 'ErrorCount', 'TopologyMode', 'SnapshotPath', 'ReportPath', 'CsvPath', 'LogPath'
+        )
+        Should-HaveType -Actual $summary.Subnets -Expected ([string[]])
+        Should-HaveType -Actual $summary.Exclude -Expected ([string[]])
+    }
+
+    It 'sets <Property> to $null when it is not given' -ForEach @(
+        foreach ($name in @('Added', 'Removed', 'Changed', 'SnapshotPath', 'ReportPath', 'CsvPath', 'LogPath')) { @{ Property = $name } }
+    ) {
+        (Get-TestSummary).$Property | Should-BeNull
+    }
+
+    It 'keeps a comparison that found nothing apart from no comparison' {
+        $summary = Get-TestSummary -Change @{ Added = 0; Removed = 0; Changed = 2 }
+
+        $summary.Added | Should-Be 0
+        $summary.Removed | Should-Be 0
+        $summary.Changed | Should-Be 2
+    }
+
+    It 'computes the duration in thousandths of a second' {
+        (Get-TestSummary).DurationSeconds | Should-Be 102.123
+    }
+
+    It 'rejects <Reason>' -ForEach @(
+        @{ Reason = 'a scan id in upper case'; Change = @{ ScanId = '20261230T101500Z-1A2B3C4D' }; Expected = '*is not a scan id*' }
+        @{ Reason = 'a time that is none'; Change = @{ StartedAt = 'yesterday' }; Expected = '*StartedAt*' }
+        @{ Reason = 'a negative count'; Change = @{ DevicesFound = -1 }; Expected = '*DevicesFound*' }
+        @{ Reason = 'a negative number of changes'; Change = @{ Changed = -1 }; Expected = '*never negative*' }
+    ) {
+        Get-MiraTestErrorMessage -ScriptBlock { Get-TestSummary -Change $Change } | Should-BeLikeString $Expected
+    }
+}

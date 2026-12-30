@@ -36,6 +36,8 @@ Describe 'Format views' {
         @{ TypeName = 'Mira.Interface'; Columns = 'IfIndex', 'Name', 'Alias', 'AdminStatus', 'OperStatus', 'SpeedMbps', 'MacAddress' }
         @{ TypeName = 'Mira.Link'; Columns = 'SourceId', 'SourcePort', 'TargetId', 'TargetPort', 'Kind' }
         @{ TypeName = 'Mira.SnmpCredential'; Columns = 'Name', 'Version', 'UserName', 'SecurityLevel' }
+        @{ TypeName = 'Mira.DeviceChange'; Columns = 'ChangeType', 'DisplayName', 'DeviceId', 'Properties' }
+        @{ TypeName = 'Mira.ScanDiff'; Columns = 'ReferenceScanId', 'DifferenceScanId', 'Added', 'Removed', 'Changed', 'LinksAdded', 'LinksRemoved' }
     ) {
         $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName; Secret = $secret } {
             param($TypeName, $Secret)
@@ -44,6 +46,8 @@ Describe 'Format views' {
                 'Mira.Interface' { New-MiraInterface -IfIndex 1 }
                 'Mira.Link' { New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -Kind 'Subnet' }
                 'Mira.SnmpCredential' { New-MiraSnmpCredential -Community $Secret }
+                'Mira.DeviceChange' { New-MiraDeviceChange -ChangeType 'Added' -DeviceId 'ip:198.18.10.5' }
+                'Mira.ScanDiff' { New-MiraScanDiff -ReferenceScanId '20261229T101500Z-1a2b3c4d' -DifferenceScanId '20261230T101500Z-1a2b3c4d' }
             }
         }
 
@@ -60,6 +64,8 @@ Describe 'Format views' {
         @{ TypeName = 'Mira.Interface'; Columns = 'IfIndex', 'Name', 'Alias', 'AdminStatus', 'OperStatus' }
         @{ TypeName = 'Mira.Link'; Columns = 'SourceId', 'SourcePort', 'TargetId', 'TargetPort' }
         @{ TypeName = 'Mira.SnmpCredential'; Columns = 'Name', 'Version', 'UserName', 'SecurityLevel' }
+        @{ TypeName = 'Mira.DeviceChange'; Columns = 'ChangeType', 'DisplayName', 'DeviceId', 'Properties' }
+        @{ TypeName = 'Mira.ScanDiff'; Columns = 'ReferenceScanId', 'DifferenceScanId', 'Added', 'Removed', 'Changed' }
     ) {
         $object = InModuleScope $MiraModuleName -Parameters @{ TypeName = $TypeName; Secret = $secret } {
             param($TypeName, $Secret)
@@ -68,6 +74,8 @@ Describe 'Format views' {
                 'Mira.Interface' { New-MiraInterface -IfIndex 1 -Name 'Gi1/0/1' }
                 'Mira.Link' { New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -Kind 'Subnet' }
                 'Mira.SnmpCredential' { New-MiraSnmpCredential -Community $Secret }
+                'Mira.DeviceChange' { New-MiraDeviceChange -ChangeType 'Added' -DeviceId 'ip:198.18.10.5' }
+                'Mira.ScanDiff' { New-MiraScanDiff -ReferenceScanId '20261229T101500Z-1a2b3c4d' -DifferenceScanId '20261230T101500Z-1a2b3c4d' }
             }
         }
 
@@ -115,6 +123,35 @@ Describe 'Format views' {
         ($row -replace '\s+', ' ') | Should-Be 'Core V3 mira-ro AuthPriv'
     }
 
+    It 'shows the names of the changed properties of a device' {
+        $change = InModuleScope $MiraModuleName {
+            $properties = @(
+                [pscustomobject]@{ Name = 'Model'; Old = 'EX-1'; New = 'EX-2' }
+                [pscustomobject]@{ Name = 'Rebooted'; Old = 90000; New = 60 }
+            )
+            New-MiraDeviceChange -ChangeType 'Changed' -DeviceId 'mac:00a0c9000001' -DisplayName 'sw-core-01' -Property $properties
+        }
+
+        $row = (Get-RenderedLine -InputObject $change)[2]
+
+        ($row -replace '\s+', ' ') | Should-Be 'Changed sw-core-01 mac:00a0c9000001 Model, Rebooted'
+    }
+
+    It 'shows how many items each list of a comparison has' {
+        $diff = InModuleScope $MiraModuleName {
+            $lists = @{
+                Added       = @(foreach ($number in 1..12) { New-MiraDeviceChange -ChangeType 'Added' -DeviceId "id-$number" })
+                Removed     = @(New-MiraDeviceChange -ChangeType 'Removed' -DeviceId 'x')
+                LinkRemoved = @(foreach ($number in 1..2) { New-MiraLink -Id "$number" -SourceId 'a' -TargetId 'b' -Kind 'Lldp' })
+            }
+            New-MiraScanDiff -ReferenceScanId '20261229T101500Z-1a2b3c4d' -DifferenceScanId '20261230T101500Z-1a2b3c4d' @lists
+        }
+
+        $row = (Get-RenderedLine -InputObject $diff)[2]
+
+        ($row -replace '\s+', ' ') | Should-Be '20261229T101500Z-1a2b3c4d 20261230T101500Z-1a2b3c4d 12 1 0 0 2'
+    }
+
     It 'shows control and format characters in device texts as text: <Name>' -ForEach @(
         @{ Name = 'an escape sequence'; Text = "a$([char]0x1B)[31mb"; Expected = 'a\u001B[31mb' }
         @{ Name = 'a right-to-left override'; Text = "a$([char]0x202E)b"; Expected = 'a\u202Eb' }
@@ -136,6 +173,8 @@ Describe 'Format views' {
             New-MiraLink -Id 'x' -SourceId 'a' -SourcePort $Text -TargetId 'b' -Kind 'Lldp'
             New-MiraLink -Id 'x' -SourceId 'a' -TargetId $Text -Kind 'Lldp'
             New-MiraLink -Id 'x' -SourceId 'a' -TargetId 'b' -TargetPort $Text -Kind 'Lldp'
+            New-MiraDeviceChange -ChangeType 'Added' -DeviceId $Text
+            New-MiraDeviceChange -ChangeType 'Added' -DeviceId 'x' -DisplayName $Text
         }
 
         foreach ($object in $objects) {
@@ -150,6 +189,9 @@ Describe 'Format views' {
         # MacAddresses and Sources are joined lists. The factories check every item of both.
         # New-MiraSnmpCredential sets Version and SecurityLevel itself, from fixed texts.
         $safe = @('IfIndex', 'Level', 'SpeedMbps', 'Role', 'AdminStatus', 'OperStatus', 'Kind', 'Version', 'SecurityLevel', 'MacAddress', "`$_.MacAddresses -join ', '", "`$_.Sources -join ', '")
+        # New-MiraDeviceChange and New-MiraScanDiff check these. The others are numbers.
+        $safe += 'ChangeType', 'ReferenceScanId', 'DifferenceScanId'
+        $safe += foreach ($list in @('Added', 'Removed', 'Changed', 'LinksAdded', 'LinksRemoved')) { "`@(`$_.$list).Count" }
         $file = Join-Path -Path (Get-MiraTestRepositoryRoot) -ChildPath "src/$MiraModuleName/Formats/Mira.format.ps1xml"
         $xml = [xml](Get-Content -LiteralPath $file -Raw)
 

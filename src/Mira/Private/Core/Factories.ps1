@@ -1040,3 +1040,153 @@ function New-MiraScanSummary {
         LogPath            = $LogPath ? $LogPath : $null
     }
 }
+
+function New-MiraDeviceChange {
+    <#
+    .SYNOPSIS
+        Builds a Mira.DeviceChange object: a device that differs between two scans.
+
+    .DESCRIPTION
+        A name that is not given or empty is stored as $null, and properties that are not given as an
+        empty list.
+
+    .PARAMETER ChangeType
+        Added, Removed or Changed.
+
+    .PARAMETER DeviceId
+        The id of the device: of a removed device in the reference scan, of any other in the newer one.
+
+    .PARAMETER DisplayName
+        The display name of the device.
+
+    .PARAMETER Property
+        What changed: objects with Name, Old and New. Only a changed device has them.
+
+    .EXAMPLE
+        New-MiraDeviceChange -ChangeType 'Added' -DeviceId $device.Id -DisplayName $device.DisplayName
+
+        Builds the change of a device that the reference scan does not have.
+
+    .EXAMPLE
+        New-MiraDeviceChange -ChangeType 'Changed' -DeviceId $device.Id -DisplayName $device.DisplayName -Property $properties
+
+        Builds the change of a device with, for example, another model.
+
+    .OUTPUTS
+        Mira.DeviceChange
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.DeviceChange')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Added', 'Removed', 'Changed', IgnoreCase = $false)]
+        [string] $ChangeType,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $DeviceId,
+
+        [Parameter()]
+        [string] $DisplayName,
+
+        [Parameter()]
+        [pscustomobject[]] $Property
+    )
+
+    [pscustomobject]@{
+        PSTypeName  = 'Mira.DeviceChange'
+        ChangeType  = $ChangeType
+        DeviceId    = $DeviceId
+        DisplayName = $DisplayName ? $DisplayName : $null
+        Properties  = [object[]]@(foreach ($item in $Property) { if ($null -ne $item) { $item } })
+    }
+}
+
+function New-MiraScanDiff {
+    <#
+    .SYNOPSIS
+        Builds a Mira.ScanDiff object: everything that differs between two scans.
+
+    .DESCRIPTION
+        Lists that are not given are stored as empty lists. The function does not compare anything:
+        Compare-MiraSnapshot does that.
+
+    .PARAMETER ReferenceScanId
+        The id of the scan that the other one is compared with, normally the older one.
+
+    .PARAMETER DifferenceScanId
+        The id of the other scan, normally the newer one.
+
+    .PARAMETER Added
+        The devices that only the newer scan has, as Mira.DeviceChange objects.
+
+    .PARAMETER Removed
+        The devices that only the reference scan has.
+
+    .PARAMETER Changed
+        The devices that both scans have and that differ.
+
+    .PARAMETER LinkAdded
+        The links that only the newer scan has, as Mira.Link objects.
+
+    .PARAMETER LinkRemoved
+        The links that only the reference scan has.
+
+    .EXAMPLE
+        New-MiraScanDiff -ReferenceScanId $Reference.ScanId -DifferenceScanId $Difference.ScanId
+
+        Builds the result for two scans without any difference.
+
+    .EXAMPLE
+        New-MiraScanDiff -ReferenceScanId $Reference.ScanId -DifferenceScanId $Difference.ScanId @lists
+
+        Builds the result at the end of Compare-MiraSnapshot. The table $lists holds the five lists.
+
+    .OUTPUTS
+        Mira.ScanDiff
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.ScanDiff')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
+        [string] $ReferenceScanId,
+
+        [Parameter(Mandatory)]
+        [ValidateScript({ Assert-MiraScanId -Value $_ })]
+        [string] $DifferenceScanId,
+
+        [Parameter()]
+        [PSTypeName('Mira.DeviceChange')]
+        [object[]] $Added,
+
+        [Parameter()]
+        [PSTypeName('Mira.DeviceChange')]
+        [object[]] $Removed,
+
+        [Parameter()]
+        [PSTypeName('Mira.DeviceChange')]
+        [object[]] $Changed,
+
+        [Parameter()]
+        [PSTypeName('Mira.Link')]
+        [object[]] $LinkAdded,
+
+        [Parameter()]
+        [PSTypeName('Mira.Link')]
+        [object[]] $LinkRemoved
+    )
+
+    [pscustomobject]@{
+        PSTypeName       = 'Mira.ScanDiff'
+        ReferenceScanId  = $ReferenceScanId
+        DifferenceScanId = $DifferenceScanId
+        Added            = [object[]]@(foreach ($item in $Added) { if ($null -ne $item) { $item } })
+        Removed          = [object[]]@(foreach ($item in $Removed) { if ($null -ne $item) { $item } })
+        Changed          = [object[]]@(foreach ($item in $Changed) { if ($null -ne $item) { $item } })
+        LinksAdded       = [object[]]@(foreach ($item in $LinkAdded) { if ($null -ne $item) { $item } })
+        LinksRemoved     = [object[]]@(foreach ($item in $LinkRemoved) { if ($null -ne $item) { $item } })
+    }
+}

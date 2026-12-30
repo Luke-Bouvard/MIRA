@@ -19,12 +19,13 @@ BeforeAll {
 
     function Get-TestLabState {
         # What is there of the lab: the /32 addresses on mira-lab0, the blackhole route and the snmpsim
-        # processes. Address is $null without the interface.
+        # processes. Address is $null without the interface. Reads CommandLine once: it becomes $null when a
+        # process ends.
         $link = & ip -j addr show | ConvertFrom-Json | Where-Object -Property ifname -CEQ -Value 'mira-lab0'
         [pscustomobject]@{
             Address     = $link ? @($link.addr_info | Where-Object -Property family -CEQ -Value 'inet' | ForEach-Object -Process { "$($_.local)/$($_.prefixlen)" }) : $null
             HasRoute    = [bool]((& ip route show '198.18.0.0/15') -match '\Ablackhole ')
-            ResponderId = @(Get-Process | Where-Object -FilterScript { $_.CommandLine -and $_.CommandLine.Contains("--cache-dir=$labFolder/out/cache-") } | ForEach-Object -Process { $_.Id })
+            ResponderId = @(Get-Process | Where-Object -FilterScript { "$($_.CommandLine)".Contains("--cache-dir=$labFolder/out/cache-") } | ForEach-Object -Process { $_.Id })
         }
     }
 

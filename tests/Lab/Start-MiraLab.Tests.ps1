@@ -116,8 +116,9 @@ Describe 'The lab scripts' -Skip:(-not $IsLinux) {
         }
 
         function Get-TestResponder {
-            # The running stand-ins for snmpsim of this test.
-            @(Get-Process | Where-Object -FilterScript { $_.CommandLine -and $_.CommandLine.Contains("$binFolder/snmpsim-command-responder") })
+            # The running stand-ins for snmpsim of this test. Reads CommandLine once: it becomes $null when a
+            # process ends.
+            @(Get-Process | Where-Object -FilterScript { "$($_.CommandLine)".Contains("$binFolder/snmpsim-command-responder") })
         }
 
         function Wait-TestResponder {
@@ -452,6 +453,22 @@ cat "$(dirname "$0")/answers.json"
             } finally {
                 $other.Kill($true)
             }
+        }
+
+        It 'goes on when a process ends while it looks for snmpsim' {
+            # PowerShell reads the command line again each time, and gives $null once the process has ended.
+            $ended = [System.Diagnostics.Process]::Start('true')
+            $ended.WaitForExit()
+            $reads = [System.Collections.Generic.List[int]]::new()
+            $commandLine = "snmpsim-command-responder --cache-dir=$outFolder/cache-v3"
+            $getter = { $reads.Add(1); if ($reads.Count -eq 1) { $commandLine } }.GetNewClosure()
+            $process = [pscustomobject]@{ Id = $ended.Id } | Add-Member -MemberType ScriptProperty -Name CommandLine -Value $getter -PassThru
+            Mock -CommandName Get-Process -MockWith { $process }
+
+            & $stop
+
+            Should -Invoke -CommandName Get-Process -Times 1
+            $network.Calls.Count | Should-Be 0
         }
 
         It 'leaves an snmpsim that belongs to something else alone' {

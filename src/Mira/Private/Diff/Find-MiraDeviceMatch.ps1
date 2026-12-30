@@ -99,6 +99,9 @@ function Find-MiraDeviceMatch {
         }
         # The number of shared aliases per candidate.
         $candidates = [System.Collections.Generic.Dictionary[int, int]]::new()
+        # Whether the evidence contradicts a candidate. Kept, because a hostile device can list many
+        # chassis ids, and the check goes through all its addresses.
+        $conflicts = [System.Collections.Generic.Dictionary[int, bool]]::new()
         [bool] $isStrong = $differenceKeys[$index].Strong.Count -gt 0
         foreach ($key in ($isStrong ? $differenceKeys[$index].Strong : $differenceKeys[$index].Address)) {
             if (-not $holders.TryGetValue($key, [ref]$list)) {
@@ -108,8 +111,13 @@ function Find-MiraDeviceMatch {
                 if (-not $isStrong -and $referenceKeys[$candidate].Strong.Count -gt 0) {
                     continue
                 }
-                if ($key.StartsWith('chassis:', [System.StringComparison]::Ordinal) -and (Test-MiraIdentityConflict -Device $Reference[$candidate], $Difference[$index])) {
-                    continue
+                if ($key.StartsWith('chassis:', [System.StringComparison]::Ordinal)) {
+                    if (-not $conflicts.ContainsKey($candidate)) {
+                        $conflicts.Add($candidate, (Test-MiraIdentityConflict -Device $Reference[$candidate], $Difference[$index]))
+                    }
+                    if ($conflicts[$candidate]) {
+                        continue
+                    }
                 }
                 $candidates[$candidate] = $candidates.ContainsKey($candidate) ? $candidates[$candidate] + 1 : 1
             }

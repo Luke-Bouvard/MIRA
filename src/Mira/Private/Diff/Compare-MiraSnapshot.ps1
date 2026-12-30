@@ -55,7 +55,8 @@ function Compare-MiraSnapshot {
         [pscustomobject] $Difference,
 
         [Parameter(Mandatory)]
-        [ValidateSet('Name', 'Model', 'Description', 'SerialNumber', 'IpAddresses', 'MacAddresses', 'Interfaces', 'Level', 'Neighbors', 'SnmpReachable', IgnoreCase = $false)]
+        # In any case, as Test-MiraConfiguration accepts them.
+        [ValidateSet('Name', 'Model', 'Description', 'SerialNumber', 'IpAddresses', 'MacAddresses', 'Interfaces', 'Level', 'Neighbors', 'SnmpReachable')]
         [string[]] $Property
     )
 

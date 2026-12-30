@@ -90,7 +90,9 @@ function Compare-MiraDevice {
             ($isOneSilent -and $null -eq $silentValues[$name]) -or [string]::Equals("$($oldValues[$name])", "$($newValues[$name])", [System.StringComparison]::Ordinal)
         }
         if (-not $isAlike) {
-            [pscustomobject]@{ Name = $name; Old = $oldValues[$name]; New = $newValues[$name] }
+            # The spelling of MIRA: the configuration accepts the names in any case.
+            [string] $spelledName = @($oldValues.Keys) -eq $name
+            [pscustomobject]@{ Name = $spelledName; Old = $oldValues[$name]; New = $newValues[$name] }
         }
     }
 

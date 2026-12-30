@@ -154,6 +154,16 @@ Describe 'Compare-MiraSnapshot' {
             Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff (Get-TestDiff -Reference $old -Difference $new)) -Expected @('Added chassis:7:eth0', 'Removed chassis:7:eth0')
         }
 
+        It 'compares the evidence once for two devices that share several chassis ids' {
+            Mock -ModuleName $MiraModuleName Test-MiraIdentityConflict { $false }
+            $old = @{ Id = 'chassis:7:a'; Alias = 'chassis:7:a', 'chassis:7:b', 'chassis:7:c' }
+            $new = @{ Id = 'mac:00a0c9000001'; Alias = 'chassis:7:a', 'chassis:7:b', 'chassis:7:c', 'mac:00a0c9000001' }
+
+            @(Get-ChangeText -Diff (Get-TestDiff -Reference $old -Difference $new)).Count | Should-Be 0
+            # A hostile device can list many chassis ids and 100 000 addresses.
+            Should -Invoke -ModuleName $MiraModuleName Test-MiraIdentityConflict -Times 1 -Exactly
+        }
+
         It 'ignores a chassis id that several devices of one scan have' {
             # In the reference scan the name belongs to two devices, so it identifies neither.
             $old = @(
@@ -301,6 +311,15 @@ Describe 'Compare-MiraSnapshot' {
             $diff = Get-TestDiff -Reference $old -Difference $new -Property 'Model', 'Name'
 
             Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff $diff) -Expected @('Changed mac:00a0c9000001 (Model, Name)')
+        }
+
+        It 'accepts the names in any case, as the configuration does, and reports them as MIRA spells them' {
+            $old = @{ Id = 'mac:00a0c9000001'; Model = 'a'; IpAddress = '198.18.1.5' }
+            $new = @{ Id = 'mac:00a0c9000001'; Model = 'b'; IpAddress = '198.18.1.6' }
+
+            $diff = Get-TestDiff -Reference $old -Difference $new -Property 'model', 'IPADDRESSES'
+
+            Assert-MiraTestSequence -Actual @(Get-ChangeText -Diff $diff) -Expected @('Changed mac:00a0c9000001 (Model, IpAddresses)')
         }
 
         It 'never reports what changes in every scan' {

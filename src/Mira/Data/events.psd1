@@ -12,6 +12,11 @@
     ICMP_COMPLETED              = 'Information'
     ICMP_ERROR                  = 'Debug'
     ICMP_STARTED                = 'Information'
+    # One per chassis id and one per address, so the user can find the devices.
+    IDENTITY_CHASSIS_CONFLICT   = 'Warning'
+    IDENTITY_IP_CONFLICT        = 'Warning'
+    # Once per scan.
+    IDENTITY_MERGED             = 'Information'
     LOG_PRUNE_FAILED            = 'Warning'
     LOG_WRITE_FAILED            = 'Warning'
     SCAN_LOCKED                 = 'Error'

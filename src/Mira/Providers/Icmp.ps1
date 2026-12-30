@@ -136,7 +136,7 @@ function Invoke-MiraIcmpProvider {
             if ($_.Alive) {
                 $aliveCount++
                 [hashtable] $deviceParameters = @{
-                    Alias         = "ip:$address"
+                    Alias         = ConvertTo-MiraIdentityAlias -Address $address
                     Source        = 'Icmp'
                     PrimaryIp     = $address
                     IpAddress     = $address

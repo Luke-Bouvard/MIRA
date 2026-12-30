@@ -73,6 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * A device that refuses the SNMPv3 credential in the middle of a scan gets `SNMP_WALK_PARTIAL` for each table that MIRA could not read, and so does a device that answers a table request without a value. Before, those tables looked complete.
 * An LLDP chassis or port id that is sent as a MAC address but holds only spaces, and such a chassis id of only `FF` bytes, count as missing. Before, six spaces became the MAC address `202020202020`, which could join different devices.
 * `lab/Stop-MiraLab.ps1` no longer fails now and then when some other process on the machine ends while it looks for snmpsim. `lab/Start-MiraLab.ps1` runs it before each start, so it could fail in the same way.
+* The local ARP provider no longer uses the MAC address of a VRRP, HSRP or GLBP group to identify a device. The routers of such a group share that address, so it could join two devices. The device keeps its IP address. All providers now build their identifiers with one function.
 
 ### Security
 

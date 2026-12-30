@@ -83,7 +83,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P5.1 | Alias normalization and exclusion list | S | Todo | | |
+| P5.1 | Alias normalization and exclusion list | S | Done | `task/p5-1-alias-normalization` | `ConvertTo-MiraIdentityAlias` (`Private/Identity`) builds the aliases of every provider: chassis, `basemac:`, `mac:`, `ip:`, each once, without the values that §5.4 excludes. The ARP provider still used VRRP, HSRP and GLBP addresses: fixed. The contract suite checks that no provider returns an alias that several devices can share, so the merge (P5.2) does not check it again. The address where MIRA found the device always gives an alias, also a loopback address in scope |
 | P5.2 | `Merge-MiraDevice` | L | Done | `task/p5-2-merge-device` | `Merge-MiraDevice -Partial -LastSeen` runs `Group-MiraPartialDevice` (union-find and IP rule), `Resolve-MiraPrimaryId` and `ConvertTo-MiraMergedDevice` (all in `Private/Identity`). A MAC address counts as the same identifier as `mac:` and as `basemac:`. Any SNMP result with an address counts as its owner in the IP rule. The rule for chassis ids that are only a name comes from the review of P3.6 (decision 2026-12-23). For P6.4 and P7.1: `Test-MiraIdentityConflict -Device` is that check, for partial and for merged devices. An id that belongs to different devices joins nothing and is never an `Id`, but it stays in `Aliases` of every device that sent it. Compare aliases only with ordinal sets, because the PowerShell operators ignore invisible characters, so two different names could join two devices |
 | P5.3 | Integration: identities equal `expected.json` | S | Todo | | |
 

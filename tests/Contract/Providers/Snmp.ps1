@@ -28,6 +28,9 @@
                 $number++
                 New-MiraTestVarbind -Oid "1.3.6.1.2.1.4.35.1.4.1.1.4.$address" -Hex "00005E0053$number"
             }
+            # The addresses of a VRRP group: one on an interface of the router, one in its ARP table.
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.6.1' -Hex '00005E00010A'
+            New-MiraTestVarbind -Oid '1.3.6.1.2.1.4.35.1.4.1.1.4.198.18.10.6' -Hex '00005E00010B'
         )
         foreach ($item in $InputObject) {
             [bool] $isAgent = $item.Address -in @('198.18.10.1', '198.18.10.2', '198.18.10.3')

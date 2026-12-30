@@ -184,6 +184,20 @@ Describe 'Provider contract: <Name>' -ForEach $script:providerCases {
             Assert-MiraTestSequence -Actual @($used | Sort-Object -Unique) -Expected @($allowed | Sort-Object)
         }
 
+        It 'gives no alias or MAC address that several devices can share' {
+            # Plan section 5.4: the merge step relies on it, because one such alias joins two devices.
+            foreach ($device in $script:devices) {
+                [string[]] $macs = @($device.MacAddresses) + @($device.Aliases | Where-Object -FilterScript { $_ -cmatch '\A(?:base)?mac:' } | ForEach-Object -Process { $_.Split(':')[1] })
+                foreach ($mac in $macs) {
+                    InModuleScope $MiraModuleName -Parameters @{ Mac = $mac } { param($Mac) Test-MiraIdentityMacAddress -Value $Mac } | Should-BeTrue -Because "$($device.PrimaryIp) has $mac"
+                }
+                foreach ($alias in @($device.Aliases | Where-Object -FilterScript { $_ -cmatch '\A(?:ip|chassis:5):' })) {
+                    [string] $address = $alias -creplace '\A(?:ip|chassis:5):', ''
+                    InModuleScope $MiraModuleName -Parameters @{ Address = $address } { param($Address) Test-MiraIdentityIpAddress -Value $Address } | Should-BeTrue -Because "$($device.PrimaryIp) has $alias"
+                }
+            }
+        }
+
         It 'leaves LastSeen empty, because the merge step sets it from the time of the scan' {
             # Decision 2026-12-21: Merge-MiraDevice sets LastSeen, so the same input merges alike.
             foreach ($device in $script:devices) {

@@ -11,10 +11,9 @@ function Get-MiraJsonSnapshotPath {
         Returns the full path of the snapshot file of a scan.
 
     .DESCRIPTION
-        The one place that makes a path of a scan id. It checks the id (plan section 5.3), and then
-        that the file is directly in the folder scans/ of the data root, so no command of this backend
-        can read, write or remove a file outside it. The function creates nothing, and the file does
-        not have to exist.
+        Save, Read and Remove get their path here. The function checks the id (plan section 5.3), and
+        then that the path is directly in the folder scans/ of the data root. It compares the text of
+        the path and does not look at links. It creates nothing, and the file does not have to exist.
 
     .PARAMETER ScanId
         The id of the scan.
@@ -162,20 +161,30 @@ function Read-MiraJsonSnapshot {
     try {
         [string] $text = [System.IO.File]::ReadAllText($path)
     } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
-        [string] $folder = [System.IO.Path]::GetDirectoryName($path)
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_NOT_FOUND' -ArgumentList $ScanId, $folder -Category ObjectNotFound -TargetObject $ScanId))
+        [hashtable] $notFoundParameters = @{
+            ArgumentList = @($ScanId, [System.IO.Path]::GetDirectoryName($path))
+            Category     = 'ObjectNotFound'
+            TargetObject = $ScanId
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_NOT_FOUND' @notFoundParameters))
     } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
         [string] $reason = $_.Exception.GetBaseException().Message
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_INVALID' -Case 'Unreadable' -ArgumentList $path, $reason @errorParameters))
     }
 
-    # The line break changes nothing in JSON, and lets Test-Json report an empty file: -Json refuses
-    # empty text.
     [System.Collections.ArrayList] $schemaErrors = @()
     [bool] $schemaRead = $true
     [bool] $valid = $false
+    [hashtable] $testParameters = @{
+        # The line break changes nothing in JSON, and lets Test-Json report an empty file: -Json
+        # refuses empty text.
+        Json          = "$text`n"
+        SchemaFile    = $script:MiraSnapshotSchemaPath
+        ErrorVariable = 'schemaErrors'
+        ErrorAction   = 'SilentlyContinue'
+    }
     try {
-        $valid = Test-Json -Json "$text`n" -SchemaFile $script:MiraSnapshotSchemaPath -ErrorVariable schemaErrors -ErrorAction SilentlyContinue
+        $valid = Test-Json @testParameters
         # With a schema that it cannot parse, Test-Json writes an error and still answers $true.
         $schemaRead = -not ($valid -and $schemaErrors.Count -gt 0)
     } catch {
@@ -336,12 +345,22 @@ function ConvertFrom-MiraJsonHeader {
             if ($headerId -cne $ScanId) {
                 throw [System.FormatException]::new((Get-MiraString -Key 'SNAPSHOT_INVALID' -Case 'IdMismatch' -ArgumentList $headerId))
             }
+            [hashtable] $lists = @{}
+            foreach ($name in @('Parameters.Subnets', 'Parameters.Exclude')) {
+                $lists[$name] = Get-MiraJsonHeaderValue @source -Name $name -Kind TextList
+                # Commands show these texts, so nothing but a subnet or an address may be in them.
+                foreach ($text in $lists[$name]) {
+                    if ($null -eq (ConvertFrom-MiraSubnet -Value $text)) {
+                        throw [System.FormatException]::new((Get-MiraString -Key 'SNAPSHOT_INVALID' -Case 'HeaderField' -ArgumentList $name))
+                    }
+                }
+            }
             [hashtable] $scan = @{
                 ScanId             = $ScanId
                 StartedAt          = Get-MiraJsonHeaderValue @source -Name 'StartedAt' -Kind Text
                 FinishedAt         = Get-MiraJsonHeaderValue @source -Name 'FinishedAt' -Kind Text
-                Subnet             = Get-MiraJsonHeaderValue @source -Name 'Parameters.Subnets' -Kind TextList
-                Exclude            = Get-MiraJsonHeaderValue @source -Name 'Parameters.Exclude' -Kind TextList
+                Subnet             = $lists['Parameters.Subnets']
+                Exclude            = $lists['Parameters.Exclude']
                 AddressesInScope   = Get-MiraJsonHeaderValue @source -Name 'Summary.AddressesInScope' -Kind Count
                 DevicesFound       = Get-MiraJsonHeaderValue @source -Name 'Summary.DevicesFound' -Kind Count
                 UnmanagedNeighbors = Get-MiraJsonHeaderValue @source -Name 'Summary.UnmanagedNeighbors' -Kind Count
@@ -413,7 +432,7 @@ function Get-MiraJsonScanSummary {
                 $null = Assert-MiraScanId -Value $id
                 $id
             } catch [System.ArgumentException] {
-                Write-Verbose -Message "Ignored '$file': its name is not a scan id."
+                Write-Verbose -Message "Ignored '$(ConvertTo-MiraVisibleText -Text $file)': its name is not a scan id."
             }
         }
     )
@@ -426,7 +445,11 @@ function Get-MiraJsonScanSummary {
             [pscustomobject] $summary = ConvertFrom-MiraJsonHeader -Path $path -ScanId $scanId
         } catch {
             # Every type: whatever is wrong with one file, the others are listed.
-            Write-MiraLog -EventCode 'SNAPSHOT_INVALID' -Case 'Skipped' -ArgumentList $path, $_.Exception.GetBaseException().Message -Target $path
+            [hashtable] $logParameters = @{
+                ArgumentList = @($path, $_.Exception.GetBaseException().Message)
+                Target       = $path
+            }
+            Write-MiraLog -EventCode 'SNAPSHOT_INVALID' -Case 'Skipped' @logParameters
             continue
         }
         $summary
@@ -440,8 +463,11 @@ function Remove-MiraJsonSnapshot {
 
     .DESCRIPTION
         Removes scans/<ScanId>.json from the data root, and nothing else: the report and the log of
-        the scan stay. When the file is a link, only the link is removed. Get-MiraJsonSnapshotPath
-        checks the id and the path, so the function cannot remove a file outside scans/.
+        the scan stay. When the file is a link, only the link is removed.
+
+        The function never removes a file outside the data root. When scans/ itself is a symbolic
+        link, or on Linux and macOS belongs to another user, it fails with STORAGE_FOLDER_UNSAFE and
+        removes nothing, as Remove-MiraExpiredLog does for logs/.
 
         It fails with SNAPSHOT_NOT_FOUND when the scan has no file, and returns nothing.
 
@@ -470,10 +496,33 @@ function Remove-MiraJsonSnapshot {
     } catch {
         $PSCmdlet.ThrowTerminatingError($_)
     }
+    [string] $folder = [System.IO.Path]::GetDirectoryName($path)
     # File.Delete says nothing about a file that does not exist.
     if (-not [System.IO.File]::Exists($path)) {
-        [string] $folder = [System.IO.Path]::GetDirectoryName($path)
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_NOT_FOUND' -ArgumentList $ScanId, $folder -Category ObjectNotFound -TargetObject $ScanId))
+        [hashtable] $notFoundParameters = @{
+            ArgumentList = @($ScanId, $folder)
+            Category     = 'ObjectNotFound'
+            TargetObject = $ScanId
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_NOT_FOUND' @notFoundParameters))
+    }
+    # Stop when the folder or the current user is unknown: outside a try, PowerShell would go on.
+    try {
+        # Get-Item returns a link itself, and does not follow it.
+        [System.IO.DirectoryInfo] $folderItem = Get-Item -LiteralPath $folder -Force -ErrorAction Stop
+        [bool] $foreign = -not $IsWindows -and $folderItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    } catch {
+        # Every type: an error that no catch matches would let the function go on too.
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
+    if ($folderItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
+        [hashtable] $unsafeParameters = @{
+            ArgumentList  = $folder
+            Category      = 'SecurityError'
+            TargetObject  = $folder
+            ExceptionType = [System.UnauthorizedAccessException]
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -Case 'ScansNotOwn' @unsafeParameters))
     }
     if (-not $PSCmdlet.ShouldProcess($path, (Get-MiraString -Key 'TEXT_ACTION_REMOVE_SNAPSHOT'))) {
         return

@@ -144,6 +144,32 @@ Describe 'Remove-MiraExpiredSnapshot' {
         Assert-MiraTestSequence -Actual $log[0].ArgumentList -Expected @('20261202T080000Z-0000000a', 'Access is denied.')
     }
 
+    It 'never removes a file with a line feed at the end of the id' -Skip:$IsWindows {
+        Save-TestScan -Day 1, 2, 3
+        $path = Join-Path -Path $env:MIRA_HOME -ChildPath 'scans' -AdditionalChildPath "20261109T080000Z-0000000a`n.json"
+        Set-Content -LiteralPath $path -Value (ConvertTo-Json -InputObject (New-MiraTestSnapshot -ScanId '20261109T080000Z-0000000a') -Depth 12)
+
+        $null = Invoke-TestRetention -SnapshotRetention 2
+
+        Test-Path -LiteralPath $path | Should-BeTrue
+        Remove-Item -LiteralPath $path
+        Assert-MiraTestSequence -Actual (Get-TestDay) -Expected @(2, 3)
+    }
+
+    It 'removes nothing and warns once when scans/ is a symbolic link' -Skip:$IsWindows {
+        Save-TestScan -Day 1, 2, 3, 4, 5
+        $scans = Join-Path -Path $env:MIRA_HOME -ChildPath 'scans'
+        $elsewhere = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
+        Move-Item -LiteralPath $scans -Destination $elsewhere
+        $null = New-Item -ItemType SymbolicLink -Path $scans -Target $elsewhere
+
+        $log = @(Invoke-TestRetention -SnapshotRetention 2)
+
+        Assert-MiraTestSequence -Actual (Get-TestDay) -Expected @(1, 2, 3, 4, 5)
+        Assert-MiraTestSequence -Actual @($log | ForEach-Object -Process { "$($_.EventCode) $($_['Case']) $($_['Level'])" }) -Expected @('SNAPSHOT_PRUNED Failed Warning')
+        $log[0].ArgumentList[1] | Should-BeLikeString "*'$scans' is a symbolic link*"
+    }
+
     It 'removes and logs nothing with -WhatIf' {
         Save-TestScan -Day 1, 2, 3
 

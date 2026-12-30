@@ -249,6 +249,7 @@ Describe 'Get-MiraJsonScanSummary' {
         @{ Reason = 'no MiraVersion'; Find = '"MiraVersion": "1.0.0",'; Replace = ''; Expected = "*'MiraVersion'*" }
         @{ Reason = 'text as Parameters'; Find = '"Parameters": {'; Replace = '"Parameters": "x", "Old": {'; Expected = "*'Parameters.Subnets'*" }
         @{ Reason = 'a number as an exclusion'; Find = '"198.18.1.128/25"'; Replace = '7'; Expected = "*'Parameters.Exclude'*" }
+        @{ Reason = 'an escape sequence as a subnet'; Find = '"198.18.1.0/24",'; Replace = '"\u001b[2J",'; Expected = "*'Parameters.Subnets'*" }
         @{ Reason = 'a fraction as DevicesFound'; Find = '"DevicesFound": 3'; Replace = '"DevicesFound": 3.5'; Expected = "*'Summary.DevicesFound'*" }
         @{ Reason = 'null as TopologyMode'; Find = '"TopologyMode": "Hierarchical"'; Replace = '"TopologyMode": null'; Expected = "*'Summary.TopologyMode'*" }
         @{ Reason = 'a negative count'; Find = '"SnmpDevices": 2'; Replace = '"SnmpDevices": -2'; Expected = "*'Summary.SnmpDevices'*" }
@@ -297,6 +298,16 @@ Describe 'Get-MiraJsonScanSummary' {
 
         $result.Scans.Count | Should-Be 2
         $result.Log.Count | Should-Be 0
+    }
+
+    It 'shows control characters in the name of an ignored file as text with -Verbose' -Skip:$IsWindows {
+        Copy-Item -LiteralPath $script:path -Destination (Join-Path -Path (Split-Path -Path $script:path -Parent) -ChildPath "$([char]0x1B)[2J.json")
+
+        $output = InModuleScope $MiraModuleName { Get-MiraJsonScanSummary -Verbose 4>&1 }
+
+        $message = @($output | Where-Object -FilterScript { $_ -is [System.Management.Automation.VerboseRecord] }).Message -join ' '
+        $message | Should-BeLikeString '*Ignored*\u001B*2J.json*'
+        $message.Contains([char]0x1B) | Should-BeFalse
     }
 
     It 'ignores a folder with the name of a snapshot' {
@@ -377,6 +388,23 @@ Describe 'Remove-MiraJsonSnapshot' {
 
         Test-Path -LiteralPath $script:path | Should-BeFalse
         Test-Path -LiteralPath $target | Should-BeTrue
+    }
+
+    It 'removes nothing when scans/ belongs to another user' -Skip:$IsWindows {
+        $thrown = InModuleScope $MiraModuleName -Parameters @{ ScanId = $script:scanId } {
+            param($ScanId)
+            # Another current user, because a test cannot give the folder to another one.
+            [long] $otherId = (Get-MiraCurrentUserId) + 1
+            Mock Get-MiraCurrentUserId { $otherId }
+            try {
+                Remove-MiraJsonSnapshot -ScanId $ScanId
+            } catch {
+                $_
+            }
+        }
+
+        $thrown.FullyQualifiedErrorId | Should-Be 'STORAGE_FOLDER_UNSAFE,Remove-MiraJsonSnapshot'
+        Test-Path -LiteralPath $script:path | Should-BeTrue
     }
 
     It 'stops at a path outside scans/, also when the check of the id would let it pass' {

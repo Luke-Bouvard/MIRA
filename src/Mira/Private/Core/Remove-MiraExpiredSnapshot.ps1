@@ -16,7 +16,8 @@ function Remove-MiraExpiredSnapshot {
 
         One SNAPSHOT_PRUNED entry in the log says how many snapshots were removed, with their ids.
         A snapshot that cannot be removed gives a SNAPSHOT_PRUNED warning, and the function goes on
-        with the next.
+        with the next. When the backend refuses the whole folder with STORAGE_FOLDER_UNSAFE, it stops
+        after one warning.
 
         The function returns nothing. A scan calls it with -Confirm:$false, because the user has
         already approved the scan.
@@ -78,7 +79,15 @@ function Remove-MiraExpiredSnapshot {
             $removed.Add($scan.ScanId)
         } catch {
             # Every type: which one depends on the backend, and one snapshot must not stop the rest.
-            Write-MiraLog -EventCode 'SNAPSHOT_PRUNED' -Case 'Failed' -Level 'Warning' -ArgumentList $scan.ScanId, $_.Exception.GetBaseException().Message
+            [hashtable] $logParameters = @{
+                ArgumentList = @($scan.ScanId, $_.Exception.GetBaseException().Message)
+                Level        = 'Warning'
+            }
+            Write-MiraLog -EventCode 'SNAPSHOT_PRUNED' -Case 'Failed' @logParameters
+            # The folder is refused for every snapshot, so one warning is enough.
+            if ($_.FullyQualifiedErrorId.StartsWith('STORAGE_FOLDER_UNSAFE,', [System.StringComparison]::Ordinal)) {
+                break
+            }
         }
     }
     if ($removed.Count -gt 0) {

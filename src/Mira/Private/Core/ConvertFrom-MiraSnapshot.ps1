@@ -33,7 +33,7 @@ function ConvertFrom-MiraSnapshot {
         [pscustomobject] $InputObject
     )
 
-    # PSTypeNames is the same list as PSObject.TypeNames, and 5 to 20 times faster to reach.
+    # PSTypeNames is the same list as PSObject.TypeNames, and much faster (docs/poc/05-json-scale.md).
     $InputObject.PSTypeNames.Insert(0, 'Mira.Snapshot')
     foreach ($device in $InputObject.Devices) {
         $device.PSTypeNames.Insert(0, 'Mira.Device')

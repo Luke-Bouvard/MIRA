@@ -1006,6 +1006,13 @@ function New-MiraScanSummary {
         [string] $LogPath
     )
 
+    # Not ValidateRange: it refuses an explicit $null, which means that nothing was compared.
+    foreach ($count in @($Added, $Removed, $Changed)) {
+        if ($null -ne $count -and $count -lt 0) {
+            throw [System.Diagnostics.UnreachableException]::new("Added, Removed or Changed is $count, and a count is never negative.")
+        }
+    }
+
     [System.Globalization.CultureInfo] $culture = [System.Globalization.CultureInfo]::InvariantCulture
     [timespan] $duration = [datetimeoffset]::Parse($FinishedAt, $culture) - [datetimeoffset]::Parse($StartedAt, $culture)
 

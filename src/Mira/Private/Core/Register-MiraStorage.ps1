@@ -20,11 +20,13 @@ function Register-MiraStorage {
           type names. It fails with SNAPSHOT_NOT_FOUND without such a scan, and with SNAPSHOT_INVALID
           and the path when the stored data is not valid.
         * List, Get-Mira<Name>ScanSummary: returns a Mira.ScanSummary per snapshot, newest first.
-          One that it cannot read is skipped with a SNAPSHOT_INVALID warning.
+          One that it cannot read, or that New-MiraScanSummary refuses, such as one that started on
+          31 February, is skipped with a SNAPSHOT_INVALID warning.
         * Remove, Remove-Mira<Name>Snapshot -ScanId: removes one snapshot and returns nothing. It
           fails with SNAPSHOT_NOT_FOUND without such a scan.
 
-        Read and Remove check the scan id with Assert-MiraScanId, because it becomes a file name.
+        Save, Read and Remove check the scan id with Assert-MiraScanId, because it becomes a file
+        name. Save too: the id of a snapshot can have changed since New-MiraSnapshot checked it.
 
         A second backend with the same name, whatever its case, and a command that the module does
         not have are MIRA bugs. The function then throws an UnreachableException and registers

@@ -261,9 +261,26 @@ Describe 'Storage contract: <Name>' -ForEach $script:storageCases {
         $result.Thrown.Exception.Message.Contains($path) | Should-BeTrue
     }
 
-    It 'List skips a damaged snapshot with one SNAPSHOT_INVALID entry in the log and returns the others' {
+    It 'Save refuses a snapshot whose scan id was changed to <Reason>, and writes nothing' -ForEach @(
+        @{ Reason = 'a path'; ScanId = '../20261229T080000Z-ffffffff' }
+        @{ Reason = 'an id with a line feed at the end'; ScanId = "20261229T080000Z-ffffffff`n" }
+        @{ Reason = 'an id in upper case'; ScanId = '20261229T080000Z-FFFFFFFF' }
+    ) {
+        $snapshot = New-MiraTestSnapshot -ScanId $script:scanIds[0]
+        $snapshot.ScanId = $ScanId
+
+        $result = Invoke-TestStorage -Operation 'Save' -Parameter @{ Snapshot = $snapshot }
+
+        $result.Thrown.Exception.Message | Should-BeLikeString '*is not a scan id*'
+        @(Get-ChildItem -LiteralPath $env:MIRA_HOME -Recurse -File -Force -ErrorAction Ignore).Count | Should-Be 0
+    }
+
+    It 'List skips a snapshot with <Reason>, with one SNAPSHOT_INVALID entry in the log, and returns the others' -ForEach @(
+        @{ Reason = 'damaged data'; Field = 'Damage' }
+        @{ Reason = 'a start time that does not exist'; Field = 'DamageStart' }
+    ) {
         $paths = @(Save-TestScan -ScanId $script:scanIds)
-        & $script:fixture.Damage -Path $paths[1] -ScanId $script:scanIds[1]
+        & $script:fixture[$Field] -Path $paths[1] -ScanId $script:scanIds[1]
 
         $result = Invoke-TestStorage -Operation 'List'
 

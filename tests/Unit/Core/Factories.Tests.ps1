@@ -657,6 +657,7 @@ Describe 'New-MiraScanSummary' {
         @{ Reason = 'a scan id in upper case'; Change = @{ ScanId = '20261230T101500Z-1A2B3C4D' }; Expected = '*is not a scan id*' }
         @{ Reason = 'a time that is none'; Change = @{ StartedAt = 'yesterday' }; Expected = '*StartedAt*' }
         @{ Reason = 'a negative count'; Change = @{ DevicesFound = -1 }; Expected = '*DevicesFound*' }
+        @{ Reason = 'a negative number of changes'; Change = @{ Changed = -1 }; Expected = '*never negative*' }
     ) {
         Get-MiraTestErrorMessage -ScriptBlock { Get-TestSummary -Change $Change } | Should-BeLikeString $Expected
     }

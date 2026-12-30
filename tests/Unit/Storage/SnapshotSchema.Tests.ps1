@@ -132,6 +132,8 @@ Describe 'Snapshot schema: one invalid value' {
         @{ Pointer = '/MiraVersion'; Reason = 'text'; Value = 'latest' }
         @{ Pointer = '/StartedAt'; Reason = 'an object'; Value = @{} }
         @{ Pointer = '/StartedAt'; Reason = 'a time with an offset'; Value = '2026-12-30T10:15:00+01:00' }
+        @{ Pointer = '/StartedAt'; Reason = 'a month that does not exist'; Value = '2026-13-01T10:15:00Z' }
+        @{ Pointer = '/StartedAt'; Reason = 'an hour that does not exist'; Value = '2026-12-30T24:15:00Z' }
         @{ Pointer = '/FinishedAt'; Reason = 'a line feed at the end'; Value = "2026-12-30T10:15:00Z`n" }
         @{ Pointer = '/Parameters/Subnets/0'; Reason = 'a prefix above 32'; Value = '198.18.1.0/33' }
         @{ Pointer = '/Parameters/Exclude/0'; Reason = 'a number above 255'; Value = '198.18.1.256' }

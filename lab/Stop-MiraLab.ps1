@@ -49,8 +49,8 @@ function Get-MiraLabResponder {
         # Read here, not with CommandLine, which gives $null when the process ends in the meantime.
         try {
             [string[]] $arguments = [System.IO.File]::ReadAllText("/proc/$($process.Id)/cmdline").Split([char]0)
-        } catch [System.IO.IOException] {
-            # The process ended in the meantime, so there is nothing left to stop.
+        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            # The process ended in the meantime, or belongs to another user on a system that hides those.
             continue
         }
         # The program comes first, or second after the Python that runs it.

@@ -100,11 +100,20 @@ Describe 'Get-MiraScan' {
         It 'names the damaged file when that scan is asked for' {
             $path = Write-TestFile -RelativePath "scans/$($scanIds[1]).json" -Text '{'
 
-            $output = @(Get-MiraScan -ScanId $scanIds[1] -WarningAction SilentlyContinue -ErrorAction Continue 2>&1)
+            $output = @(Get-MiraScan -ScanId $scanIds[1] -ErrorAction Continue 2>&1 3>&1)
 
             $output.Count | Should-Be 1
             $output[0].FullyQualifiedErrorId | Should-Be 'SNAPSHOT_INVALID,Get-MiraScan'
             $output[0].Exception.Message.Contains($path) | Should-BeTrue
+        }
+
+        It 'does not warn about another scan that is damaged when one scan is asked for' {
+            $null = Write-TestFile -RelativePath "scans/$($scanIds[0]).json" -Text '{'
+
+            $output = @(Get-MiraScan -ScanId $scanIds[1] 3>&1)
+
+            $output.Count | Should-Be 1
+            $output[0].ScanId | Should-Be $scanIds[1]
         }
     }
 
@@ -117,7 +126,7 @@ Describe 'Get-MiraScan' {
     It 'stops when the configuration is not valid' {
         # The save creates a private data root.
         $null = Save-MiraTestSnapshot
-        $null = Write-TestFile -RelativePath 'mira.config.psd1'-Text "@{ Storage = @{ Backend = 'Paper' } }"
+        $null = Write-TestFile -RelativePath 'mira.config.psd1' -Text "@{ Storage = @{ Backend = 'Paper' } }"
 
         { Get-MiraScan } | Should-Throw -ExceptionMessage '*Storage.Backend*'
     }

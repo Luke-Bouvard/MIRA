@@ -11,8 +11,9 @@ function Get-MiraDevice {
         A scan that is not stored or that is damaged gives an error. With several scans from the pipeline
         the command goes on with the next one.
 
-        The table shows control characters in device names as \uXXXX. The properties themselves hold the
-        text exactly as the device sent it.
+        The table shows control characters in device names as \uXXXX, so a device cannot change your
+        terminal. The properties themselves hold the text exactly as the device sent it, and Format-List
+        shows it that way too.
 
     .PARAMETER ScanId
         The id of the scan, as shown by Get-MiraScan. The default is the latest scan.
@@ -34,9 +35,9 @@ function Get-MiraDevice {
         Gets all devices of the latest scan whose name starts with "core".
 
     .EXAMPLE
-        Get-MiraDevice -IPAddress 10.0.0.1 | Format-List
+        Get-MiraDevice -IPAddress 10.0.0.1 | Select-Object -ExpandProperty Interfaces
 
-        Shows everything about the device that has this address.
+        Lists the interfaces of the device that has this address.
 
     .EXAMPLE
         Get-MiraScan -First 2 | Get-MiraDevice -Level 0

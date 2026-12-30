@@ -89,7 +89,8 @@ function Get-MiraScan {
             return
         }
 
-        [object[]] $scan = @(& $storage.List | Where-Object -FilterScript { $_.ScanId -ceq $ScanId } | Select-Object -First 1 | ForEach-Object -Process $addPath)
+        # Without the warnings of the list: other scans do not matter here, and Read reports this one.
+        [object[]] $scan = @(& $storage.List -WarningAction SilentlyContinue | Where-Object -FilterScript { $_.ScanId -ceq $ScanId } | Select-Object -First 1 | ForEach-Object -Process $addPath)
         if ($scan.Count -eq 0) {
             # Read knows why the scan is not in the list: it is not stored, or it is damaged.
             try {

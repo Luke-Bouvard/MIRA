@@ -91,7 +91,7 @@ Each task gets its own branch `task/<id>-<slug>` and its own PR.
 
 | ID | Task | Size | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| P6.1 | Snapshot schema v1, `Register-MiraStorage`, storage contract suite | M | Todo | | |
+| P6.1 | Snapshot schema v1, `Register-MiraStorage`, storage contract suite | M | In progress | `task/p6-1-snapshot-schema` | |
 | P6.2 | JSON storage backend | M | Todo | | |
 | P6.3 | Snapshot migration registry | S | Todo | | |
 | P6.4 | `Compare-MiraSnapshot` | L | Todo | | |

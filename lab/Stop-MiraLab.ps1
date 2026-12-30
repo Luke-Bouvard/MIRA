@@ -44,8 +44,9 @@ function Get-MiraLabResponder {
     param()
     [string[]] $programs = @('snmpsim-command-responder', 'snmpsim-command-responder-lite')
     [string[]] $caches = @("--cache-dir=$outputFolder/cache-v2c", "--cache-dir=$outputFolder/cache-v3")
-    foreach ($process in (Get-Process | Where-Object -FilterScript { $_.CommandLine -and $_.CommandLine.Contains("$outputFolder/cache-") })) {
+    foreach ($process in (Get-Process)) {
         # The arguments one by one: a shell or an editor can hold the same text in a single argument.
+        # Read here, not with CommandLine, which gives $null when the process ends in the meantime.
         try {
             [string[]] $arguments = [System.IO.File]::ReadAllText("/proc/$($process.Id)/cmdline").Split([char]0)
         } catch [System.IO.IOException] {

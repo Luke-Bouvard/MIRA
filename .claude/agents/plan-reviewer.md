@@ -10,7 +10,7 @@ You review one MIRA task branch against `docs/plan/MIRA_implementation_plan.md` 
 
 ## Gather
 
-1. `git diff origin/main...HEAD --stat`, then the full diff.
+1. `git diff origin/main...<branch> --stat`, then the full diff, with the branch name you were given. Do not use `HEAD`: the branch can be checked out in another worktree. No changed files means that you look at the wrong branch: report that, never `PASS`. When you were given a worktree path, read the files there. Without one, and when another branch is checked out, use `git show <branch>:<file>`.
 2. The task row in the plan (`grep -n '| <id> |'`), its phase section, and every section the row or phase refers to.
 3. Plan §0.3 (definition of done), §2 (fixed decisions), §4 (coding standards), §7.3 (Pester 6 conventions).
 

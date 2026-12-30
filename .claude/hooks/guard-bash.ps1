@@ -51,7 +51,8 @@ try {
     $hook = Read-HookInput
     $command = [string](Get-HookValue -InputObject $hook -Path 'tool_input.command')
     if ([string]::IsNullOrWhiteSpace($command)) { exit 0 }
-    $projectDir = Get-ProjectDir -HookInput $hook
+    # A task worker runs in its own worktree: its branch and its changes count, not those of the main checkout.
+    $projectDir = Get-WorkDir -ProjectDir (Get-ProjectDir -HookInput $hook) -Path (Get-HookValue -InputObject $hook -Path 'cwd')
 
     $reasons = [System.Collections.Generic.List[string]]::new()
     # Files the shell may not write (rule 8).
@@ -191,6 +192,14 @@ try {
                         $reasons.Add('Changing git configuration is not allowed. Read it with git config --get or --list.')
                     }
                 }
+                '^worktree$' {
+                    # The guards know only the worktrees in .worktrees/, which the WorktreeCreate hook makes.
+                    if ($rest -notmatch '^\s+(list|remove)(\s|$)') {
+                        $reasons.Add('Only git worktree list and git worktree remove are allowed. Worktrees are created for task-worker agents by /run-phase.')
+                    } elseif ($rest -match '\s(-\w*f\w*|--force)(\s|$)') {
+                        $reasons.Add('git worktree remove --force throws away work. Look at what is left in the worktree and ask the human.')
+                    }
+                }
             }
             if ($sub -eq 'commit') {
                 # Scan everything that could end up in this commit: tracked changes and untracked files.
@@ -270,6 +279,10 @@ try {
                 $t = $token.Trim('"', "'")
                 if ($t -in $dangerous -or $t.StartsWith('../') -or $t.StartsWith('/home') -or $t -match '^/(etc|usr|var|opt|bin|lib|root)\b') {
                     $reasons.Add("Recursive delete of '$t' is not allowed. Delete specific build output only (for example out/).")
+                    break
+                }
+                if ($t -match '(^|[/\\])\.worktrees([/\\][^/\\]*)?[/\\]?$') {
+                    $reasons.Add("Recursive delete of '$t' is not allowed: it can hold unpushed work. Use git worktree remove, which refuses in that case.")
                     break
                 }
             }

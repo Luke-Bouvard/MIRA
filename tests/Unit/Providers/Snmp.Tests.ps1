@@ -545,7 +545,7 @@ Describe 'Invoke-MiraSnmpProvider with the ARP tables of routers' {
         $run.Snmp.Count | Should-Be 1
         Assert-MiraTestSequence -Actual @($run.Arp.PrimaryIp) -Expected @('198.18.10.5', '198.18.10.6')
         foreach ($device in $run.Arp) { Assert-MiraTestSequence -Actual $device.Sources -Expected @('RouterArp') }
-        Assert-MiraTestSequence -Actual $run.Arp[0].Aliases -Expected @('ip:198.18.10.5', 'mac:00005e005305')
+        Assert-MiraTestSequence -Actual $run.Arp[0].Aliases -Expected @('mac:00005e005305', 'ip:198.18.10.5')
         # A MAC address that several routers share identifies no host, so only the address counts.
         Assert-MiraTestSequence -Actual $run.Arp[1].Aliases -Expected @('ip:198.18.10.6')
         Assert-MiraTestSequence -Actual $run.Arp[1].MacAddresses -Expected @()

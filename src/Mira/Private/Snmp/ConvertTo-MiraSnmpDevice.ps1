@@ -146,28 +146,26 @@ function ConvertTo-MiraSnmpDevice {
         $interfaces.Interfaces | ForEach-Object -MemberName 'MacAddress' | Where-Object -FilterScript { Test-MiraIdentityMacAddress -Value $_ }
     )
     [string[]] $baseMac = @(if (Test-MiraIdentityMacAddress -Value $system.BaseMacAddress) { $system.BaseMacAddress })
-    [string[]] $aliases = @(
-        # The chassis id counts only with its subtype (plan section 5.4): 4 is a MAC address and 5 a
-        # network address.
-        if ($null -ne $lldp.ChassisId -and $null -ne $lldp.ChassisIdSubtype) {
-            if ($lldp.ChassisIdSubtype -eq 4) {
-                if (Test-MiraIdentityMacAddress -Value $lldp.ChassisId) { "mac:$($lldp.ChassisId)" }
-            } elseif ($lldp.ChassisIdSubtype -ne 5 -or (Test-MiraIdentityIpAddress -Value $lldp.ChassisId)) {
-                "chassis:$($lldp.ChassisIdSubtype):$($lldp.ChassisId)"
-            }
-        }
-        foreach ($mac in $baseMac) { "basemac:$mac" }
-        foreach ($mac in $interfaceMacs) { "mac:$mac" }
+    [string[]] $inScopeAddresses = @(
         foreach ($ownAddress in $ownAddresses.Values) {
-            if (Test-MiraTargetInScope -Address $ownAddress -Scope $Scope) { "ip:$ownAddress" }
+            if (Test-MiraTargetInScope -Address $ownAddress -Scope $Scope) { $ownAddress }
         }
     )
-    $seen.Clear()
-    $aliases = @(foreach ($alias in $aliases) { if ($seen.Add($alias)) { $alias } })
+    [hashtable] $aliasParameters = @{
+        IpAddress        = $inScopeAddresses
+        MacAddress       = $interfaceMacs
+        BaseMacAddress   = $system.BaseMacAddress
+        ChassisId        = $lldp.ChassisId
+        ChassisIdSubtype = $lldp.ChassisIdSubtype
+    }
+    # The contacted address passes the same scope check (plan section 5.12).
+    if ($Address -cin $inScopeAddresses) {
+        $aliasParameters['Address'] = $Address
+    }
     [string[]] $capabilities = @(@($system.Capabilities) + @($lldp.Capabilities) | Sort-Object -Unique)
 
     [hashtable] $deviceParameters = @{
-        Alias            = $aliases
+        Alias            = ConvertTo-MiraIdentityAlias @aliasParameters
         Source           = 'Snmp'
         Name             = $system.Name ? $system.Name : $lldp.Name
         PrimaryIp        = $Address

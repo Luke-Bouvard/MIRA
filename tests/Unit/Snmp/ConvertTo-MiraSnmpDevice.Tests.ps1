@@ -182,6 +182,14 @@ Describe 'ConvertTo-MiraSnmpDevice' {
         Assert-MiraTestSequence -Actual $device.Aliases -Expected @('ip:198.18.1.11', 'ip:198.18.10.1')
     }
 
+    It 'gives the contacted address no alias either when it is outside the scope' {
+        [object[]] $varbinds = @(New-MiraTestVarbind -Oid '1.3.6.1.2.1.2.2.1.6.1' -Hex '00005E005301')
+
+        $device = (Get-TestSnmpDevice -Address '198.18.50.1' -Varbind $varbinds).Device
+
+        Assert-MiraTestSequence -Actual $device.Aliases -Expected @('mac:00005e005301')
+    }
+
     It 'lists a subnet once when two addresses are in it' {
         $device = (Get-TestSnmpDevice -Varbind @(Get-TestIpAddress -Address '198.18.10.1'; Get-TestIpAddress -Address '198.18.10.2')).Device
 

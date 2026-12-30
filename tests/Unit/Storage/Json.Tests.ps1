@@ -271,6 +271,15 @@ Describe 'Read-MiraJsonSnapshot' {
         $failure.ErrorDetails.RecommendedAction | Should-BeLikeString '*Update MIRA*'
     }
 
+    It 'fails with SNAPSHOT_INVALID and the path when the data of another version cannot be parsed' {
+        Edit-TestText -Path $script:path -Find '"SchemaVersion": 1,' -Replace "`"SchemaVersion`": 0, `"Old`": $('1' * 400),"
+
+        $failure = Get-TestReadError
+
+        $failure.FullyQualifiedErrorId | Should-Be 'SNAPSHOT_INVALID,Read-MiraJsonSnapshot'
+        $failure.Exception.Message.Contains($script:path) | Should-BeTrue
+    }
+
     It 'fails with SNAPSHOT_INVALID for <Value> as SchemaVersion' -ForEach @(
         @{ Value = '0' }
         @{ Value = '-1' }

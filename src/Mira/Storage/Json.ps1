@@ -181,7 +181,13 @@ function Read-MiraJsonSnapshot {
         [System.Nullable[long]] $version = Get-MiraJsonSchemaVersion -Json $text
         if ($null -ne $version -and $version -ne $script:MiraSnapshotVersion) {
             # Tables, so names that differ only in case, as a newer version could have, are no error.
-            [System.Collections.IDictionary] $stored = ConvertFrom-Json -InputObject $text -AsHashtable -DateKind String
+            try {
+                [System.Collections.IDictionary] $stored = ConvertFrom-Json -InputObject $text -AsHashtable -DateKind String
+            } catch {
+                # Every type: ConvertFrom-Json refuses some JSON that JsonDocument reads, such as a very long number.
+                [string] $reason = ConvertTo-MiraVisibleText -Text $_.Exception.GetBaseException().Message
+                $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_INVALID' -ArgumentList $path, $reason @errorParameters))
+            }
             $text = ConvertTo-Json -InputObject (ConvertTo-MiraSnapshotCurrent -InputObject $stored -Path $path) -Depth 12
         }
     } catch {

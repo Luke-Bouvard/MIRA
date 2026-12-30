@@ -176,6 +176,18 @@
         Message     = 'ICMP sweep started. Addresses to ping: {0}. Method: {1}, up to {2} pings at once, timeout {3} ms.'
         Remediation = 'To change the method, the number of pings at once or the timeout, set Icmp.Method, Icmp.ThrottleLimit or Icmp.TimeoutMs in mira.config.psd1.'
     }
+    IDENTITY_CHASSIS_CONFLICT = @{
+        Message     = 'Different devices use the same LLDP chassis id ''{0}'', so MIRA does not recognize a device by it. Number of results with this id: {1}. Addresses: {2}.'
+        Remediation = 'The scan keeps these devices apart. The message names the first addresses. Some devices send the name of an interface as their chassis id: set the LLDP agent to send a MAC address.'
+    }
+    IDENTITY_IP_CONFLICT  = @{
+        Message     = 'More than one device uses the address {0}, so MIRA keeps them apart. Number of devices: {1}. Devices: {2}.'
+        Remediation = 'The message names the first devices. A redundant pair of routers can share an address, and an ARP table can hold an old entry. Otherwise, check for two devices with the same IP address.'
+    }
+    IDENTITY_MERGED       = @{
+        Message     = 'Results of all providers merged. Results: {0}. Devices: {1}.'
+        Remediation = 'No action is needed. A device gives one result for each provider and address that found it.'
+    }
     LOG_PRUNE_FAILED      = @{
         Message     = 'MIRA could not remove the old log folder ''{0}'': {1}'
         Remediation = 'Check that you can delete the folder and the files in it. MIRA tries again after the next scan.'

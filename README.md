@@ -38,14 +38,15 @@ Work runs in phases, and each phase ends with a gate. [PROGRESS.md](PROGRESS.md)
 | 0 | Repository, build script, CI and six proofs of concept | Done |
 | 1 | Core infrastructure: data folder, configuration, texts and errors, logging, locking, retries, scope, credentials | Done |
 | 2 to 4 | ICMP and local ARP providers, SNMP provider, simulated lab and integration tests | Done |
-| 5 to 8 | Identity and merge, snapshots and diff, topology, HTML and CSV report | Not started |
+| 5 | Identity and merge: the results of all providers for one device become one device | Done |
+| 6 to 8 | Snapshots and diff, topology, HTML and CSV report | Not started |
 | 9 to 10 | `Start-MiraScan` and the other commands, documentation, first release | Not started |
 
 The proofs of concept settled the main technical choices before any feature code. They confirmed SharpSnmpLib for SNMP, vis-network for the topology map, JSON files for storage at 5 000 devices, `PingAsync` for the ping sweep and Pester 6 for tests. Their records are in [docs/poc/](docs/poc/) and their scripts in [poc/](poc/). The scripts are reference material and are not part of the module.
 
 ## How the module works today
 
-The core infrastructure and the providers for ICMP, local ARP and SNMP exist so far. Most of it is private, for the commands that come later.
+The core infrastructure, the providers for ICMP, local ARP and SNMP, and the merge of their results exist so far. Most of it is private, for the commands that come later.
 
 * **Loading.** [Mira.psm1](src/Mira/Mira.psm1) loads every script of the module, then `Initialize-MiraModule` loads the event catalog and the texts. `Build` merges everything into one file in `out/Mira`.
 * **Messages and errors.** Every message belongs to an event code such as `CONFIG_INVALID`. [events.psd1](src/Mira/Data/events.psd1) sets the level of each code, and [Mira.Strings.psd1](src/Mira/en-US/Mira.Strings.psd1) its message and remediation. Every error MIRA raises is built from these, so the user sees what went wrong and what to do about it.

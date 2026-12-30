@@ -281,6 +281,115 @@
         </TableRowEntries>
       </TableControl>
     </View>
+    <!--
+      Decision 2026-12-30 in PROGRESS.md: the table looks as PowerShell shows it without a view, so the
+      columns have no width. Numbers and Booleans are shown as they are, everything else as escaped text.
+      The comma keeps a list one value, and PowerShell then shows it as {a, b}.
+    -->
+    <View>
+      <Name>Mira.PropertyChange</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.PropertyChange</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>Name</Label>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Old</Label>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>New</Label>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Name)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>if ($_.Old -is [System.ValueType]) { $_.Old } elseif ($_.Old -is [array]) { , @(foreach ($item in $_.Old) { [regex]::Replace("$item", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] }) }) } else { [regex]::Replace("$($_.Old)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] }) }</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>if ($_.New -is [System.ValueType]) { $_.New } elseif ($_.New -is [array]) { , @(foreach ($item in $_.New) { [regex]::Replace("$item", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] }) }) } else { [regex]::Replace("$($_.New)", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] }) }</ScriptBlock>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <!-- Columns: decision 2026-12-30 in PROGRESS.md. StartedAt is shown without the parts of a second. -->
+    <View>
+      <Name>Mira.ScanSummary</Name>
+      <ViewSelectedBy>
+        <TypeName>Mira.ScanSummary</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>ScanId</Label>
+            <Width>25</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>StartedAt</Label>
+            <Width>20</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Subnets</Label>
+            <Width>20</Width>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>DevicesFound</Label>
+            <Width>12</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>SnmpDevices</Label>
+            <Width>11</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>WarningCount</Label>
+            <Width>12</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>ErrorCount</Label>
+            <Width>10</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <PropertyName>ScanId</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>$_.StartedAt -replace '\.[0-9]+Z\z', 'Z'</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>[regex]::Replace("$($_.Subnets -join ', ')", '[\p{Cc}\p{Cf}]', { param($match) '\u{0:X4}' -f [int]$match.Value[0] })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>DevicesFound</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>SnmpDevices</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>WarningCount</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>ErrorCount</PropertyName>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
     <!-- The lists show how many items they have. -->
     <View>
       <Name>Mira.ScanDiff</Name>

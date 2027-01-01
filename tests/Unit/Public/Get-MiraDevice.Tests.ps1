@@ -95,6 +95,18 @@ Describe 'Get-MiraDevice' {
             $output[1].FullyQualifiedErrorId | Should-Be 'SNAPSHOT_INVALID,Get-MiraDevice'
             $output[2].Id | Should-Be 'mac:00a0c9000001'
         }
+
+        It 'says to update MIRA for a listed scan of a newer version, and goes on with the next' {
+            $path = Join-Path -Path $env:MIRA_HOME -ChildPath "scans/$newId.json"
+            [System.IO.File]::WriteAllText($path, [System.IO.File]::ReadAllText($path).Replace('"SchemaVersion": 1,', '"SchemaVersion": 99,'))
+
+            $output = @(Get-MiraScan | Get-MiraDevice -ErrorAction Continue 2>&1)
+
+            $output.Count | Should-Be 2
+            $output[0].FullyQualifiedErrorId | Should-Be 'SNAPSHOT_VERSION_UNSUPPORTED,Get-MiraDevice'
+            $output[0].ErrorDetails.RecommendedAction | Should-BeLikeString '*Update MIRA*'
+            $output[1].Id | Should-Be 'mac:00a0c9000001'
+        }
     }
 
     It 'fails with an explanation when there are no scans' {

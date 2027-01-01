@@ -9,7 +9,8 @@ function Get-MiraScan {
         what changed between two scans.
 
         A stored scan that is damaged is left out, with a warning that names it. The other scans are
-        still listed. Without any scan the command returns nothing.
+        still listed. A scan that a newer version of MIRA stored is listed too, but the other commands
+        cannot read it until you update MIRA. Without any scan the command returns nothing.
 
         Added, Removed and Changed are empty, because a scan is stored before it is compared. Use
         Compare-MiraScan. WarningCount and ErrorCount count up to the moment that the scan was stored.

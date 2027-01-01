@@ -162,6 +162,18 @@ Describe 'Compare-MiraScan' {
         $problem.Exception.Message | Should-BeLikeString '*20260101T000000Z-1a2b3c4d*'
     }
 
+    It 'stops and says to update MIRA when a newer version stored the latest scan' {
+        $null = Save-TestScan -Day 29
+        $path = Join-Path -Path $env:MIRA_HOME -ChildPath "scans/$(Save-TestScan -Day 30).json"
+        [System.IO.File]::WriteAllText($path, [System.IO.File]::ReadAllText($path).Replace('"SchemaVersion": 1,', '"SchemaVersion": 99,'))
+
+        $problem = $null
+        try { $null = Compare-MiraScan } catch { $problem = $_ }
+
+        $problem.FullyQualifiedErrorId.Split(',')[0] | Should-Be 'SNAPSHOT_VERSION_UNSUPPORTED'
+        $problem.ErrorDetails.RecommendedAction | Should-BeLikeString '*Update MIRA*'
+    }
+
     It 'compares only the properties of Diff.Properties in the configuration' {
         $null = Save-TestScan -Day 29
         $null = Save-TestScan -Day 30

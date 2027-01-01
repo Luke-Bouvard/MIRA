@@ -8,8 +8,8 @@ function Get-MiraDevice {
         -ScanId it reads the latest scan. -Name, -IPAddress and -Level each leave out the devices that do
         not match, and a device must match all that are given.
 
-        A scan that is not stored or that is damaged gives an error. With several scans from the pipeline
-        the command goes on with the next one.
+        A scan that is not stored, that is damaged or that a newer version of MIRA stored gives an error.
+        With several scans from the pipeline the command goes on with the next one.
 
         The table shows control characters in device names as \uXXXX, so a device cannot change your
         terminal. The properties themselves hold the text exactly as the device sent it, and Format-List

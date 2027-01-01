@@ -261,6 +261,17 @@ Describe 'Storage contract: <Name>' -ForEach $script:storageCases {
         $result.Thrown.Exception.Message.Contains($path) | Should-BeTrue
     }
 
+    It 'Read fails with SNAPSHOT_VERSION_UNSUPPORTED and the path for a snapshot of a newer version' {
+        $path = @(Save-TestScan -ScanId $script:scanIds[0])[0]
+        & $script:fixture.RaiseVersion -Path $path -ScanId $script:scanIds[0]
+
+        $result = Invoke-TestStorage -Operation 'Read' -Parameter @{ ScanId = $script:scanIds[0] }
+
+        $result.Output.Count | Should-Be 0
+        $result.Thrown.FullyQualifiedErrorId | Should-BeLikeString 'SNAPSHOT_VERSION_UNSUPPORTED,*'
+        $result.Thrown.Exception.Message.Contains($path) | Should-BeTrue
+    }
+
     It 'Save refuses a snapshot whose scan id was changed to <Reason>, and writes nothing' -ForEach @(
         @{ Reason = 'a path'; ScanId = '../20261229T080000Z-ffffffff' }
         @{ Reason = 'an id with a line feed at the end'; ScanId = "20261229T080000Z-ffffffff`n" }

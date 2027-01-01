@@ -18,7 +18,9 @@ function Register-MiraStorage {
           A snapshot with the same scan id is replaced.
         * Read, Read-Mira<Name>Snapshot -ScanId: returns the Mira.Snapshot as it was saved, with its
           type names. It fails with SNAPSHOT_NOT_FOUND without such a scan, and with SNAPSHOT_INVALID
-          and the path when the stored data is not valid.
+          and the path when the stored data is not valid. A snapshot of another schema version goes
+          through ConvertTo-MiraSnapshotCurrent, which upgrades an older one and fails with
+          SNAPSHOT_VERSION_UNSUPPORTED for a newer one.
         * List, Get-Mira<Name>ScanSummary: returns a Mira.ScanSummary per snapshot, newest first.
           One that it cannot read, or that New-MiraScanSummary refuses, such as one that started on
           31 February, is skipped with a SNAPSHOT_INVALID warning.

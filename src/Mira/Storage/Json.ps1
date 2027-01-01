@@ -124,9 +124,13 @@ function Read-MiraJsonSnapshot {
         Checks the file against Data/schema/snapshot.v1.schema.json and returns the snapshot with its
         type names. Times stay text, so the snapshot gives the same file when it is saved again.
 
-        It fails with SNAPSHOT_NOT_FOUND when the scan has no file. It fails with SNAPSHOT_INVALID and
-        the path when the file cannot be read, is not valid, or holds another scan than its name says.
-        The message has the first error, with a pointer to the value.
+        A file of an older schema version is upgraded first, with ConvertTo-MiraSnapshotCurrent. The
+        file itself does not change.
+
+        It fails with SNAPSHOT_NOT_FOUND when the scan has no file, and with
+        SNAPSHOT_VERSION_UNSUPPORTED when a newer version of MIRA made it. It fails with
+        SNAPSHOT_INVALID and the path when the file cannot be read, is not valid, or holds another scan
+        than its name says. The message has the first error, with a pointer to the value.
 
     .PARAMETER ScanId
         The id of the scan.
@@ -172,6 +176,24 @@ function Read-MiraJsonSnapshot {
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_INVALID' -Case 'Unreadable' -ArgumentList $path, $reason @errorParameters))
     }
 
+    # Before the schema, which refuses every version but the current one.
+    try {
+        [System.Nullable[long]] $version = Get-MiraJsonSchemaVersion -Json $text
+        if ($null -ne $version -and $version -ne $script:MiraSnapshotVersion) {
+            # Tables, so names that differ only in case, as a newer version could have, are no error.
+            try {
+                [System.Collections.IDictionary] $stored = ConvertFrom-Json -InputObject $text -AsHashtable -DateKind String
+            } catch {
+                # Every type: ConvertFrom-Json refuses some JSON that JsonDocument reads, such as a very long number.
+                [string] $reason = ConvertTo-MiraVisibleText -Text $_.Exception.GetBaseException().Message
+                $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_INVALID' -ArgumentList $path, $reason @errorParameters))
+            }
+            $text = ConvertTo-Json -InputObject (ConvertTo-MiraSnapshotCurrent -InputObject $stored -Path $path) -Depth 12
+        }
+    } catch {
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
+
     [System.Collections.ArrayList] $schemaErrors = @()
     [bool] $schemaRead = $true
     [bool] $valid = $false
@@ -207,6 +229,53 @@ function Read-MiraJsonSnapshot {
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_INVALID' -ArgumentList $path, $reason @errorParameters))
     }
     ConvertFrom-MiraSnapshot -InputObject $parsed
+}
+
+function Get-MiraJsonSchemaVersion {
+    <#
+    .SYNOPSIS
+        Returns the SchemaVersion of the JSON text of a snapshot, or $null when it has none.
+
+    .DESCRIPTION
+        Reads it with JsonDocument, which takes a fraction of the time that building the objects takes
+        (PoC 5). Text that is not JSON, and a version that is missing or not a whole number of 0 or
+        higher, give $null: the check against the schema then says what is wrong.
+
+    .PARAMETER Json
+        The text of the snapshot file.
+
+    .EXAMPLE
+        Get-MiraJsonSchemaVersion -Json '{ "SchemaVersion": 1 }'
+
+        Returns 1.
+
+    .EXAMPLE
+        $null -eq (Get-MiraJsonSchemaVersion -Json 'no JSON')
+
+        Returns $true.
+
+    .OUTPUTS
+        System.Int64
+    #>
+    [CmdletBinding()]
+    [OutputType([long])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Json
+    )
+
+    try {
+        [System.Text.Json.JsonDocument] $document = [System.Text.Json.JsonDocument]::Parse($Json, [System.Text.Json.JsonDocumentOptions]::new())
+        try {
+            Get-MiraJsonHeaderValue -Root $document.RootElement -Name 'SchemaVersion' -Kind Count
+        } finally {
+            $document.Dispose()
+        }
+    } catch [System.Text.Json.JsonException], [System.FormatException] {
+        Write-Verbose -Message "The snapshot has no usable SchemaVersion: $(ConvertTo-MiraVisibleText -Text $_.Exception.GetBaseException().Message)"
+        $null
+    }
 }
 
 function Get-MiraJsonHeaderValue {

@@ -267,6 +267,21 @@ function New-MiraTestSnapshot {
     } $ScanId
 }
 
+function Save-MiraTestSnapshot {
+    <#
+    .SYNOPSIS
+        Saves a snapshot in the data root of the test and returns its path. The default is the test snapshot.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string] $ScanId = '20261230T101500Z-1a2b3c4d', [object] $Snapshot = (New-MiraTestSnapshot -ScanId $ScanId))
+
+    & (Get-Module -Name (Get-MiraTestModuleName)) {
+        param([object] $Snapshot)
+        Save-MiraJsonSnapshot -Snapshot $Snapshot
+    } $Snapshot
+}
+
 function Get-MiraTestErrorMessage {
     <#
     .SYNOPSIS

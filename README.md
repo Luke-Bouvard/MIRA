@@ -2,7 +2,7 @@
 
 **MIRA: Mapping, Inventory, Reporting & Analysis** is a PowerShell 7.6 module for network discovery, inventory, hierarchical topology and change reporting. It runs without a server and writes a self-contained offline HTML report and CSV files.
 
-MIRA is in early development and cannot scan yet. The only public command so far is `New-MiraSnmpCredential`, which creates the SNMP credential for a later scan.
+MIRA is in early development and cannot scan yet. The public commands so far are `New-MiraSnmpCredential`, which creates the SNMP credential for a later scan, and `Get-MiraScan`, `Get-MiraDevice` and `Compare-MiraScan`, which read stored scans.
 
 ## What MIRA will do
 
@@ -39,7 +39,8 @@ Work runs in phases, and each phase ends with a gate. [PROGRESS.md](PROGRESS.md)
 | 1 | Core infrastructure: data folder, configuration, texts and errors, logging, locking, retries, scope, credentials | Done |
 | 2 to 4 | ICMP and local ARP providers, SNMP provider, simulated lab and integration tests | Done |
 | 5 | Identity and merge: the results of all providers for one device become one device | Done |
-| 6 to 8 | Snapshots and diff, topology, HTML and CSV report | Not started |
+| 6 | Snapshots and diff: the scan history and what changed between two scans | In progress |
+| 7 to 8 | Topology, HTML and CSV report | Not started |
 | 9 to 10 | `Start-MiraScan` and the other commands, documentation, first release | Not started |
 
 The proofs of concept settled the main technical choices before any feature code. They confirmed SharpSnmpLib for SNMP, vis-network for the topology map, JSON files for storage at 5 000 devices, `PingAsync` for the ping sweep and Pester 6 for tests. Their records are in [docs/poc/](docs/poc/) and their scripts in [poc/](poc/). The scripts are reference material and are not part of the module.

@@ -693,6 +693,24 @@ Describe 'New-MiraDeviceChange' {
     }
 }
 
+Describe 'New-MiraPropertyChange' {
+    It 'has the name and both values, and keeps a list with one item or none a list' {
+        $change = InModuleScope $MiraModuleName { New-MiraPropertyChange -Name 'IpAddresses' -Old ([string[]]@()) -New ([string[]]@('198.18.1.5')) }
+
+        $change.PSObject.TypeNames[0] | Should-Be 'Mira.PropertyChange'
+        Assert-MiraTestSequence -Actual @($change.PSObject.Properties.Name) -Expected @('Name', 'Old', 'New')
+        $change.Name | Should-Be 'IpAddresses'
+        Should-HaveType -Actual $change.Old -Expected ([string[]])
+        $change.Old.Length | Should-Be 0
+        Should-HaveType -Actual $change.New -Expected ([string[]])
+        $change.New[0] | Should-Be '198.18.1.5'
+    }
+
+    It 'keeps an unknown value $null' {
+        (InModuleScope $MiraModuleName { New-MiraPropertyChange -Name 'Model' -New 'EX-1' }).Old | Should-BeNull
+    }
+}
+
 Describe 'New-MiraScanDiff' {
     It 'has every property of plan section 5.3, in that order' {
         $diff = InModuleScope $MiraModuleName {

@@ -4,8 +4,8 @@ function Compare-MiraDevice {
         Finds what differs in one device between two scans.
 
     .DESCRIPTION
-        Returns an object with Name, Old and New for each property that differs (plan section 5.8). Text
-        is compared exactly, and lists without their order.
+        Returns a Mira.PropertyChange for each property that differs (plan section 5.8). Text is compared
+        exactly, and lists without their order.
 
         When the device gave SNMP data in only one of the scans, SnmpReachable shows that (decisions
         2026-12-30). A value or a list item that is only missing from the scan without that data is no
@@ -46,10 +46,10 @@ function Compare-MiraDevice {
         Returns both lists of neighbors when they differ.
 
     .OUTPUTS
-        System.Management.Automation.PSCustomObject
+        Mira.PropertyChange
     #>
     [CmdletBinding()]
-    [OutputType([pscustomobject])]
+    [OutputType('Mira.PropertyChange')]
     param(
         [Parameter(Mandatory)]
         [PSTypeName('Mira.Device')]
@@ -92,11 +92,11 @@ function Compare-MiraDevice {
         if (-not $isAlike) {
             # The spelling of MIRA: the configuration accepts the names in any case.
             [string] $spelledName = @($oldValues.Keys) -eq $name
-            [pscustomobject]@{ Name = $spelledName; Old = $oldValues[$name]; New = $newValues[$name] }
+            New-MiraPropertyChange -Name $spelledName -Old $oldValues[$name] -New $newValues[$name]
         }
     }
 
     if ($null -ne $Reference.UptimeSeconds -and $null -ne $Difference.UptimeSeconds -and $Difference.UptimeSeconds -lt $Reference.UptimeSeconds) {
-        [pscustomobject]@{ Name = 'Rebooted'; Old = $Reference.UptimeSeconds; New = $Difference.UptimeSeconds }
+        New-MiraPropertyChange -Name 'Rebooted' -Old $Reference.UptimeSeconds -New $Difference.UptimeSeconds
     }
 }

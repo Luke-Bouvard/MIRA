@@ -1060,7 +1060,7 @@ function New-MiraDeviceChange {
         The display name of the device.
 
     .PARAMETER Property
-        What changed: objects with Name, Old and New. Only a changed device has them.
+        What changed: Mira.PropertyChange objects. Only a changed device has them.
 
     .EXAMPLE
         New-MiraDeviceChange -ChangeType 'Added' -DeviceId $device.Id -DisplayName $device.DisplayName
@@ -1100,6 +1100,62 @@ function New-MiraDeviceChange {
         DeviceId    = $DeviceId
         DisplayName = $DisplayName ? $DisplayName : $null
         Properties  = [object[]]@(foreach ($item in $Property) { if ($null -ne $item) { $item } })
+    }
+}
+
+function New-MiraPropertyChange {
+    <#
+    .SYNOPSIS
+        Builds a Mira.PropertyChange object: one property of a device that differs between two scans.
+
+    .DESCRIPTION
+        An entry of Properties of a Mira.DeviceChange. The values are stored as they are, so a list stays
+        a list. The type name gives them a table view that shows control characters as \uXXXX (decision
+        2026-12-30).
+
+    .PARAMETER Name
+        The name of the property, such as Model.
+
+    .PARAMETER Old
+        The value in the reference scan. $null means unknown.
+
+    .PARAMETER New
+        The value in the newer scan.
+
+    .EXAMPLE
+        New-MiraPropertyChange -Name 'Model' -Old 'EX-1' -New 'EX-2'
+
+        Builds the change of a device that was replaced.
+
+    .EXAMPLE
+        New-MiraPropertyChange -Name 'IpAddresses' -Old $old.IpAddresses -New $new.IpAddresses
+
+        Builds the change of a list.
+
+    .OUTPUTS
+        Mira.PropertyChange
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object in memory and changes no state.')]
+    [CmdletBinding()]
+    [OutputType('Mira.PropertyChange')]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $Name,
+
+        # Text, a list of texts, a number or a Boolean.
+        [Parameter()]
+        [object] $Old,
+
+        [Parameter()]
+        [object] $New
+    )
+
+    [pscustomobject]@{
+        PSTypeName = 'Mira.PropertyChange'
+        Name       = $Name
+        Old        = $Old
+        New        = $New
     }
 }
 

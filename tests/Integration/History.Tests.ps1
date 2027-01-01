@@ -81,7 +81,8 @@ Describe 'Compare-MiraScan after the small lab became small-v2' -Skip:(-not $IsL
                 Port           = [int]$manifest.port
                 Run            = $run
             }
-            # Steps 0 to 5 and step 7 of the scan pipeline (plan section 5.1), until Start-MiraScan runs them.
+            # Steps 0 to 5 and step 7 of the scan pipeline (plan section 5.1), without the lock of the data
+            # store, until Start-MiraScan runs them.
             [object[]] $output = @(InModuleScope $MiraModuleName -Parameters $scanParameters {
                     param([string[]] $Subnet, [pscustomobject[]] $SnmpCredential, [int] $Port, [hashtable] $Run)
                     # Without these the canary search would not see what -Verbose and -Debug show.

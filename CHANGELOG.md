@@ -86,4 +86,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+* MIRA saves no scan in a `scans/` folder that is a symbolic link, or that on Linux and macOS belongs to another user. It stops with `STORAGE_FOLDER_UNSAFE`, as it already did when removing a scan. Before, another user who could once write to `MIRA_HOME` could prepare such a folder, and later delete or replace the scans in it.
 * MIRA uses an SNMPv3 answer only when it proves that it comes from a device that knows the credential: signed with its password, marked as encrypted when the credential has privacy, for its user name, and from the SNMP engine that MIRA talks to. Before, MIRA also used answers without a signature or with a wrong one, so a device that posed as another could give false data without knowing the password. Such an answer now gives no data, and the device gets `SNMP_AUTH_FAILED` or `SNMP_WALK_PARTIAL`.

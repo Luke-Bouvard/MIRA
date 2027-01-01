@@ -20,7 +20,7 @@ Start-MiraScan -Subnet 10.0.0.0/24
  ├─ 5 Merge      one identity per device: LLDP chassis id, else MAC, else IP
  ├─ 6 Topology   links from LLDP, levels from the core devices outward
  ├─ 7 Persist    save the JSON snapshot with an atomic write
- ├─ 8 Diff       compare with the previous completed scan
+ ├─ 8 Diff       compare with the previous completed scan of the same subnets and exclusions
  ├─ 9 Report     offline HTML report with an interactive map, and CSV files
  └─ 10 Finish    flush the log, release the lock, return a summary
 ```

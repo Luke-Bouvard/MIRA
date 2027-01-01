@@ -199,7 +199,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Approved verbs only (`Get-Verb`), for private functions too. Examples: `Resolve-`, `ConvertFrom-`, `ConvertTo-`, `Merge-`, `Compare-`, `Protect-`, `Lock-`, `Sync-`. Never `Build-`, `Create-`, `Generate-`.
 * Singular nouns with prefix `Mira`: `Get-MiraDevice`, not `Get-MiraDevices`.
 * Parameters in PascalCase, singular unless the parameter is a collection by nature (`-Subnet` accepts `[string[]]`).
-* Type names: `Mira.Device`, `Mira.Interface`, `Mira.Link`, `Mira.ScanSummary`, `Mira.ScanDiff`, `Mira.DeviceChange`, `Mira.SnmpCredential`, `Mira.ScanContext`, `Mira.Scope`, `Mira.Target`, `Mira.LogEntry`.
+* Type names: `Mira.Device`, `Mira.Interface`, `Mira.Link`, `Mira.Snapshot`, `Mira.ScanSummary`, `Mira.ScanDiff`, `Mira.DeviceChange`, `Mira.PropertyChange`, `Mira.SnmpCredential`, `Mira.ScanContext`, `Mira.Scope`, `Mira.Target`, `Mira.LogEntry`.
 * Event codes: `UPPER_SNAKE_CASE`, prefixed by area (`SNMP_TIMEOUT`).
 
 ### 4.2 Functions
@@ -250,7 +250,7 @@ These rules are enforced by PSScriptAnalyzer where possible and by review otherw
 * Strict mode 3.0 also throws on `.Count` or `.Length` of a single object. Always count with `@($value).Count`.
 * Strict mode throws on access to a property that does not exist. Every `Mira.*` object is created by a **factory function** (`New-MiraDevice`, `New-MiraInterface`, ...) that sets **all** properties, using `$null` or empty arrays for unknown values.
 * Objects are created with `[pscustomobject]@{ PSTypeName = 'Mira.Device'; ... }`.
-* When objects are read back from JSON the type name is lost. `ConvertFrom-MiraSnapshot` restores it with `$obj.PSObject.TypeNames.Insert(0, 'Mira.Device')` and fills any property missing in older snapshots (via migration, §5.8).
+* When objects are read back from JSON the type name is lost. `ConvertFrom-MiraSnapshot` restores it with `$obj.PSTypeNames.Insert(0, 'Mira.Device')`, which is the same list as `$obj.PSObject.TypeNames` and much faster (11 ms against 649 ms for 5 000 devices, `docs/poc/05-json-scale.md`), and fills any property missing in older snapshots (via migration, §5.8).
 * Persisted JSON uses the PowerShell property names as they are (PascalCase) everywhere in the snapshot. The log format (§5.10) and the report model (§5.9) are separate formats with their own lowercase/camelCase names, produced explicitly.
 * No `ScriptProperty` type extensions on persisted data: they do not round-trip through JSON. Computed values (such as `DisplayName`) are stored as plain properties.
 
@@ -443,11 +443,13 @@ All objects are created by factory functions in `Private/Core/Factories.ps1`, ex
 
 **`Mira.Link`**: `Id`, `SourceId`, `SourcePort`, `TargetId`, `TargetPort`, `Kind` (`Lldp` or `Subnet`), `Discovered` (event source).
 
-**`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `Exclude`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`.
+**`Mira.ScanSummary`**: `ScanId`, `StartedAt`, `FinishedAt`, `DurationSeconds`, `Subnets`, `Exclude`, `AddressesInScope`, `DevicesFound` (scanned devices, placeholders excluded), `UnmanagedNeighbors`, `SnmpDevices`, `Added`, `Removed`, `Changed`, `WarningCount`, `ErrorCount`, `TopologyMode` (`Hierarchical` or `Free`), `SnapshotPath`, `ReportPath`, `CsvPath`, `LogPath`. In `Get-MiraScan`, `Added`, `Removed` and `Changed` are `$null`, because the diff runs after the snapshot is saved (§5.1).
 
 **`Mira.ScanDiff`**: `ReferenceScanId`, `DifferenceScanId`, `Added` (`Mira.DeviceChange[]`), `Removed`, `Changed`, `LinksAdded`, `LinksRemoved`.
 
-**`Mira.DeviceChange`**: `ChangeType` (`Added`, `Removed`, `Changed`), `DeviceId`, `DisplayName`, `Properties` (array of `@{ Name; Old; New }`).
+**`Mira.DeviceChange`**: `ChangeType` (`Added`, `Removed`, `Changed`), `DeviceId`, `DisplayName`, `Properties` (`Mira.PropertyChange[]`).
+
+**`Mira.PropertyChange`**: `Name`, `Old`, `New`. It has a type name so that its table view can show control characters from a device as text.
 
 **`Mira.SnmpCredential`**: `Name`, `Version` (`V2c`, `V3`), `Community` (SecureString), `UserName`, `SecurityLevel` (`AuthPriv`, `AuthNoPriv`), `AuthProtocol`, `AuthPassword` (SecureString), `PrivacyProtocol`, `PrivacyPassword` (SecureString). The format view shows only `Name`, `Version`, `UserName`, `SecurityLevel`.
 
@@ -768,9 +770,9 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * MIRA never changes a folder that already exists. When `MIRA_HOME` names an existing folder that is not private, MIRA on Unix warns once per path and session with `STORAGE_ROOT_EXPOSED`. Not private means: other users can read or write it, another user owns it, or a symbolic link on the way to it, at any hop of a chain, belongs to another user. Owners are named with their user id, because an id without a passwd entry has no name. `about_Mira` says that the parent folders of `MIRA_HOME` and macOS ACLs are not checked.
 * **Check after create**: `CreateDirectory` also succeeds when the folder, or a link with its name, already exists. In a shared parent such as `/tmp`, another user can create it between MIRA's existence check and the create. So right after creating a folder, MIRA reads it without following links. If it is a link, belongs to another user or has any group or other bit, MIRA fails with `STORAGE_FOLDER_UNSAFE`. Code that writes under the data root first creates the root with `New-MiraDirectory -Path (Get-MiraDataRoot)` and then calls `Get-MiraDataRoot` again, so a root that another user created in between is reported before the first write.
 * **Lock**: `Lock-MiraDataStore` opens `mira.lock` with `FileShare.None`, creating it with mode 600 on Unix. A second scan fails fast with `SCAN_LOCKED`.
-* **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans of each scope (§5.8), so a scan keeps its reference when the user scans several subnets in turn.
+* **Retention**: `Storage.SnapshotRetention` (0 = keep all). Pruning happens after a successful save and never deletes the two latest scans of each scope (§5.8), so a scan keeps its reference when the user scans several subnets in turn. The setting counts the scans of all scopes together: the newest N stay, plus the two latest of each scope, so more than N can stay. Only snapshots are removed, not reports or logs.
 
-**Storage contract** (`Initialize-MiraModule` registers the backend of `Storage/Json.ps1` with `Register-MiraStorage -Name 'Json'`, from a list as for providers, §5.6 and §8.2): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
+**Storage contract** (`Initialize-MiraModule` registers the backend of `Storage/Json.ps1` with `Register-MiraStorage -Name 'Json'`, from a list as for providers, §5.6 and §8.2): `Save` (snapshot object → path), `Read` (scan id → snapshot), `List` (→ summaries, newest first), `Remove` (scan id). The names of the four commands follow from the name of the backend: `Save-MiraJsonSnapshot`, `Read-MiraJsonSnapshot`, `Get-MiraJsonScanSummary` and `Remove-MiraJsonSnapshot`. `Save`, `Read` and `Remove` check the scan id (§5.3). `Read` and `Remove` fail with `SNAPSHOT_NOT_FOUND` when there is no such scan. The shared suite `tests/Contract/Storage.Contract.Tests.ps1` runs against every registered backend, so a later SQLite backend is accepted when it passes the same suite.
 
 **Snapshot format**:
 
@@ -782,17 +784,18 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
   "StartedAt": "2026-11-24T10:15:00.0000000Z",
   "FinishedAt": "2026-11-24T10:16:42.1234567Z",
   "Parameters": { "Subnets": ["198.18.1.0/24"], "Exclude": [], "SnmpEnabled": true, "CredentialNames": ["lab-v2c"] },
-  "Summary": { "DevicesFound": 55, "UnmanagedNeighbors": 1, "SnmpDevices": 15, "TopologyMode": "Hierarchical" },
+  "Summary": { "AddressesInScope": 254, "DevicesFound": 55, "UnmanagedNeighbors": 1, "SnmpDevices": 15, "WarningCount": 2, "ErrorCount": 0, "TopologyMode": "Hierarchical" },
   "Devices": [],
   "Links": []
 }
 ```
 
+* `WarningCount` and `ErrorCount` count up to the save.
 * Serialized with `ConvertTo-Json -Depth 12`. A test asserts no depth-truncation warning on the largest fixture.
 * Validated on read with `Test-Json -SchemaFile Data/schema/snapshot.v1.schema.json`. Invalid: `SNAPSHOT_INVALID` with the file path and the first schema error.
-* The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches it writes only the real error, with a JSON pointer to the value (PoC 5).
+* The schema uses no `anyOf` or `oneOf`. A nullable value is a type array (`"type": ["string", "null"]`, plus `pattern` where needed), a nullable enum lists `null` among its values. For an invalid file Test-Json writes an error record for every failed branch, even where another branch passed: 36 549 records for one bad value in 5 000 devices, and for a bad pattern the first record points at another device. Without branches every error points at the invalid value, with a JSON pointer (PoC 5). A value that breaks two rules gives two errors, such as a scan id with a wrong pattern and a wrong length. The schema has no `uniqueItems` either: that took 1.5 s for a list of 8 000 items, and one device can send up to 100 000 values.
 * Parsed with `ConvertFrom-Json -DateKind String`, so timestamps stay strings and a loaded snapshot serializes back to the same bytes. By default they become `DateTime` and change format on the next save (PoC 5).
-* `List` reads only the header fields, `Parameters` (for the scope, §5.8) and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it.
+* `List` reads only the header fields, `Parameters` (for the scope, §5.8) and `Summary` of each file, for example through `System.Text.Json.JsonDocument`, without the schema check and without building device objects: 35 ms against 4.2 s for a full load of 5 000 devices (PoC 5). The scan id comes from the file name, and only names whose id passes the scan id check (§5.3) count. A file that does not parse, lacks a header field, has one of the wrong type, or whose header `ScanId` differs from its name is skipped with a `SNAPSHOT_INVALID` warning, and the rest are listed. One bad file never stops `List` or retention. A snapshot with a newer `SchemaVersion` is listed when its header is readable, and only `Read` refuses it (§5.8). `Read` also requires the header `ScanId` to equal the requested id. `Remove` checks the id again (§5.3) and that the full path stays under `scans/`, so retention can never delete outside it. It fails with `STORAGE_FOLDER_UNSAFE` when `scans/` is a link, or on Linux and macOS belongs to another user.
 * `Parameters` never contains credentials, only whether SNMP was enabled and which credential **names** were used.
 
 ### 5.8 History and diff (MVP M4)
@@ -805,8 +808,9 @@ All three ICMP workers return `Address`, `Alive`, `RoundTripMs` and `Error`: the
 * Matching order for each device of the newer scan: same `Id`; else a shared strong alias. A chassis id that is not a MAC address counts for both only when the evidence does not contradict it (§5.4). Else, only if the device has no strong alias, the same IP with a reference device that also has no strong alias. Several candidates: the one with most shared aliases, plus `DIFF_AMBIGUOUS_MATCH`.
 * A host that changed IP but kept its MAC is **Changed**, not Removed plus Added.
 * Compared properties (logical keys, configurable in `Diff.Properties`): `Name`, `Model`, `Description`, `SerialNumber`, `IpAddresses` (as set), `MacAddresses` (as set, locally administered ignored), `Interfaces` (set of interface names), `Level`, `Neighbors` (set of neighbor ids from links), `SnmpReachable` (`Reachability.Snmp`). Never compared: `UptimeSeconds`, `RoundTripMs`, `LastSeen`.
+* When a device gave SNMP data in only one of the scans, `SnmpReachable` shows that. Values and list items that are only missing from the scan without that data are not reported. Anything new is. When the device answered in both scans, every difference is reported.
 * A lower `UptimeSeconds` on a matched device adds a synthetic property change `Rebooted`.
-* Links are compared by link key.
+* Links are compared by link key (§5.5). Before links and `Neighbors` are compared, a device id of the reference scan becomes the id of the device that it matches in the newer scan. The key is built from the two ends, so the `Id` of a link is not read.
 * **Migration**: `ConvertTo-MiraSnapshotCurrent` upgrades older `SchemaVersion`s step by step through a registry of migration functions (`v1 → v2`, ...). A snapshot with a newer `SchemaVersion` than the module supports fails with `SNAPSHOT_VERSION_UNSUPPORTED` and a message to update MIRA. Even with only v1 existing, the mechanism is implemented and tested with a synthetic v0 fixture.
 
 ### 5.9 Report (MVP M5)
@@ -1419,12 +1423,12 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 
 | ID | Task | Size | Acceptance criteria |
 |---|---|---|---|
-| P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; a snapshot with one invalid value gives exactly one schema error |
+| P6.1 | Snapshot JSON schema v1 (no `anyOf` or `oneOf`, §5.7), `Register-MiraStorage`, storage contract suite; `Initialize-MiraModule` registers the storage backend (§8.2) | M | Contract suite defined; in a snapshot with one invalid value, every schema error points at that value |
 | P6.2 | JSON backend: save (atomic, sorted), read (schema check, `-DateKind String`, type names restored; restoring them cost a quarter of a load in PoC 5, measure again), list (header, parameters and summary only, bad files skipped, §5.7), remove, retention | M | Contract suite green; corrupt file gives `SNAPSHOT_INVALID` with path; a snapshot read and saved again is byte-identical; `List` skips, and retention never removes, a file with a bad name (trailing newline, uppercase hex), a header `ScanId` that differs from its name, or a header field of the wrong type (`"StartedAt": {}`); `Remove` rejects an id that fails the §5.3 check; with two scopes scanned in turn, retention keeps the two latest scans of each |
 | P6.3 | Migration registry and `ConvertTo-MiraSnapshotCurrent`, tested with a synthetic v0 fixture | S | v0 → v1 works; v99 fails with `SNAPSHOT_VERSION_UNSUPPORTED` |
 | P6.4 | `Compare-MiraSnapshot` (§5.8) | L | Tests for: IP change with same MAC is Changed, reboot detected, ambiguous match logged, link changes |
 | P6.5 | Public `Get-MiraScan`, `Get-MiraDevice`, `Compare-MiraScan` | M | Defaults use the latest scan and the previous one of the same scope (§5.8), also when scans of another scope lie in between and when the subnets come in another order; meaningful message when there is none (`DIFF_NO_REFERENCE`); two named scans of different scopes are compared with a `DIFF_SCOPE_MISMATCH` warning; a test checks that every public `-ScanId` parameter uses the §5.3 pattern and options, so later commands are covered too |
-| P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the expected changes | M | Green |
+| P6.6 | Integration: scan `small`, restart lab with `small-v2`, scan again, diff equals the five expected changes that show without links. The move of `acc-1` follows in P7.3 | M | Green |
 
 ### Phase 7: Topology
 
@@ -1432,7 +1436,7 @@ PoC 7 (`HttpListener` on localhost without admin rights) belongs to nice-to-have
 |---|---|---|---|
 | P7.1 | `New-MiraTopology`: LLDP links with the local port of the neighbor entry (§5.3), placeholders, deduplication, subnet nodes. Defines which devices link to a subnet node, also without LLDP data: ask the human first, because §5.5 does not say it for that case. `New-MiraLabData.ps1` then adds the subnet links to `expected.json` | M | Unit tests with fixture topologies, one of them without LLDP data |
 | P7.2 | `Resolve-MiraTopologyLevel` (§5.5) including config override and flat fallback | M | Tests: three-tier, collapsed core (two-tier), two disconnected components, no LLDP at all, phone/AP neighbors as endpoints |
-| P7.3 | Integration: levels in the `small` lab equal `expected.json` | S | Green |
+| P7.3 | Integration: levels in the `small` lab equal `expected.json`. The history test of P6.6 also shows the move of `acc-1` with its link changes | S | Green |
 
 ### Phase 8: Report and CSV
 
@@ -1605,8 +1609,8 @@ LLDP capability bits (`LldpSystemCapabilitiesMap`): 0 other, 1 repeater, 2 bridg
 | Vendor | `VENDOR_PROFILE_INVALID` (Warning), `VENDOR_PROFILE_SELECTED` (Debug) |
 | Identity | `IDENTITY_MERGED`, `IDENTITY_IP_CONFLICT`, `IDENTITY_CHASSIS_CONFLICT` (Warning) |
 | Topology | `LLDP_NEIGHBOR_UNRESOLVED`, `TOPOLOGY_LEVELS_ASSIGNED`, `TOPOLOGY_FLAT` |
-| Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED`, `STORAGE_ROOT_EXPOSED` (Warning), `STORAGE_FOLDER_UNSAFE` (Error) |
-| Diff | `DIFF_NO_REFERENCE`, `DIFF_SCOPE_MISMATCH` (Warning), `DIFF_AMBIGUOUS_MATCH` |
+| Storage | `SNAPSHOT_SAVED`, `SNAPSHOT_INVALID`, `SNAPSHOT_NOT_FOUND` (Error), `SNAPSHOT_VERSION_UNSUPPORTED`, `SNAPSHOT_MIGRATED`, `SNAPSHOT_PRUNED`, `STORAGE_ROOT_EXPOSED` (Warning), `STORAGE_FOLDER_UNSAFE` (Error) |
+| Diff | `DIFF_NO_REFERENCE` (Warning in `Compare-MiraScan`, Information in `Start-MiraScan`), `DIFF_SCOPE_MISMATCH` (Warning), `DIFF_AMBIGUOUS_MATCH` |
 | Report | `REPORT_WRITTEN`, `REPORT_TEMPLATE_MISSING`, `CSV_WRITTEN` |
 | Logging | `LOG_WRITE_FAILED`, `LOG_PRUNE_FAILED` |
 

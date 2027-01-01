@@ -143,6 +143,55 @@ Describe 'Save-MiraJsonSnapshot' {
     }
 }
 
+Describe 'Save-MiraJsonSnapshot in a scans/ folder that exists' -Skip:$IsWindows {
+    BeforeEach {
+        $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
+        $script:scans = Split-Path -Path (Save-TestSnapshot) -Parent
+        $script:newSnapshot = New-MiraTestSnapshot -ScanId '20261231T101500Z-1a2b3c4d'
+    }
+
+    It 'writes nothing when scans/ is a symbolic link' {
+        $target = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))
+        Move-Item -LiteralPath $script:scans -Destination $target
+        $null = New-Item -ItemType SymbolicLink -Path $script:scans -Target $target
+
+        $thrown = $null
+        try { $null = Save-TestSnapshot -Snapshot $script:newSnapshot } catch { $thrown = $_ }
+
+        $thrown.FullyQualifiedErrorId | Should-Be 'STORAGE_FOLDER_UNSAFE,Save-MiraJsonSnapshot'
+        $thrown.Exception.Message | Should-BeLikeString "*$($script:scans)*"
+        Assert-MiraTestSequence -Actual @((Get-ChildItem -LiteralPath $target -Force).Name) -Expected @("$script:scanId.json")
+    }
+
+    It 'writes nothing when scans/ belongs to another user' {
+        $thrown = InModuleScope $MiraModuleName -Parameters @{ Snapshot = $script:newSnapshot } {
+            param($Snapshot)
+            # Another current user, because a test cannot give the folder to another one.
+            [long] $otherId = (Get-MiraCurrentUserId) + 1
+            Mock Get-MiraCurrentUserId { $otherId }
+            # The data root then belongs to another user too, which MIRA warns about.
+            Mock Write-MiraLog
+            try { $null = Save-MiraJsonSnapshot -Snapshot $Snapshot 3>$null } catch { $_ }
+        }
+
+        $thrown.FullyQualifiedErrorId | Should-Be 'STORAGE_FOLDER_UNSAFE,Save-MiraJsonSnapshot'
+        Assert-MiraTestSequence -Actual @((Get-ChildItem -LiteralPath $script:scans -Force).Name) -Expected @("$script:scanId.json")
+    }
+
+    It 'writes nothing when the current user is unknown' {
+        $thrown = InModuleScope $MiraModuleName -Parameters @{ Snapshot = $script:newSnapshot } {
+            param($Snapshot)
+            # The data root asks for the user too. Only the check of scans/ is tested here.
+            Mock Get-MiraDataRoot { $env:MIRA_HOME }
+            Mock Get-MiraCurrentUserId { throw 'The current user is unknown.' }
+            try { $null = Save-MiraJsonSnapshot -Snapshot $Snapshot } catch { $_ }
+        }
+
+        "$thrown" | Should-BeLikeString '*The current user is unknown.*'
+        Assert-MiraTestSequence -Actual @((Get-ChildItem -LiteralPath $script:scans -Force).Name) -Expected @("$script:scanId.json")
+    }
+}
+
 Describe 'Read-MiraJsonSnapshot' {
     BeforeEach {
         $env:MIRA_HOME = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('n'))

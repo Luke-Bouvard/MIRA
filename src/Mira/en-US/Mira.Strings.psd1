@@ -459,7 +459,7 @@
                 Message = 'it has mode {0} instead of 700'
             }
             ScansNotOwn = @{
-                Message     = 'MIRA removes no snapshots: the folder ''{0}'' is a symbolic link or belongs to another user.'
+                Message     = 'MIRA saves and removes no snapshots: the folder ''{0}'' is a symbolic link or belongs to another user.'
                 Remediation = 'Replace it with a folder of your own, or set MIRA_HOME to a folder you own.'
             }
         }

@@ -51,6 +51,60 @@ function Get-MiraJsonSnapshotPath {
     $path
 }
 
+function Assert-MiraJsonSnapshotFolder {
+    <#
+    .SYNOPSIS
+        Fails when the folder of the snapshots is a link or belongs to another user.
+
+    .DESCRIPTION
+        Save and Remove call this before they change anything in scans/ (plan section 5.7). Through a
+        link, or in a folder of another user, MIRA would write or remove files in a place that the
+        user did not choose, and that other user could delete or replace the snapshots.
+
+        The function reads the folder without following a link, and changes nothing. It fails with
+        STORAGE_FOLDER_UNSAFE. The owner is checked on Linux and macOS only. The mode is not checked:
+        Get-MiraDataRoot already warns when other users can reach the data root.
+
+    .PARAMETER Path
+        The full path of the folder scans/, which must exist.
+
+    .EXAMPLE
+        Assert-MiraJsonSnapshotFolder -Path ([System.IO.Path]::GetDirectoryName($path))
+
+        Returns nothing when the folder is a real folder of the current user.
+
+    .EXAMPLE
+        try { Assert-MiraJsonSnapshotFolder -Path $folder } catch { $PSCmdlet.ThrowTerminatingError($_) }
+
+        Stops the calling function when the folder is refused.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $Path
+    )
+
+    # Stop when the folder or the current user is unknown: outside a try, PowerShell would go on.
+    try {
+        # Get-Item returns a link itself, and does not follow it.
+        [System.IO.DirectoryInfo] $folder = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        [bool] $foreign = -not $IsWindows -and $folder.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+    } catch {
+        # Every type: an error that no catch matches would let the function go on too.
+        $PSCmdlet.ThrowTerminatingError($_)
+    }
+    if ($folder.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
+        [hashtable] $unsafeParameters = @{
+            ArgumentList  = $Path
+            Category      = 'SecurityError'
+            TargetObject  = $Path
+            ExceptionType = [System.UnauthorizedAccessException]
+        }
+        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -Case 'ScansNotOwn' @unsafeParameters))
+    }
+}
+
 function Save-MiraJsonSnapshot {
     <#
     .SYNOPSIS
@@ -60,6 +114,9 @@ function Save-MiraJsonSnapshot {
         Writes scans/<ScanId>.json in the data root, with the devices and the links sorted by id. The
         file is written with Write-MiraFileAtomic, so a crash never leaves half a snapshot. On Linux
         and macOS new folders get mode 700 and the file mode 600. A file of the same scan is replaced.
+
+        When scans/ is a symbolic link, or on Linux and macOS belongs to another user, the function
+        fails with STORAGE_FOLDER_UNSAFE and writes nothing.
 
         The snapshot itself is not changed. Its scan id is checked again, because it can have changed
         since New-MiraSnapshot made it.
@@ -106,7 +163,10 @@ function Save-MiraJsonSnapshot {
         New-MiraDirectory -Path (Get-MiraDataRoot) -Confirm:$false
         # Asked again: this reports a root that another user created in between (plan section 5.7).
         $path = Get-MiraJsonSnapshotPath -ScanId $Snapshot.ScanId
-        New-MiraDirectory -Path ([System.IO.Path]::GetDirectoryName($path)) -Confirm:$false
+        [string] $folder = [System.IO.Path]::GetDirectoryName($path)
+        New-MiraDirectory -Path $folder -Confirm:$false
+        # New-MiraDirectory accepts a folder that already exists, whatever it is.
+        Assert-MiraJsonSnapshotFolder -Path $folder
         Write-MiraFileAtomic -Path $path -Content (ConvertTo-Json -InputObject $sorted -Depth 12)
     } catch {
         $PSCmdlet.ThrowTerminatingError($_)
@@ -575,23 +635,11 @@ function Remove-MiraJsonSnapshot {
         }
         $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'SNAPSHOT_NOT_FOUND' @notFoundParameters))
     }
-    # Stop when the folder or the current user is unknown: outside a try, PowerShell would go on.
+    # The catch stops the function, so it never removes a file in a folder that was refused.
     try {
-        # Get-Item returns a link itself, and does not follow it.
-        [System.IO.DirectoryInfo] $folderItem = Get-Item -LiteralPath $folder -Force -ErrorAction Stop
-        [bool] $foreign = -not $IsWindows -and $folderItem.UnixStat.UserId -ne (Get-MiraCurrentUserId)
+        Assert-MiraJsonSnapshotFolder -Path $folder
     } catch {
-        # Every type: an error that no catch matches would let the function go on too.
         $PSCmdlet.ThrowTerminatingError($_)
-    }
-    if ($folderItem.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) -or $foreign) {
-        [hashtable] $unsafeParameters = @{
-            ArgumentList  = $folder
-            Category      = 'SecurityError'
-            TargetObject  = $folder
-            ExceptionType = [System.UnauthorizedAccessException]
-        }
-        $PSCmdlet.ThrowTerminatingError((New-MiraErrorRecord -EventCode 'STORAGE_FOLDER_UNSAFE' -Case 'ScansNotOwn' @unsafeParameters))
     }
     if (-not $PSCmdlet.ShouldProcess($path, (Get-MiraString -Key 'TEXT_ACTION_REMOVE_SNAPSHOT'))) {
         return

@@ -39,7 +39,7 @@ Work runs in phases, and each phase ends with a gate. [PROGRESS.md](PROGRESS.md)
 | 1 | Core infrastructure: data folder, configuration, texts and errors, logging, locking, retries, scope, credentials | Done |
 | 2 to 4 | ICMP and local ARP providers, SNMP provider, simulated lab and integration tests | Done |
 | 5 | Identity and merge: the results of all providers for one device become one device | Done |
-| 6 | Snapshots and diff: the scan history and what changed between two scans | In progress |
+| 6 | Snapshots and diff: the scan history and what changed between two scans | Done |
 | 7 to 8 | Topology, HTML and CSV report | Not started |
 | 9 to 10 | `Start-MiraScan` and the other commands, documentation, first release | Not started |
 
@@ -47,7 +47,7 @@ The proofs of concept settled the main technical choices before any feature code
 
 ## How the module works today
 
-The core infrastructure, the providers for ICMP, local ARP and SNMP, and the merge of their results exist so far. Most of it is private, for the commands that come later.
+The core infrastructure, the providers for ICMP, local ARP and SNMP, the merge of their results, and the storage and comparison of scans exist so far. Most of it is private, for the commands that come later. `Get-MiraScan`, `Get-MiraDevice` and `Compare-MiraScan` read stored scans, but `Start-MiraScan`, which makes them, does not exist yet.
 
 * **Loading.** [Mira.psm1](src/Mira/Mira.psm1) loads every script of the module, then `Initialize-MiraModule` loads the event catalog and the texts. `Build` merges everything into one file in `out/Mira`.
 * **Messages and errors.** Every message belongs to an event code such as `CONFIG_INVALID`. [events.psd1](src/Mira/Data/events.psd1) sets the level of each code, and [Mira.Strings.psd1](src/Mira/en-US/Mira.Strings.psd1) its message and remediation. Every error MIRA raises is built from these, so the user sees what went wrong and what to do about it.

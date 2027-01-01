@@ -246,7 +246,17 @@
             IdMismatch    = @{
                 Message = 'it says that it holds the scan ''{0}'', which is not the id in its file name'
             }
+            UnknownVersion = @{
+                Message = 'no version of MIRA made snapshots with schema version {0}'
+            }
+            MigrationFailed = @{
+                Message = 'the upgrade from schema version {0} failed: {1}'
+            }
         }
+    }
+    SNAPSHOT_MIGRATED     = @{
+        Message     = 'Snapshot ''{0}'' upgraded from schema version {1} to {2}.'
+        Remediation = 'No action is needed. MIRA upgrades the snapshot each time it reads it, and does not change the file.'
     }
     SNAPSHOT_NOT_FOUND    = @{
         Message     = 'There is no snapshot of the scan ''{0}'' in ''{1}''.'
@@ -265,6 +275,10 @@
     SNAPSHOT_SAVED        = @{
         Message     = 'Scan saved to ''{0}''. Devices: {1}.'
         Remediation = 'No action is needed. The file shows your network layout, so keep it private.'
+    }
+    SNAPSHOT_VERSION_UNSUPPORTED = @{
+        Message     = 'A newer version of MIRA made the snapshot ''{0}'': it has schema version {1}, and this version of MIRA reads up to version {2}.'
+        Remediation = 'Update MIRA to use this scan. The other scans are not affected.'
     }
     SNMP_AUTH_FAILED      = @{
         Message     = 'The SNMPv3 agent at {0} refused the credential ''{1}'' with the report {2}.'

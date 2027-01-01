@@ -9,3 +9,5 @@ pwsh -NoProfile -File ./tests/Helpers/Export-MiraSnapshotFixture.ps1
 ```
 
 Never edit the file by hand.
+
+`snapshot.v0.json` is written by hand. No MIRA version ever wrote schema version 0: the tests of the migration need a file that is older than version 1 (plan §5.8). It differs from version 1 in two ways: a device has `Ip` in place of `PrimaryIp`, and there is no `Links`. The migration for it exists only in the tests.

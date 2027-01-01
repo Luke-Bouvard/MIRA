@@ -9,6 +9,8 @@
 #   returned and the scan id, so a backend that keeps all snapshots in one file can use the id.
 # * DamageStart: a script block with the same parameters that only sets StartedAt of a stored
 #   snapshot, to 31 February. The snapshot can still be read, but gives no summary.
+# * RaiseVersion: a script block with the same parameters that sets SchemaVersion of a stored
+#   snapshot to 99, as if a newer MIRA made it.
 #
 # The dummy does only what the contract asks. It is no example for a real backend: it checks no
 # schema, and it reads whole files to list them.
@@ -51,6 +53,9 @@
                 $snapshot = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -DateKind String -ErrorAction Stop
             } catch {
                 $PSCmdlet.ThrowTerminatingError((Get-MiraDummyError -Code 'SNAPSHOT_INVALID' -Message "$path is not valid."))
+            }
+            if ($snapshot.SchemaVersion -gt 1) {
+                $PSCmdlet.ThrowTerminatingError((Get-MiraDummyError -Code 'SNAPSHOT_VERSION_UNSUPPORTED' -Message "$path has a newer version."))
             }
             $snapshot.PSObject.TypeNames.Insert(0, 'Mira.Snapshot')
             foreach ($device in $snapshot.Devices) {
@@ -116,6 +121,13 @@
         $snapshot = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -DateKind String
         if ($snapshot.ScanId -cne $ScanId) { throw "$Path does not hold the scan $ScanId." }
         $snapshot.StartedAt = '2026-02-31T10:15:00.0000000Z'
+        Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $snapshot -Depth 12)
+    }
+    RaiseVersion = {
+        param([string] $Path, [string] $ScanId)
+        $snapshot = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -DateKind String
+        if ($snapshot.ScanId -cne $ScanId) { throw "$Path does not hold the scan $ScanId." }
+        $snapshot.SchemaVersion = 99
         Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $snapshot -Depth 12)
     }
 }

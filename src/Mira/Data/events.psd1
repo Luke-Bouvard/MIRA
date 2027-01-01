@@ -26,10 +26,13 @@
     SCOPE_TOO_LARGE             = 'Error'
     # The scan history skips the file. A command that needs this scan fails with the same code.
     SNAPSHOT_INVALID            = 'Warning'
+    # Each time an old snapshot is read, because the stored file stays as it is.
+    SNAPSHOT_MIGRATED           = 'Information'
     SNAPSHOT_NOT_FOUND          = 'Error'
     # Once per scan that removes snapshots. A snapshot that cannot be removed is a warning.
     SNAPSHOT_PRUNED             = 'Information'
     SNAPSHOT_SAVED              = 'Information'
+    SNAPSHOT_VERSION_UNSUPPORTED = 'Error'
     # The agent answered, so the user can act: a credential that does not match, or missing data.
     SNMP_AUTH_FAILED            = 'Warning'
     SNMP_COMPLETED              = 'Information'
